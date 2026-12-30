@@ -15,7 +15,7 @@ use alloy_primitives::{Address, Bytes, FixedBytes, B256, U256};
 use alloy_sol_types::{SolCall, SolValue};
 use hw_signer::PublicKey;
 
-use crate::abi::IKernel;
+use crate::abi::{IKernel, IX402Escrow};
 use crate::fingerprint::fingerprint;
 use crate::request::{commitment, RequestError, SignRequest};
 
@@ -1058,6 +1058,13 @@ fn self_call(
         }
         let v = Address::from_slice(&c.rootValidator.0[1..21]);
         b.not_withdrawn("validator", v)?;
+        // the build knows this contract, and it is none that checks an owner's key (the validator of
+        // vouchers refuses every operation): with it as root no root operation passes again, the
+        // agent's revocation included. One the build does not know is shown by its address, in bold
+        let holds_a_key = acct.validator == Some(v) || b.facts.validator_modules.contains(&v) || b.facts.recovery_validators.contains(&v);
+        if !holds_a_key && b.facts.names.contains_key(&v) {
+            return Err(format!("changeRootValidator to {}, which holds no owner's key: nobody could act for this account again; refused", b.name(v)));
+        }
         // a key is named only for a validator whose install this build knows to keep the key it is given
         // (this phone's validator, a known recovery validator, a P256Validator by name); a contract the
         // laptop picked may ignore it, so it is named by its address alone
@@ -2085,9 +2092,29 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 (false, Some(t)) => {
                     return Err(format!("the x402 signing domain in this mandate is not {}'s own; refused", t.symbol));
                 }
-                (false, None) => format!(", x402 payments allowed (domain {domain})"),
+                // the domain decides whose tokens a payment moves, not the address above it: under a
+                // known token's domain the agent pays in that one, past what this screen would say
+                (false, None) => match b.facts.tokens.values().find(|t| t.domain == *domain) {
+                    Some(t) => {
+                        return Err(format!(
+                            "the x402 signing domain of {} in this mandate is {}'s: the agent would pay in {}, under limits shown for another token; refused",
+                            b.name(*token),
+                            t.symbol,
+                            t.symbol
+                        ));
+                    }
+                    None => ", x402 payments allowed".to_string(),
+                },
             };
             b.row(s, "Token cap", format!("{}: {caps}{x402}", b.name(*token)));
+            if known.is_none() && !domain.is_zero() {
+                b.bold(
+                    s,
+                    "x402 signing domain",
+                    format!("{domain} for {}: this build knows neither, and the domain decides which token a payment moves", token.to_checksum(None)),
+                );
+                b.warnings.push(format!("the x402 signing domain of the token {} is not known to this build: a payment moves the token the domain belongs to", token.to_checksum(None)));
+            }
             if let Some((_, total)) = totals.tokens.iter().find(|t| t.0 == *token) {
                 b.row(
                     s,
@@ -2963,15 +2990,7 @@ fn order_data(b: &mut Builder, s: usize, venue: &str, app_data: B256) {
         }
     };
     b.row(s, "Order data", format!("appData {app_data}, the hash of the document that came with this request and says what follows"));
-    b.row(
-        s,
-        "Application",
-        match (&read.app_code, &read.environment) {
-            (Some(code), Some(environment)) => format!("{code} ({environment})"),
-            (Some(code), None) => code.clone(),
-            (None, _) => "not named".into(),
-        },
-    );
+    b.row(s, "Application", read.application());
     if read.partner_fees.is_empty() {
         b.row(s, "Partner fee", "none");
     }
@@ -3380,7 +3399,7 @@ fn rules_rows(
         b.warnings.push(format!("some calls at {} are charged to no budget", venue.name));
     }
     if charges {
-        b.row(s, "A call is charged", "to the budget when it is sent, whether it goes through or not; the charge is not given back, it returns when budgets renew");
+        b.row(s, "A call is charged", format!("to the budget when it is sent, whether it goes through or not; the charge is not given back: {RENEWS}"));
         b.row(s, "Tokens are taken by", b.name(venue.spender));
     }
     Ok(())
@@ -3465,7 +3484,7 @@ fn seaport_rows(
         "Bids live",
         if terms.max_life % 60 == 0 { format!("at most {} minutes", terms.max_life / 60) } else { format!("at most {} seconds", terms.max_life) },
     );
-    b.row(s, "A bid is charged", "to the budget when it is registered, filled or not; the charge is not given back, it returns when budgets renew");
+    b.row(s, "A bid is charged", format!("to the budget when it is registered, filled or not; the charge is not given back: {RENEWS}"));
     b.row(s, "A bid is", "filled whole, once, or not at all; whatever else it asks for is in the token paid and comes out of its price");
     b.row(s, "Filled by", "anyone who holds an item of the collection; where the bid names no item, the one who fills it picks which");
     b.row(s, "Tokens are taken by", b.name(venue.spender));
@@ -3542,7 +3561,7 @@ fn gateway_rows(
             format!("for a transfer at most {} seconds after it is registered", terms.max_life)
         },
     );
-    b.row(s, "A transfer is charged", "its amount and its fee cap when it is registered; the charge is not given back, it returns when budgets renew");
+    b.row(s, "A transfer is charged", format!("its amount and its fee cap when it is registered; the charge is not given back: {RENEWS}"));
     if terms.deposits {
         b.row(
             s,
@@ -3598,9 +3617,9 @@ fn job_rows(
     b.row(s, "What is asked", "the agent writes what a job asks for, and nothing here reads it: a provider above can be paid for a job that asks for nothing");
     b.row(s, "A job ends", format!("at most {} after it is opened; the money of a job nobody judged comes back after its end, when anyone asks the escrow for it", span_text(u64::from(terms.max_life))));
     let back = if refunds {
-        "when a job nobody judged has ended and the agent asks for its money, what comes back can be spent again; any other charge is not given back, it returns when budgets renew"
+        format!("when a job nobody judged has ended and the agent asks for its money, what comes back can be spent again; any other charge is not given back: {RENEWS}")
     } else {
-        "the charge is not given back, also when the money comes back, it returns when budgets renew"
+        format!("the charge is not given back, also when the money comes back: {RENEWS}")
     };
     b.row(s, "A job is charged", format!("its price in {}, when the agent pays it into the escrow; {back}", b.name(paid_in)));
     b.row(s, "Earlier jobs", "a job opened before, by you or under another mandate, can be paid under this one until it ends, whoever it names");
@@ -3613,6 +3632,10 @@ fn job_rows(
     b.warnings.push(format!("a job paid into {} goes on even if this mandate is revoked or paused", venue.name));
     Ok(())
 }
+
+/// What becomes of a venue's charge that is not given back. A budget without a period never renews,
+/// and a total never does (#470).
+pub const RENEWS: &str = "a budget is whole again when it renews, and a total counts it for good";
 
 /// A venue of payment channels: each seller that may be paid, in bold; what
 /// is charged and when; what a seller can still take, which ends with the
@@ -3644,7 +3667,7 @@ fn channel_rows(
         s,
         "A deposit is charged",
         format!(
-            "its amount in {}, when the agent registers it, at most {} before it is taken; the charge is not given back, also when the money comes back, it returns when budgets renew",
+            "its amount in {}, when the agent registers it, at most {} before it is taken; the charge is not given back, also when the money comes back: {RENEWS}",
             b.name(paid_in),
             span_text(u64::from(terms.max_life))
         ),
@@ -3778,11 +3801,11 @@ fn venue_rows(
                     "Orders live",
                     if max_life % 60 == 0 { format!("at most {} minutes", max_life / 60) } else { format!("at most {max_life} seconds") },
                 );
-                b.row(s, "An order is charged", "to the budget when it is registered, filled or not; the charge is not given back, it returns when budgets renew");
+                b.row(s, "An order is charged", format!("to the budget when it is registered, filled or not; the charge is not given back: {RENEWS}"));
             }
             None => {
                 b.row(s, "A swap is", "made by the account itself, at once, through one pool of the pair that the agent picks; the agent calls nothing else there");
-                b.row(s, "A swap is charged", "to the budget when it is sent, whether it goes through or not; the charge is not given back, it returns when budgets renew");
+                b.row(s, "A swap is charged", format!("to the budget when it is sent, whether it goes through or not; the charge is not given back: {RENEWS}"));
             }
         }
         match app_data {
@@ -3905,6 +3928,11 @@ fn external_call(
             return Ok(());
         }
     }
+    if b.facts.venues.values().any(|v| matches!(v.kind, VenueKind::X402Channels { .. }) && v.place == target)
+        && channel_withdrawal(b, s, selector, value, data, acct.account)?
+    {
+        return Ok(());
+    }
     // A direct `increaseAllowance` or `permit` gives a spender an allowance as `approve` does, and
     // is named as that (#589). What is signed does not change: this version holds no such
     // allowance to a mandate, so it is refused as a call it does not decode is, and expert mode
@@ -3935,6 +3963,43 @@ fn external_call(
     );
     b.warnings.push("an unknown external call, allowed by expert mode".into());
     Ok(())
+}
+
+/// The payer's two calls at the escrow of payment channels: ask back what no seller claimed, and
+/// bring it once the channel's delay is over. The escrow pays the channel's payer and nobody else,
+/// so only a channel of this account's is shown. `false`: another call.
+fn channel_withdrawal(b: &mut Builder<'_>, s: usize, selector: [u8; 4], value: U256, data: &[u8], account: Address) -> Result<bool, String> {
+    let canonical = |encoded: Vec<u8>| if encoded == data { Ok(()) } else { Err("a channel's withdrawal is not canonical; refused".to_string()) };
+    let (config, amount) = match selector {
+        IX402Escrow::initiateWithdrawCall::SELECTOR => {
+            let c = IX402Escrow::initiateWithdrawCall::abi_decode_validate(data).map_err(|e| format!("initiateWithdraw: {e}"))?;
+            canonical(c.abi_encode())?;
+            (c.config, Some(U256::from(c.amount)))
+        }
+        IX402Escrow::finalizeWithdrawCall::SELECTOR => {
+            let c = IX402Escrow::finalizeWithdrawCall::abi_decode_validate(data).map_err(|e| format!("finalizeWithdraw: {e}"))?;
+            canonical(c.abi_encode())?;
+            (c.config, None)
+        }
+        _ => return Ok(false),
+    };
+    if config.payer != account {
+        return Err(format!("a withdrawal from a payment channel of {}, not of this account; refused", config.payer.to_checksum(None)));
+    }
+    if !value.is_zero() {
+        return Err("a withdrawal from a payment channel that also sends value; refused".into());
+    }
+    let seller = b.name(config.receiver);
+    match amount {
+        Some(amount) => {
+            let delay = span_text(u64::try_from(config.withdrawDelay).map_err(|e| format!("a channel's withdrawal delay: {e}"))?);
+            let amount = b.token_amount(config.token, amount);
+            b.row(s, "Ask back from a channel", format!("{amount} of {}, paid in for {seller}: it can be brought to this account {delay} from now", b.name(config.token)));
+            b.row(s, "Until then", "the seller can still claim what it holds vouchers for, if this account still answers for them");
+        }
+        None => b.row(s, "Bring back from a channel", format!("what was asked back of {}, paid in for {seller}: to this account", b.name(config.token))),
+    }
+    Ok(true)
 }
 
 /// A direct `increaseAllowance(spender, added)` or EIP-2612 `permit(holder, spender, value,
@@ -5741,14 +5806,14 @@ mod tests {
         o.gas_fees = kernel::pack_gas(1, 1);
         let r = open(&o);
         let t = r.text();
-        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(matches!(&r.verdict, Verdict::SignWithWarnings(w) if w.len() == 1 && w[0].contains("x402 signing domain")), "{t}");
         assert!(t.contains("Install agent permission: 0x74657331"), "{t}");
         assert!(t.contains(&format!("Agent key: {}", fingerprint(&key(2)))), "{t}");
         assert!(t.contains("increment (0xd09de08a)"), "{t}");
         assert!(t.contains("Budget: 1 ETH"), "{t}");
         assert!(t.contains("x402 payments allowed"), "{t}");
         assert!(t.contains("Allow permission 0x74657331 to call: execute"), "{t}");
-        assert!(!r.needs_second_confirmation(), "{t}");
+        assert!(r.needs_second_confirmation(), "the signing domain of a token this build does not know: {t}");
         // No payee list (#214). What the review does depends on what the mandate
         // gives the agent for this token: a function of it or x402 payments in
         // it, refused as an open list (#514), or neither, "none".
@@ -5809,7 +5874,7 @@ mod tests {
         };
         let r = install(&listed, &facts());
         let t = r.text();
-        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(matches!(&r.verdict, Verdict::SignWithWarnings(w) if w.len() == 1 && w[0].contains("x402 signing domain")), "{t}");
         assert_eq!(t.matches("Token payee: ").count(), 2, "{t}");
         assert!(t.contains(&format!("only to {}", COUNTER.to_checksum(None))), "{t}");
         assert!(!t.contains("anyone — the agent picks"), "{t}");
@@ -5846,7 +5911,7 @@ mod tests {
             if payees.is_empty() {
                 assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("without a payee list")), "{}", r.text());
             } else {
-                assert_eq!(r.verdict, Verdict::Sign, "{}", r.text());
+                assert!(matches!(&r.verdict, Verdict::SignWithWarnings(w) if w.len() == 1 && w[0].contains("x402 signing domain")), "{}", r.text());
             }
         }
         // Permit2 as a target, whatever the function
@@ -6134,7 +6199,7 @@ mod tests {
             o
         };
         let base = open(&golden);
-        assert_eq!(base.verdict, Verdict::Sign, "{}", base.text());
+        assert!(matches!(&base.verdict, Verdict::SignWithWarnings(w) if w.len() == 1 && w[0].contains("x402 signing domain")), "{}", base.text());
         let base_text = base.text_without_hash();
         let base_hash = base.digest_to_sign().unwrap();
         let mut refused = 0usize;

@@ -1989,7 +1989,7 @@ It returns `sellToken = tokenIn`, `mostSold = amountIn`, `notBefore` and
 - **A swap that reverts is still charged.** The charge is made when the
   swap is registered, in validation; if the market moved under the least
   bought, the operation runs, the swap reverts, nothing moves, and the
-  budget is shorter by the amount until the period turns
+  budget is shorter by the amount until the period turns, a total for good
   (`test_swap_aSwapThatRevertsIsStillCharged`).
 - **The pool is the agent's choice among the pair's pools.** The fee tier
   names it. Whatever pool it is, the account receives at least
@@ -2354,7 +2354,8 @@ the mandate.
 - **The charge is not given back.** The mint comes first, on the
   destination; the burn here may come up to `maxBlockHeight`. Whether an
   intent was used cannot be read for good from this chain, so its charge
-  returns with the next period, as an order's does [I].
+  is not given back, as an order's is not: the budget is whole again with
+  its next period, and a total counts it for good [I].
 - **The deposited balance** is held in Circle's upgradeable wallet and
   comes back by a transfer or by the depositor's withdrawal, which waits
   about seven days.
@@ -2479,7 +2480,7 @@ return the whole budget to the client.
   `test_job_aRefundOfLessThanWasApproved`). It can be spent again, on another
   job too. A refund the account asked for itself, one somebody else asked for
   first and one that came with an evaluator's rejection return the tokens, and
-  their charge stays until the period turns
+  their charge stays: in the budget until its period turns, in a total for good
   (`test_job_aRefundIsTokensAndNotBudget`,
   `test_job_aRefundThePolicyDidNotAskForStaysCharged`).
 - **The escrow can change.** It is an upgradeable proxy, and its admin can
@@ -2569,7 +2570,8 @@ path.
   budget before (`test_channel_aVoucherIsHeldToTheCharge`).
 - **What came back stays spent.** Only the payer may finish a withdrawal, so the
   policy cannot make that call and measure it. A withdrawal, a seller's refund
-  and a deposit never taken return no charge until the period turns
+  and a deposit never taken return no charge: the budget is whole again when its
+  period turns, and a total counts the deposit for good
   (`test_channel_theAgentWithdraws`,
   `test_channel_theRecordOfADepositIsNotGivenBack`).
 - **A revoke stops the vouchers already given**, which is the owner's protection

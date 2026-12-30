@@ -410,6 +410,15 @@ describe("the strategy", () => {
     assert.ok(started().every((run) => !run.includes("--nonce")));
   });
 
+  it("declines what the CLI refuses for the native budget before the key signs, and not after it signed once", () => {
+    // the CLI's words, as `an_operation_the_native_budget_does_not_cover_is_refused_with_its_figures` gets them on a
+    // local chain (signer/crates/agent-signer/tests/anvil_cli.rs)
+    const budget = "Error: the mandate's native budget does not cover this operation, and nothing is signed. Its gas can cost 12 wei, 6 gas at the 2 wei per gas it offers\n";
+    assert.equal(refusedForGood(`nonce:          0x7\n${budget}`, false), true);
+    // the bundler took the first signature and wanted a higher price, which the budget does not cover: it holds the first
+    assert.equal(refusedForGood(`${signedAndSent("0x7", "").replace(/delivery:.*\n/, "")}bundler wants maxPriorityFeePerGas ≥ 2 wei: repricing and signing once more\n${budget}`, false), false);
+  });
+
   it("does not decline a bundler's refusal of the signed operation: the bundler holds it, and the retry reuses the nonce", async () => {
     const s = strategy();
     const p = payload([{ to: MESSENGER, data: burn() }]);
@@ -417,7 +426,7 @@ describe("the strategy", () => {
     // `calls_with_rules_under_a_mandate` gets them on a local chain (signer/crates/agent-signer/tests/anvil_cli.rs)
     const refusedBy = (word: string) =>
       `${signedAndSent("0x7", "").replace(/delivery:.*\n/, "")}Error: the call was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. ` +
-      "If the operation was included and its execution reverted, what the call is charged was charged to the token's budget all the same, and returns when the budget period turns\n\nCaused by:\n" +
+      "If the operation was included and its execution reverted, what the call is charged was charged to the token's budget all the same, and is not given back: a budget is whole again when it renews, and a total counts it for good\n\nCaused by:\n" +
       `    0: the bundler refused operation ${USER_OP}, and the chain holds no such operation up to block 19. The bundler was given the signed operation all the same: ` +
       "one that does not keep its word could still deliver it while EntryPoint nonce 0x7 is unused. A retry passes `--nonce 0x7` (op send, op batch, order call), so that the two cannot both run\n" +
       `    1: eth_sendUserOperation\n    2: server returned an error response: error code -32500: ${word}\n`;

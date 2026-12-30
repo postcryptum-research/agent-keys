@@ -63,6 +63,87 @@ Beside the audit:
   whose answers carry nothing of a request in their headers and which no
   proxy stands before.
 
+Of an automated review of everything since `v0.1.0-pre.5`:
+
+- `owner app`: four things the review of an operation showed or signed (#774).
+  A handover of the account's root to a contract that checks no owner's key is
+  refused; signed, it left the owner unable to act or to revoke the agent. An
+  unknown token under the signing domain of a token the build knows is refused:
+  the agent's x402 payments would have moved the known one, which the screen did
+  not name. A domain the build cannot place is in bold and warned of. The names
+  in an order's document stand in quotes, marked as unverified. And what becomes
+  of a venue's charge is said of a lifetime total too, which counts it for good.
+- Payment channels, before their first release: `owner remove-vouchers` takes the
+  validator of vouchers off an account although the deployments file marks it as
+  withdrawn or names a later one, each command says that an account has a
+  withdrawn one, and a deposit is no longer charged for vouchers which the
+  validator would refuse: under a permission of another signer than it speaks
+  for, or after an `invalidateNonce` (#776). `channel pay` charges one deposit at
+  most in a run, names it whenever a payment ends without an answer, and sends
+  it again instead of charging another; an answer that was paid for is given out
+  whatever is wrong around it; and `channel withdraw` says what it does not know
+  of the vouchers given (#777).
+- `permission read` could be shown a mandate that is not the one in force (#779).
+  An installation is taken only from a call that is known to have run, and a
+  second one beside it is an error; a permission that has ended, a token under
+  another token's signing domain, and an agent's key that is the account's root
+  as well are said and counted as not established, two of them under new kinds
+  in the JSON (`notInForce`, `root`). With `--agent-id`, a registry at another
+  address than the one the build knows is no longer called the one it read, and
+  an agent's URI is printed with its control characters escaped, by `identity
+  register` too.
+- `permission revoke` and `permission rotate` no longer take a read that failed
+  for "no allowance": they end there with nothing sent (#780). A revocation with
+  a config that names neither a venue's terms nor its token takes the allowance
+  back all the same, by the tokens of the installed mandate, and terms that a
+  venue's decoder no longer takes stop what installs them and not the removal.
+  In `0.1.0-pre.5` each of the three could leave an allowance, or the mandate,
+  standing.
+- `agent-signer`: the key in an RPC's or a bundler's URL is taken out of an error
+  as the HTTP client prints the URL too (#780). In `0.1.0-pre.5` a line break at
+  the end of the variable was enough for the key to stay readable in the answer
+  of a tool of the MCP server.
+- `x402 fetch` and `pay_x402`: a seller's answer no longer has a payment booked
+  for a request the server did not price (#781). A URL with a user or a password
+  is refused, and a POST that a redirect would make a GET of is not sent on. More
+  than 64 options or signed offers are refused, where comparing them could stall
+  the client for minutes; of two signed offers of one option the one in force
+  counts; and a server's text cannot end a line of the output or turn its
+  writing around.
+- `x402 reclaim` returns to the budget what it can find where a node does not
+  serve a failed operation or refuses the search for them, and says what it did
+  not look at, in the MCP server's result too; `x402 payments` lists the payments
+  of a token that does not answer, and those of a permission that was removed
+  (#781). In the record of payments a line that was not written whole no longer
+  spoils the next one, and a payment that failed keeps its id, its status and
+  its settlement.
+- A config whose mandate can no longer be installed, and which names no
+  `account`, finds the account it made: the mandate can be read and revoked with
+  it (#781).
+- `identity register` could end in an error after the account was registered, with
+  no agent named, and a second try registers a second agent (#783). What the
+  registry holds is read at the registration's own block, asked again where a node
+  has not seen it, as is the receipt of every transaction the CLI sends, and an error
+  after that says what was done; `identity uri`,
+  `identity feedback` and `job open` read the same way, and `job open` with a used
+  `--nonce` no longer says that no job was opened. `identity feedback --out` writes
+  over no file; `identity file` names the policy that holds the permission; JSON
+  that gives a name twice is refused in a registration file and in the file of
+  `--add-payees`; and an owner's key on a phone is refused for a registration at
+  once.
+- A host on the owner's network could hold a phone session open past
+  `--phone-timeout`, and the phone's answer with it, by asking for the request many
+  times and reading nothing (#785). It could sign nothing and learn nothing the
+  session does not serve. The answers are written apart from the session, and at most
+  200 at a time.
+- `permission rotate --add-payee` writes the config in one piece, and not over an
+  edit saved while the owner signed (#785). A mandate for jobs or channels that could
+  never pay one is refused where it would be installed, and a rotation of one asks for
+  no `--old-config`.
+- What `agent-signer` prints of a charge that is not given back (an order, a swap, a
+  call at a venue, a transfer through Circle's Gateway) says that a token's total
+  counts it for good, and not only that the budget renews (#786).
+
 ### Changed
 
 - `agent-signer`: a command line the CLI does not take (a mistyped flag, a

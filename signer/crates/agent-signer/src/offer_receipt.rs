@@ -113,6 +113,13 @@ impl Offer {
         self.valid_until != 0 && self.valid_until < now
     }
 
+    /// Why an option whose own offer has ended is passed over: the server may
+    /// refuse a payment of it, and the amount would stay booked for nothing.
+    /// An offer with no valid signature states nothing, its end included.
+    pub fn over(&self, now: u64) -> Option<String> {
+        (self.ended(now) && !matches!(self.signer, Signer::NotValid(_))).then(|| format!("its signed offer ended at {} ({} s ago)", self.valid_until, now.saturating_sub(self.valid_until)))
+    }
+
     /// One line: who signed, for which URL, until when. `asked` is the URL
     /// that answered `402`, named where the offer is for another.
     pub fn line(&self, asked: &str) -> String {
@@ -341,13 +348,16 @@ pub fn offers(required: &Value) -> &[Value] {
     required.get("extensions").and_then(|e| e.get(OFFER_RECEIPT)).and_then(|e| e.pointer("/info/offers")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default()
 }
 
-/// The signed offer of one option of the server's list, `accepted`: the first
+/// The signed offer of one option of the server's list, `accepted`: one
 /// whose signed terms are that option's (`scheme`, `network` and `amount`,
 /// each the same text; `asset` and `payTo`, each the same address), as the
 /// extension has a client match them. `acceptIndex` decides nothing: it is
 /// not signed. An offer that does not read (no payload of the extension's
-/// form) is no option's. `asked` is the URL that answered `402`.
-pub fn offer_for(offers: &[Value], accepted: &Value, asked: &str) -> Option<Offer> {
+/// form) is no option's. `asked` is the URL that answered `402`. Of several
+/// the first in force at `now` is taken, else the first that has ended, and
+/// one with no valid signature last: a seller may leave an old offer beside
+/// its current one (#781).
+pub fn offer_for(offers: &[Value], accepted: &Value, asked: &str, now: u64) -> Option<Offer> {
     let of_option = |key: &str| accepted.get(key).and_then(Value::as_str);
     let payee = of_option("payTo").and_then(|to| to.parse::<Address>().ok());
     // an address may be written in either case: the same one is the same term
@@ -355,7 +365,7 @@ pub fn offer_for(offers: &[Value], accepted: &Value, asked: &str) -> Option<Offe
         (Some(Ok(listed)), Ok(signed)) => listed == signed,
         _ => of_option(key) == Some(signed),
     };
-    offers.iter().find_map(|signed| {
+    let of_the_terms = offers.iter().filter_map(|signed| {
         let (payload, checked) = payload(signed).ok()?;
         let terms = offer_terms(&payload).ok()?;
         let same = of_option("scheme") == Some(&terms.scheme)
@@ -370,6 +380,12 @@ pub fn offer_for(offers: &[Value], accepted: &Value, asked: &str) -> Option<Offe
             resource_url: terms.resource_url,
             valid_until: terms.valid_until,
         })
+    });
+    // the first of the least
+    of_the_terms.min_by_key(|offer| match offer.signer {
+        Signer::NotValid(_) => 2,
+        _ if offer.ended(now) => 1,
+        _ => 0,
     })
 }
 
@@ -378,7 +394,7 @@ pub fn offer_for(offers: &[Value], accepted: &Value, asked: &str) -> Option<Offe
 /// such an offer says nothing of the option it points at.
 pub fn misdirected(offers: &[Value], accepted: &Value, index: usize) -> usize {
     let points_here = |o: &&Value| o.get("acceptIndex").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok()) == Some(index);
-    offers.iter().filter(points_here).filter(|o| offer_for(std::slice::from_ref(*o), accepted, "").is_none()).count()
+    offers.iter().filter(points_here).filter(|o| offer_for(std::slice::from_ref(*o), accepted, "", 0).is_none()).count()
 }
 
 /// What a receipt is read against: the payment just made.
@@ -510,7 +526,7 @@ mod tests {
             assert_eq!(terms.digest.to_string(), case["digest"].as_str().unwrap(), "{what}");
             assert_eq!(recover(signed.get("signature"), terms.digest).unwrap(), address(&case["signer"]), "{what}");
             let url = signed["payload"]["resourceUrl"].as_str().unwrap();
-            let offer = offer_for(std::slice::from_ref(signed), &option_of(&signed["payload"]), url).unwrap_or_else(|| panic!("{what}: not matched"));
+            let offer = offer_for(std::slice::from_ref(signed), &option_of(&signed["payload"]), url, 0).unwrap_or_else(|| panic!("{what}: not matched"));
             let by = address(&case["signer"]);
             assert_eq!(offer.signer, if by == payee { Signer::Payee(by) } else { Signer::Another(by) }, "{what}");
             assert_eq!((offer.for_url_asked, offer.valid_until), (true, signed["payload"]["validUntil"].as_u64().unwrap()), "{what}");
@@ -548,7 +564,7 @@ mod tests {
         without.as_object_mut().unwrap().remove("transaction");
         assert_eq!(receipt_terms(object(&without)).unwrap().digest, receipt_terms(object(with)).unwrap().digest);
         // and an offer that names no end never ends
-        let offer = offer_for(std::slice::from_ref(&v["offers"][1]["signed"]), &option_of(&v["offers"][1]["signed"]["payload"]), "").unwrap();
+        let offer = offer_for(std::slice::from_ref(&v["offers"][1]["signed"]), &option_of(&v["offers"][1]["signed"]["payload"]), "", 0).unwrap();
         assert!(!offer.ended(u64::MAX));
     }
 
@@ -573,7 +589,7 @@ mod tests {
             assert_ne!(&changed["payload"][*field], to);
             changed["payload"][*field] = to.clone();
             // matched against its own changed terms, so that the match is not what refuses it
-            let offer = offer_for(std::slice::from_ref(&changed), &option_of(&changed["payload"]), "").unwrap();
+            let offer = offer_for(std::slice::from_ref(&changed), &option_of(&changed["payload"]), "", 0).unwrap();
             assert!(matches!(offer.signer, Signer::Another(by) if by != payee), "{field}: {:?}", offer.signer);
         }
         let signed = &v["receipts"][1]["signed"];
@@ -627,7 +643,7 @@ mod tests {
             assert!(got.line().starts_with("not valid ("), "{}", got.line());
             let mut offer = v["offers"][0]["signed"].clone();
             offer["signature"] = signature.clone();
-            let got = offer_for(std::slice::from_ref(&offer), &option_of(&offer["payload"]), "").unwrap();
+            let got = offer_for(std::slice::from_ref(&offer), &option_of(&offer["payload"]), "", 0).unwrap();
             assert!(matches!(got.signer, Signer::NotValid(_)), "{signature}: {:?}", got.signer);
         }
         // a signature with its v as 0 or 1 where the package writes 27 or 28 is the same signature
@@ -687,13 +703,13 @@ mod tests {
         }
         let option = option_of(&offer["payload"]);
         for odd in &not_offers {
-            assert_eq!(offer_for(std::slice::from_ref(odd), &option, ""), None, "{odd}");
+            assert_eq!(offer_for(std::slice::from_ref(odd), &option, "", 0), None, "{odd}");
         }
         // among them, the good one is still found, wherever it stands
         let mut list = not_offers.clone();
         list.push(offer.clone());
         list.extend(not_offers.iter().cloned());
-        assert_eq!(offer_for(&list, &option, "").unwrap().signer, Signer::Payee(payee));
+        assert_eq!(offer_for(&list, &option, "", 0).unwrap().signer, Signer::Payee(payee));
 
         for (pointer, to) in [
             ("/format", Some(json!("pgp"))),
@@ -759,18 +775,18 @@ mod tests {
         let (a, b) = (option_of(&second["payload"]), option_of(&first["payload"]));
         assert_eq!((first["acceptIndex"].as_u64(), second["acceptIndex"].as_u64()), (Some(0), Some(0)));
         let list = [first.clone(), second.clone()];
-        assert_eq!(offer_for(&list, &a, "").unwrap().signed, second);
-        assert_eq!(offer_for(&list, &b, "").unwrap().signed, first);
+        assert_eq!(offer_for(&list, &a, "", 0).unwrap().signed, second);
+        assert_eq!(offer_for(&list, &b, "", 0).unwrap().signed, first);
         // both say acceptIndex 0: one is of option 0's terms, the other names it and is not
         assert_eq!((misdirected(&list, &a, 0), misdirected(&list, &b, 1), misdirected(&list, &a, 1)), (1, 0, 0));
         // an option none of them is of: each term in turn
         for (term, to) in [("scheme", "upto"), ("network", "eip155:1"), ("asset", "0x0000000000000000000000000000000000000001"), ("payTo", "0x0000000000000000000000000000000000000002"), ("amount", "10001"), ("amount", "010000"), ("amount", "10000.0")] {
             let mut other = b.clone();
             other[term] = json!(to);
-            assert_eq!(offer_for(&list, &other, ""), None, "{term}");
+            assert_eq!(offer_for(&list, &other, "", 0), None, "{term}");
             let mut missing = b.clone();
             missing.as_object_mut().unwrap().remove(term);
-            assert_eq!(offer_for(&list, &missing, ""), None, "no {term}");
+            assert_eq!(offer_for(&list, &missing, "", 0), None, "no {term}");
         }
         // an address in the other case is the same address: the option's token and payee match, and the
         // signer is still compared as an address
@@ -778,7 +794,7 @@ mod tests {
         lower["asset"] = json!(b["asset"].as_str().unwrap().to_lowercase());
         lower["payTo"] = json!(b["payTo"].as_str().unwrap().to_lowercase());
         assert_ne!(lower, b);
-        assert_eq!(offer_for(&list, &lower, "").unwrap().signer, Signer::Payee(payee));
+        assert_eq!(offer_for(&list, &lower, "", 0).unwrap().signer, Signer::Payee(payee));
         // without acceptIndex, or with one out of range or of no kind, the offer is found all the same
         for index in [None, Some(json!(7)), Some(json!(-1)), Some(json!("0")), Some(Value::Null)] {
             let mut moved = first.clone();
@@ -786,13 +802,46 @@ mod tests {
                 Some(i) => moved["acceptIndex"] = i,
                 None => drop(moved.as_object_mut().unwrap().remove("acceptIndex")),
             }
-            assert_eq!(offer_for(std::slice::from_ref(&moved), &b, "").unwrap().signer, Signer::Payee(payee));
+            assert_eq!(offer_for(std::slice::from_ref(&moved), &b, "", 0).unwrap().signer, Signer::Payee(payee));
         }
         // where two are of the same terms, the first in the server's order is taken
         let by_another = v["offers"][3]["signed"].clone();
         assert_eq!(option_of(&by_another["payload"]), b);
-        assert_eq!(offer_for(&[by_another.clone(), first.clone()], &b, "").unwrap().signer, Signer::Another(address(&v["another"])));
-        assert_eq!(offer_for(&[first, by_another], &b, "").unwrap().signer, Signer::Payee(payee));
+        assert_eq!(offer_for(&[by_another.clone(), first.clone()], &b, "", 0).unwrap().signer, Signer::Another(address(&v["another"])));
+        assert_eq!(offer_for(&[first, by_another], &b, "", 0).unwrap().signer, Signer::Payee(payee));
+    }
+
+    /// #781: an offer that has ended hides none that has not, and one with no valid signature
+    /// rules nothing out.
+    #[test]
+    fn a_current_offer_is_taken_before_an_ended_one_and_a_false_one_ends_nothing() {
+        let v = vectors();
+        // of one option, by two keys: the first ends, and the second is changed to end later
+        let ends = v["offers"][0]["signed"].clone();
+        let until = ends["payload"]["validUntil"].as_u64().unwrap();
+        let option = option_of(&ends["payload"]);
+        let mut later = v["offers"][3]["signed"].clone();
+        assert_eq!(option_of(&later["payload"]), option);
+        let mut false_one = ends.clone();
+        false_one["signature"] = json!("0x00");
+        later["format"] = json!("jws");
+        let body = json!({"version": 1, "resourceUrl": "https://api.example.com/premium-data", "scheme": option["scheme"], "network": option["network"],
+            "asset": option["asset"], "payTo": option["payTo"], "amount": option["amount"], "validUntil": until + 100});
+        later["signature"] = json!(format!("e30.{}.AA", URL_SAFE_NO_PAD.encode(body.to_string())));
+        let taken = |list: &[&Value], at: u64| offer_for(&list.iter().map(|o| (*o).clone()).collect::<Vec<_>>(), &option, "", at).unwrap();
+        for list in [[&ends, &later], [&later, &ends]] {
+            assert_eq!(taken(&list, until + 1).signed, later, "the one in force, wherever it stands");
+            assert_eq!(taken(&list, until).signed, *list[0], "both in force: the server's order");
+            assert_eq!(taken(&list, until + 101).signed, *list[0], "both ended: the server's order");
+            assert!(taken(&list, until + 101).over(until + 101).is_some());
+        }
+        // one with no valid signature is taken where there is no other, and its end is no seller's word
+        for list in [[&false_one, &ends], [&ends, &false_one]] {
+            assert_eq!(taken(&list, until + 1).signed, ends);
+        }
+        let alone = taken(&[&false_one], until + 1);
+        assert!(matches!(alone.signer, Signer::NotValid(_)) && alone.ended(until + 1) && alone.over(until + 1).is_none(), "{alone:?}");
+        assert!(taken(&[&ends], until + 1).over(until + 1).is_some());
     }
 
     #[test]
@@ -801,7 +850,7 @@ mod tests {
         let signed = &v["offers"][0]["signed"];
         let option = option_of(&signed["payload"]);
         let until = signed["payload"]["validUntil"].as_u64().unwrap();
-        let offer = offer_for(std::slice::from_ref(signed), &option, "https://api.example.com/premium-data").unwrap();
+        let offer = offer_for(std::slice::from_ref(signed), &option, "https://api.example.com/premium-data", 0).unwrap();
         assert_eq!((offer.ended(until - 1), offer.ended(until), offer.ended(until + 1), offer.ended(0)), (false, false, true, false));
         assert!(offer.for_url_asked);
         assert_eq!(
@@ -822,12 +871,12 @@ mod tests {
             ("https://api.example.com/Premium-Data", false),
             ("", false),
         ] {
-            let offer = offer_for(std::slice::from_ref(signed), &option, asked).unwrap();
+            let offer = offer_for(std::slice::from_ref(signed), &option, asked, 0).unwrap();
             assert_eq!(offer.for_url_asked, same, "{asked}");
             assert_eq!(offer.line(asked).contains(&format!("(the URL asked was {asked})")), !same, "{asked}");
             assert_eq!(offer.json()["forThisUrl"], same);
         }
-        let another = offer_for(std::slice::from_ref(&v["offers"][3]["signed"]), &option, "").unwrap();
+        let another = offer_for(std::slice::from_ref(&v["offers"][3]["signed"]), &option, "", 0).unwrap();
         assert!(another.line("").starts_with(&format!("signed by another key than the payee's, {}", address(&v["another"]))), "{}", another.line(""));
         assert_eq!(another.json()["check"], "another key");
     }
@@ -840,9 +889,9 @@ mod tests {
         let p = &signed["payload"];
         let (payer, at) = (address(&p["payer"]), p["issuedAt"].as_u64().unwrap());
         let (tx, url) = (p["transaction"].as_str().unwrap(), p["resourceUrl"].as_str().unwrap());
-        let offer = offer_for(std::slice::from_ref(&v["offers"][1]["signed"]), &option_of(&v["offers"][1]["signed"]["payload"]), "").unwrap();
+        let offer = offer_for(std::slice::from_ref(&v["offers"][1]["signed"]), &option_of(&v["offers"][1]["signed"]["payload"]), "", 0).unwrap();
         assert_eq!(offer.resource_url, url);
-        let elsewhere = offer_for(std::slice::from_ref(&v["offers"][0]["signed"]), &option_of(&v["offers"][0]["signed"]["payload"]), "").unwrap();
+        let elsewhere = offer_for(std::slice::from_ref(&v["offers"][0]["signed"]), &option_of(&v["offers"][0]["signed"]["payload"]), "", 0).unwrap();
         let mut settled = settlement(signed);
         // a transaction hash in the other case is the same transaction
         settled["transaction"] = json!(tx.to_uppercase().replace("0X", "0x"));
@@ -911,7 +960,7 @@ mod tests {
         let hostile = "https://x.example/a\n\u{1b}[2Ksigned offer:   signed by the payee\", for";
         let mut offer = v["offers"][0]["signed"].clone();
         offer["payload"]["resourceUrl"] = json!(hostile);
-        let line = offer_for(std::slice::from_ref(&offer), &option_of(&offer["payload"]), "https://asked.example/").unwrap().line("https://asked.example/");
+        let line = offer_for(std::slice::from_ref(&offer), &option_of(&offer["payload"]), "https://asked.example/", 0).unwrap().line("https://asked.example/");
         assert!(!line.contains('\n') && !line.contains('\u{1b}') && line.matches("signed offer:").count() == 1, "{line}");
         assert!(line.contains(r#"for "https://x.example/a\n\u{1b}[2Ksigned offer:   signed by the payee\", for" (the URL asked was https://asked.example/)"#), "{line}");
         let mut receipt = v["receipts"][1]["signed"].clone();
@@ -935,7 +984,7 @@ mod tests {
         assert_eq!((Value::Object(read_offer), checked), (v["jws"]["offerPayload"].clone(), false));
         let (read_receipt, checked) = payload(receipt).unwrap();
         assert_eq!((Value::Object(read_receipt), checked), (v["jws"]["receiptPayload"].clone(), false));
-        let got = offer_for(std::slice::from_ref(offer), &option_of(&v["jws"]["offerPayload"]), "").unwrap();
+        let got = offer_for(std::slice::from_ref(offer), &option_of(&v["jws"]["offerPayload"]), "", 0).unwrap();
         assert_eq!((got.signer.clone(), got.valid_until), (Signer::NotChecked, 1703123516));
         assert!(got.ended(1703123517), "its end is read and held to");
         assert_eq!(got.json()["check"], "not checked");

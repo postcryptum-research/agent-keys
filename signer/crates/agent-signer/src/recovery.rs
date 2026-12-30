@@ -283,7 +283,7 @@ impl Session {
         let data: Bytes = ITimelockedRecovery::startCall { account: self.account, signature: signature.clone() }.abi_encode().into();
         let tx = match self.gas_wallet {
             None => None,
-            Some(_) => Some(done("owner recover --start", &module.start(self.account, signature).send().await?.get_receipt().await?)?),
+            Some(_) => Some(done("owner recover --start", &self.mined(module.start(self.account, signature).send().await?).await?)?),
         };
         Ok(Started { tx, validator, data, delay: state.delay })
     }

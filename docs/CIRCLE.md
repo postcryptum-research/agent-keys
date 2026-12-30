@@ -938,8 +938,8 @@ testnet as the source.
   Circle counts it [V the policy's `tokenLimit`, `tokenTotal`, `configs`
   and `total`, the wallet's `availableBalance`, the token's `allowance` and
   Circle's `/v1/balances`, read again at 13:52 UTC, unchanged but for the
-  burns]. The fee cap's part of a charge is not given back: it returns
-  when the period turns.
+  burns]. The fee cap's part of a charge is not given back: the budget is
+  whole again when its period turns, and a total counts it for good.
 
 **What Circle's Gateway does with the account's answer.** Circle asks the
 account once: when the agent requests a transfer, Circle's service checks
@@ -957,8 +957,9 @@ by a withdrawal of the depositor's own that waits about seven days [V the
 wallet's `withdrawalDelay()` read on the three test networks on
 2026-12-19: 3,024,000 blocks on Base Sepolia, 50,400 on Sepolia, 1,209,600
 on Arc testnet; I for the days, from the chains' block times]. Each
-transfer's charge, its value and its fee cap, is not given back: it
-returns when the mandate's period turns, as an order's does [I: whether an
+transfer's charge, its value and its fee cap, is not given back: the
+budget is whole again when the mandate's period turns, and a token's total
+counts it for good, as with an order [I: whether an
 intent was used cannot be read for good from the source chain, since
 Gateway mints on the destination before it burns here].
 

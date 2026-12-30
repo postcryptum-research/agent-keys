@@ -137,6 +137,17 @@ pub fn withdrawn_notice(what: &str, module: Address, why: &str) -> String {
     )
 }
 
+/// The notice of a withdrawn validator of vouchers (#776). It is the
+/// account's and no mandate's, so a rotation leaves it where it is: the owner
+/// takes it off.
+pub fn withdrawn_vouchers_notice(module: Address, why: &str) -> String {
+    format!(
+        "WITHDRAWN: the validator of vouchers {module} is withdrawn: {why}. It is installed on no account and no voucher is \
+         signed for it here. An owner whose account has it takes it off: `owner remove-vouchers`, signed with the owner key \
+         (docs/DEPLOYMENTS.md)"
+    )
+}
+
 impl Deployments {
     /// Every earlier instance of `name` the file keeps (`<name>V<n>`): the
     /// CLI reads their keys for the pre-signature checks and refuses them as
@@ -601,6 +612,13 @@ impl VenueKind {
         VenueKind::Channels,
     ];
 
+    /// Whether the venue is paid from within the agent's own operation, by an
+    /// approval of that operation or by a signature: the owner's mandate then
+    /// comes with no allowance for it.
+    pub fn pays_within_an_operation(self) -> bool {
+        matches!(self, VenueKind::Jobs | VenueKind::Channels)
+    }
+
     /// The decoder the deployments file names for this kind of venue, if any.
     pub fn listed(self, dep: &Deployments) -> Option<Address> {
         match self {
@@ -685,15 +703,11 @@ impl VenueEntry {
             Some(document) => match read(document) {
                 Err(why) => format!("appData {pinned}: this build does not read its document: {why}. As written: {}", as_written(document)),
                 Ok(read) => {
-                    let application = match (&read.app_code, &read.environment) {
-                        (Some(code), Some(environment)) => format!("{code} ({environment})"),
-                        (Some(code), None) => code.clone(),
-                        (None, _) => "not named".to_string(),
-                    };
                     let before = read.pre_hooks.iter().map(|hook| format!("before an order, {}", hook.text()));
                     let after = read.post_hooks.iter().map(|hook| format!("after an order, {}", hook.text()));
                     format!(
-                        "appData {pinned}: application {application}; partner fee: {}; calls around an order: {}",
+                        "appData {pinned}: application {}; partner fee: {}; calls around an order: {}",
+                        read.application(),
                         or_none(read.partner_fees.iter().map(|fee| fee.text()).collect()),
                         or_none(before.chain(after).collect())
                     )
@@ -975,8 +989,6 @@ pub struct AgentConfig {
     pub policy: PolicyConfig,
 }
 
-/// The largest `bundlerFeeFloorWei` the CLI takes: 1000 gwei, far above any
-/// floor seen, so that a figure written in the wrong unit is refused.
 /// Where the config holds a list, `[]` standing for an entry of one. A list
 /// anywhere else stands where the config has an object, and serde's derived
 /// reader takes a list for an object, its values by position: a token's cap
@@ -1052,6 +1064,8 @@ fn placeholders_left(value: &serde_json::Value, shown: &str, left: &mut Vec<Stri
     }
 }
 
+/// The largest `bundlerFeeFloorWei` the CLI takes: 1000 gwei, far above any
+/// floor seen, so that a figure written in the wrong unit is refused.
 pub const MAX_BUNDLER_FEE_FLOOR_WEI: u64 = 1_000_000_000_000;
 
 /// The largest `bundlerPreVerificationFactor` the CLI takes. With it a
@@ -1746,6 +1760,58 @@ pub struct NewPayee {
     pub name: Option<String>,
 }
 
+/// JSON in which no object gives a name twice. `serde_json` takes the last of
+/// two and says nothing, and another reader may take the first: what such a
+/// document says depends on who reads it (#783).
+pub(crate) fn json_once(text: &[u8]) -> Result<serde_json::Value> {
+    use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+    struct Once;
+    impl<'de> Deserialize<'de> for Once {
+        fn deserialize<D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Self, D::Error> {
+            from.deserialize_any(Once)
+        }
+    }
+    impl<'de> Visitor<'de> for Once {
+        type Value = Once;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a JSON value")
+        }
+        fn visit_unit<E: Error>(self) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_bool<E: Error>(self, _: bool) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_i64<E: Error>(self, _: i64) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_u64<E: Error>(self, _: u64) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_f64<E: Error>(self, _: f64) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_str<E: Error>(self, _: &str) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> std::result::Result<Once, A::Error> {
+            while list.next_element::<Once>()?.is_some() {}
+            Ok(Once)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut object: A) -> std::result::Result<Once, A::Error> {
+            let mut names = std::collections::HashSet::new();
+            while let Some((name, _)) = object.next_entry::<String, Once>()? {
+                if let Some(twice) = names.replace(name) {
+                    return Err(A::Error::custom(format!("the name {twice:?} is given twice in one object")));
+                }
+            }
+            Ok(Once)
+        }
+    }
+    serde_json::from_slice::<Once>(text)?;
+    Ok(serde_json::from_slice(text)?)
+}
+
 /// The entries of an `--add-payees` file: a JSON list of
 /// `{"token": …, "payee": …, "name": …}`, the name optional. Anything else
 /// is refused whole: a file half read would add half of what its owner
@@ -1754,7 +1820,7 @@ pub struct NewPayee {
 /// says which address is the token.
 pub fn new_payees(text: &[u8]) -> Result<Vec<NewPayee>> {
     const FORM: &str = "not a JSON list of {\"token\": \"0x…\", \"payee\": \"0x…\", \"name\": \"…\"} (the name may be left out)";
-    let entries: Vec<serde_json::Value> = serde_json::from_slice(text).context(FORM)?;
+    let entries: Vec<serde_json::Value> = json_once(text).and_then(|list| Ok(serde_json::from_value(list)?)).context(FORM)?;
     if entries.is_empty() {
         anyhow::bail!("the list is empty: it names no payee to add");
     }
@@ -1822,6 +1888,41 @@ pub fn read_auth_file(path: &Path) -> Result<Vec<u8>> {
     let mut secret = Vec::new();
     file.read_to_end(&mut secret).with_context(|| format!("reading {}", path.display()))?;
     Ok(secret)
+}
+
+/// The config with payees added, in the place of the one a rotation read as
+/// `was`. A file that says something else by now was edited while the owner
+/// signed, and is left as it is (#785).
+pub fn rewrite_config(path: &Path, was: &[u8], now: &[u8]) -> Result<()> {
+    // the file itself, where the path is a link to it
+    let file = path.canonicalize().with_context(|| format!("finding {}", path.display()))?;
+    if std::fs::read(&file).with_context(|| format!("reading {}", path.display()))? != was {
+        anyhow::bail!("{} was changed while the rotation ran, and is not written over", path.display());
+    }
+    let permissions = std::fs::metadata(&file).with_context(|| format!("reading {}", path.display()))?.permissions();
+    put_in_place(&file, now, Some(permissions))
+}
+
+/// Writes a file whole beside `path` and puts it in its place, so that a run
+/// cut short leaves what was there. Readable by its owner only, on Unix,
+/// where no `permissions` are given.
+pub fn put_in_place(path: &Path, bytes: &[u8], permissions: Option<std::fs::Permissions>) -> Result<()> {
+    use std::io::Write;
+    let fresh = path.with_extension("json.new");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = (|| -> std::io::Result<()> {
+        let mut file = options.open(&fresh)?;
+        file.write_all(bytes)?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        file.sync_all()?;
+        std::fs::rename(&fresh, path)
+    })();
+    written.with_context(|| format!("writing {}", path.display()))
 }
 
 /// Write a record that names a device (an enrollment, an attestation
@@ -2151,12 +2252,41 @@ mod payee_tests {
             let refused = format!("{:#}", new_payees(text.as_bytes()).unwrap_err());
             assert!(refused.contains(why), "{text}: {refused}");
         }
+        // a name written twice: which of the two values counts depends on the reader (#783)
+        let twice = format!("{:#}", new_payees(format!(r#"[{{"token": "{token}", "payee": "{payee}", "payee": "{token}"}}]"#).as_bytes()).unwrap_err());
+        assert!(twice.contains(r#"the name "payee" is given twice in one object"#), "{twice}");
         // the entry at fault is counted, from 0
         let second = format!("{:#}", new_payees(format!(r#"[{{"token": "{token}", "payee": "{payee}"}}, ["{token}", "{payee}"]]"#).as_bytes()).unwrap_err());
         assert!(second.starts_with("entry 1 is ["), "{second}");
         // an unknown field is named, so that a misspelt one is found
         let unknown = format!("{:#}", new_payees(format!(r#"[{{"token": "{token}", "payee": "{payee}", "nmae": "x"}}]"#).as_bytes()).unwrap_err());
         assert!(unknown.contains("nmae"), "{unknown}");
+    }
+
+    /// #783: a name given twice in one object is refused wherever the object stands, however the
+    /// name is written, and every other JSON is read as `serde_json` reads it.
+    #[test]
+    fn json_with_a_name_given_twice_in_one_object_is_refused() {
+        for text in [
+            r#"{"a": 1, "a": 1}"#,
+            r#"{"a": 1, "b": 2, "a": 3}"#,
+            r#"{"a": 1, "\u0061": 2}"#,
+            r#"[{"x": {"a": 1, "a": 2}}]"#,
+            r#"{"x": [[], [{"a": null, "a": null}]]}"#,
+        ] {
+            let why = format!("{:#}", json_once(text.as_bytes()).unwrap_err());
+            assert!(why.contains(r#"the name "a" is given twice in one object"#), "{text}: {why}");
+        }
+        for text in [
+            r#"{"a": {"a": {"a": 1}}, "A": [{"a": 1}, {"a": 2}]}"#,
+            r#"[null, true, -1, 18446744073709551615, 1.5, "a", "a", [], {}]"#,
+            r#""a""#,
+        ] {
+            assert_eq!(json_once(text.as_bytes()).unwrap(), serde_json::from_str::<serde_json::Value>(text).unwrap());
+        }
+        for text in ["", "{", r#"{"a": 1} {"a": 2}"#, "nope"] {
+            assert!(json_once(text.as_bytes()).is_err(), "{text}");
+        }
     }
 
     #[test]
@@ -2262,18 +2392,18 @@ mod payee_tests {
         let said = |document: &str| venue("cowswap", Some(hash(document)), Some(document)).order_data().unwrap().unwrap();
         assert_eq!(
             said(WITH_FEE),
-            "appData 0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c: application agent-keys; \
+            "appData 0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c: application \"agent-keys\" (from the document, unverified); \
              partner fee: 0.5% of each order's volume, to 0x2222222222222222222222222222222222222222; calls around an order: none"
         );
         assert_eq!(
             said(PLAIN),
-            "appData 0xff35b27d3becf5bedb50f018665d69bb556d9c86ac4b9250808701ad70f5977f: application agent-keys; partner fee: none; calls around an order: none"
+            "appData 0xff35b27d3becf5bedb50f018665d69bb556d9c86ac4b9250808701ad70f5977f: application \"agent-keys\" (from the document, unverified); partner fee: none; calls around an order: none"
         );
         // every fee and every call, each as the phone says it, the calls before an order ahead of those after it
         assert_eq!(
             said(CALLS),
             format!(
-                "appData {}: application x (staging); partner fee: 0.5% of each order's volume, to 0x2222222222222222222222222222222222222222; \
+                "appData {}: application \"x\", environment \"staging\" (from the document, unverified); partner fee: 0.5% of each order's volume, to 0x2222222222222222222222222222222222222222; \
                  20% of what an order gets above its own limit price, at most 0.3% of its volume, to 0x52908400098527886E0F7030069857D2E4169EE7; \
                  calls around an order: before an order, call 0x52908400098527886E0F7030069857D2E4169EE7 with 0x, gas 21000; \
                  after an order, call 0x2222222222222222222222222222222222222222 with 0x0202, gas 2",
@@ -2712,14 +2842,9 @@ mod by_name_tests {
     /// files as they are pass the check.
     #[test]
     fn an_object_of_a_tracked_config_written_as_a_list_is_refused_with_its_place() {
+        // by name: the folder may hold a developer's own configs too
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut files: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.file_name().unwrap().to_str().is_some_and(|n| n.starts_with("agent.") && n.ends_with(".json")))
-            .collect();
-        files.sort();
-        assert!(files.len() >= 6, "{files:?}");
+        let files = ["", "enclave.", "quickstart.", "tropic01.", "window-demo.", "x402."].map(|of| dir.join(format!("agent.{of}base-sepolia.json")));
         let mut places = std::collections::BTreeSet::new();
         for file in &files {
             let text = std::fs::read_to_string(file).unwrap();

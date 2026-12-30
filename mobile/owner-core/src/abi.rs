@@ -50,4 +50,20 @@ sol! {
             external payable;
         function execute(bytes32 execMode, bytes calldata executionCalldata) external payable;
     }
+
+    /// The escrow of x402's payment channels: the payer's two calls that bring back what no seller
+    /// claimed. The owner makes them where the mandate is gone (docs/X402_CHANNELS.md).
+    interface IX402Escrow {
+        struct ChannelConfig {
+            address payer;
+            address payerAuthorizer;
+            address receiver;
+            address receiverAuthorizer;
+            address token;
+            uint40 withdrawDelay;
+            bytes32 salt;
+        }
+        function initiateWithdraw(ChannelConfig calldata config, uint128 amount) external;
+        function finalizeWithdraw(ChannelConfig calldata config) external;
+    }
 }

@@ -146,7 +146,7 @@ fn a_mandate_for_channels_is_shown_with_everyone_it_pays() {
         line(format!("! May pay: {}: channels can pay it up to the whole budget, 50 USDC", who.to_checksum(None)));
     }
     line(format!(
-        "A deposit is charged: its amount in {} — USDC (verified in this build), when the agent registers it, at most 1 hour before it is taken; the charge is not given back, also when the money comes back, it returns when budgets renew",
+        "A deposit is charged: its amount in {} — USDC (verified in this build), when the agent registers it, at most 1 hour before it is taken; the charge is not given back, also when the money comes back: a budget is whole again when it renews, and a total counts it for good",
         USD.to_checksum(None)
     ));
     line("Each request: is paid by a signature that charges nothing: together they are worth no more than the deposits charged".into());
@@ -276,4 +276,72 @@ fn the_validator_of_vouchers_is_installed_and_removed_under_its_name() {
     let mut read = owner_core::facts::of_file(&file, 84532).voucher_validators;
     read.sort();
     assert_eq!(read, [MAPS, VOUCHERS]);
+}
+
+/// The validator of vouchers passes no operation, so an account whose root it
+/// is takes no root operation again, the agent's revocation among them. The
+/// same for every other contract the build knows and that holds no owner's
+/// key: such a handover is refused, whatever name it carries. One to a
+/// validator that holds a key is still signed.
+#[test]
+fn control_is_not_handed_to_a_module_that_holds_no_key() {
+    let hand = |to: Address, f: &Facts| open_calls(vec![(ACCOUNT, U256::ZERO, kernel::change_root_calldata(to, None))], vec![], f);
+    for to in [VOUCHERS, POLICY, SIGNER, USD, ESCROW, COLLECTOR] {
+        refused(&hand(to, &facts()), "holds no owner's key");
+    }
+    let other = MAPS;
+    let mut f = facts();
+    f.names.insert(other, "P256RecoveryValidator".into());
+    f.recovery_validators.push(other);
+    for to in [VALIDATOR, other, DATA] {
+        let r = hand(to, &f);
+        assert!(!matches!(r.verdict, Verdict::Refuse(_)) && r.text().contains("! Hand control of this account to validator"), "{to}: {:?}\n{}", r.verdict, r.text());
+    }
+}
+
+/// With the mandate gone the owner takes back what is in a channel, by two
+/// calls at the escrow. Both are shown for what they do, with no expert mode:
+/// the escrow pays the channel's payer, so one of another account is refused,
+/// and so is a call with value, one with bytes beside its own, and any other
+/// function of the escrow. An escrow this build does not know is a contract
+/// like any other.
+#[test]
+fn the_owner_takes_back_what_is_in_a_channel() {
+    let config = |payer: Address, token: Address| (payer, Address::ZERO, DATA, MAPS, token, U256::from(DAY), B256::repeat_byte(3));
+    let ask = |payer: Address, token: Address, amount: u64| -> Bytes {
+        let word = keccak256("initiateWithdraw((address,address,address,address,address,uint40,bytes32),uint128)");
+        [&word[..4], &(config(payer, token), U256::from(amount)).abi_encode()].concat().into()
+    };
+    let bring = |payer: Address| -> Bytes {
+        let word = keccak256("finalizeWithdraw((address,address,address,address,address,uint40,bytes32))");
+        [&word[..4], &config(payer, USD).abi_encode()].concat().into()
+    };
+    let send = |to: Address, value: u64, call: Bytes| open_calls(vec![(to, U256::from(value), call)], vec![], &facts());
+    let (usdc, seller) = (format!("{} — USDC (verified in this build)", USD.to_checksum(None)), DATA.to_checksum(None));
+
+    let r = send(ESCROW, 0, ask(ACCOUNT, USD, 1_250_000));
+    let t = r.text();
+    assert!(matches!(r.verdict, Verdict::Sign), "{:?}\n{t}", r.verdict);
+    assert!(t.contains(&format!("Ask back from a channel: 1.25 USDC of {usdc}, paid in for {seller}: it can be brought to this account 1 day from now")), "{t}");
+    assert!(t.contains("Until then: the seller can still claim what it holds vouchers for"), "{t}");
+    let r = send(ESCROW, 0, bring(ACCOUNT));
+    let t = r.text();
+    assert!(matches!(r.verdict, Verdict::Sign), "{:?}\n{t}", r.verdict);
+    assert!(t.contains(&format!("Bring back from a channel: what was asked back of {usdc}, paid in for {seller}: to this account")), "{t}");
+    // a token the build does not know: its amount in raw units, under its address
+    let t = send(ESCROW, 0, ask(ACCOUNT, MAPS, 7)).text();
+    assert!(t.contains(&format!("Ask back from a channel: 7 (raw units, unverified decimals) of {}, paid in for", MAPS.to_checksum(None))), "{t}");
+
+    for call in [ask(MAPS, USD, 1), bring(MAPS)] {
+        refused(&send(ESCROW, 0, call), "not of this account");
+    }
+    for call in [ask(ACCOUNT, USD, 1), bring(ACCOUNT)] {
+        refused(&send(ESCROW, 1, call.clone()), "also sends value");
+        refused(&send(ESCROW, 0, [&call[..], &[0; 32]].concat().into()), "is not canonical");
+        assert!(matches!(send(ESCROW, 0, call.slice(..call.len() - 1)).verdict, Verdict::Refuse(_)));
+        for elsewhere in [COLLECTOR, MAPS] {
+            refused(&send(elsewhere, 0, call.clone()), "cannot decode");
+        }
+    }
+    refused(&send(ESCROW, 0, Bytes::from_static(&[0xd2, 0xe1, 0x3f, 0x50])), "cannot decode");
 }

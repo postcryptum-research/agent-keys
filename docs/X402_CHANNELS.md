@@ -55,7 +55,13 @@ agent-signer owner add-vouchers --agent agent.json
 
 It is an operation signed with the owner key. `owner remove-vouchers` takes the
 module off again, and every voucher given before is then worth nothing until it
-is back.
+is back. It takes off whatever instances the account has of those the
+deployments file names, an earlier one and one marked as withdrawn included. A
+mandate installed with another policy or signer than the module speaks for pays
+through no channel, and neither does any mandate after an owner's
+`invalidateNonce`, which ends the module where it stands: `channel pay` finds
+both before a deposit is charged, and after the second `owner add-vouchers`
+installs the module again.
 
 ### The mandate
 
@@ -100,13 +106,18 @@ at most 5 USDC and 50 in a period of 30 days, to one seller:
 Installing the mandate gives nobody an allowance, and none should be left to the
 escrow or its collector: a deposit is an authorization of its own (EIP-3009).
 
+A mandate under which no deposit could be made is refused at `permission add`
+and `rotate`, with the entry that is missing: the limit of the escrow's token,
+that token without a payee list, or `orderRegister` (`0x27ddae76`) on the policy
+(#785) `[V anvil_cli: requests_paid_through_a_payment_channel]`.
+
 ### What the phone shows
 
 | Row | What it says |
 |---|---|
 | Channels at | the escrow, with the decoder this build knows by address and code |
 | **May pay** (bold, one for each seller) | the address, and that channels can pay it up to the token's whole budget |
-| A deposit is charged | its amount, when the agent registers it, and by when it is taken; the charge returns when budgets renew, and not when the money comes back |
+| A deposit is charged | its amount, when the agent registers it, and by when it is taken; the charge is not given back, also when the money comes back: a budget is whole again when it renews, and a total counts it for good |
 | Each request | is paid by a signature that charges nothing: together they are worth no more than the deposits charged |
 | **When this mandate ends** (bold) | or is revoked or paused, or its key is replaced: sellers can claim nothing more |
 | Money in channels | who holds it, and the longest wait for what no seller claimed |
@@ -131,7 +142,17 @@ agent-signer channel withdraw --agent agent.json
 channel, it pays from the channel with that seller and sends the request again;
 the body goes to standard output. Where there is no channel, or no room in it,
 it pays in what `--deposit` names, and without that option it refuses and says
-how much is missing: how much money is tied up is not the server's to say.
+how much is missing: how much money is tied up is not the server's to say. A
+URL with a user or a password in it is refused, and a request that is not a GET
+is not sent on where a redirect would make a GET of it, as for `x402 fetch`
+([`ERC1271.md`](ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6)).
+
+**One run charges one deposit at most.** The deposit is signed first and then
+registered, which charges it. Whatever goes wrong after that, the message names the
+deposit, its transaction and until when it can be used, and a run before then
+sends the same one again instead of charging another. Where the node that answers
+has not seen the registration yet, the tool asks again for half a minute and then
+stops, with nothing more charged.
 
 What was signed and what the seller charged is kept in `<config>.channels.json`
 beside the config, for one process at a time. Losing the file loses no money:
@@ -150,15 +171,20 @@ the seller already had, whatever the seller says.
 **One channel a seller, and new ones when needed.** A voucher rests on at most
 sixteen deposits, so a channel paid into sixteen times is spent to its end and
 followed by a new one. The same happens after a withdrawal was asked for, and
-under a mandate installed anew.
+under a mandate installed anew. Where there are several with one seller, a
+request is paid from one that has room, then from one for which a deposit waits
+already, and otherwise the one is paid into that needs least.
 
 ### Taking money back
 
 `channel withdraw` asks the escrow for what no seller claimed, less what
 vouchers already given still allow (`--amount` names another sum), and the same
 command after the channel's delay brings it. While it waits, the seller can
-still claim what it holds vouchers for. With the mandate gone, the owner does the
-same with `--as-owner`.
+still claim what it holds vouchers for, and no payment is signed in the moment
+the withdrawal is sent. A state file older than the chain does not know what was
+promised since: the tool says so, and names no amount for it. With the mandate gone, the owner does the
+same with `--as-owner`; an owner whose key is on a phone sees there how much is
+asked back, and from the channel with which seller.
 
 **The tokens come back and the budget does not.** Only the payer itself may
 finish a withdrawal, so the policy cannot make that call and measure what
@@ -238,8 +264,9 @@ owner or an upgrade path
 - **A refund asked of the seller.** The scheme has a message by which a seller
   returns the rest of a channel at once; the tool withdraws by itself instead,
   and a refund the seller makes anyway arrives at the account.
-- **The records of `x402 fetch`** (`--record`, a seller's signed offer and
-  receipt) and a tool for it in the MCP server.
+- **The records of `x402 fetch`** (`--record`, a seller's receipt) and a tool for
+  it in the MCP server. Of a seller's signed offer it reads the end alone: an
+  option whose own offer has ended is not paid.
 
 ## The tests
 

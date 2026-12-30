@@ -229,7 +229,8 @@ fn tools() -> Value {
                 a payment as used that the server did not report, which is then not to be paid again. A booked payment \
                 goes back to the budget with x402_reclaim once it expires. When `booked` says that the server reported a \
                 successful settlement, do not pay for the same thing again: the settlement may still arrive, and \
-                x402_reclaim later lists it as settled. \
+                x402_reclaim later lists it as settled. `notRecorded` is set when the payment is missing from the user's record of \
+                payments: tell the user. \
                 Only public addresses are fetched, unless the user started the server otherwise, whatever the method and \
                 the body; no redirect is followed (a 3xx is returned as sent); each request has a timeout; a body is cut at \
                 64 KiB, and `bodyCut` says so.",
@@ -257,8 +258,9 @@ fn tools() -> Value {
             "description": "Return to the mandate's budget the x402 payments that were registered and expired unsettled. It sends \
                 an operation for each, signed with the agent's key; run again, it finds nothing more to return. Looks at the \
                 last 50,000 blocks, or from `from_block` (the block of a pay_x402 registration). `left` lists the \
-                registrations it found and did not return, each with `why`: `settled` (used or cancelled at the token: the charge stays), or `not expired` (the \
-                chain's time, `chainTime`, has not passed its `validBefore`).",
+                registrations it found and did not return, each with `why`: `settled` (used or cancelled at the token: the charge stays), `not expired` (the \
+                chain's time, `chainTime`, has not passed its `validBefore`), or that the token does not say. \
+                `failedOperationsNotRead` and `searchCutShort` say where it could not look: a payment may still be booked there.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -526,6 +528,8 @@ impl Server {
                     }
                 )
             }),
+            // this server's record (`--x402-record`) lacks this payment, and why (#781)
+            "notRecorded": paid.not_recorded,
             // refused as a bad signature, which the account itself accepted (#435), the facilitator
             // short of gas, or an offer beside an answer that is not a 402, not paid (C5)
             "note": paid.note(),
@@ -592,7 +596,7 @@ impl Server {
         };
         let sponsored = flag(args, "sponsored")?;
         let s = self.session().await?;
-        let crate::x402::Reclaim { done, kept, blocks: (from, to), chain_time } = s.x402_reclaim(from_block, sponsored).await?;
+        let crate::x402::Reclaim { done, kept, blocks: (from, to), chain_time, unread, cut_short } = s.x402_reclaim(from_block, sponsored).await?;
         let reclaimed: Vec<Value> = done
             .iter()
             .map(|(a, tx)| {
@@ -606,12 +610,17 @@ impl Server {
                 let why = match why {
                     crate::x402::Kept::Settled => "settled",
                     crate::x402::Kept::NotExpired => "not expired",
+                    crate::x402::Kept::Silent => "the token does not say whether it was used",
                 };
                 json!({"token": a.token.to_string(), "to": a.to.to_string(), "amount": a.value.to_string(), "nonce": a.nonce.to_string(),
                        "validBefore": a.valid_before.to_string(), "why": why})
             })
             .collect();
-        Ok((json!({"reclaimed": reclaimed, "left": left, "chainTime": chain_time, "fromBlock": from, "toBlock": to}).to_string(), false))
+        // as `x402 payments` names them: what one of these registered is booked, and is in neither list (#781)
+        let unread: Vec<String> = unread.iter().map(|tx| tx.to_string()).collect();
+        let found = json!({"reclaimed": reclaimed, "left": left, "failedOperationsNotRead": unread, "searchCutShort": cut_short,
+            "chainTime": chain_time, "fromBlock": from, "toBlock": to});
+        Ok((found.to_string(), false))
     }
 
     /// An HTTP client's error can carry the request's URL, and an RPC or
