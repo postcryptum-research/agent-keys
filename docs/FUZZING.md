@@ -1992,6 +1992,57 @@ time [V]:
 | a named call carries no warning | the same two |
 | a permit of the largest number is shown as a number, not "unlimited" | `a_direct_permit_is_named_with_its_holder` |
 
+### x402 with odd sellers and unreliable nodes (#781)
+
+Two local-chain tests hold what `x402 fetch`, `quote`, `reclaim` and `payments`
+do where the other side does not behave:
+
+- `x402_an_odd_answer_charges_nothing_and_a_failed_payment_keeps_what_was_known`:
+  sellers that list 65 options or 65 signed offers, that put an ended offer beside
+  the one in force or one nobody signed, that redirect a POST (301, 302, 303 and
+  307), that write line separators and marks of writing direction into every text
+  they send, that hang up on the paid request, and that cut its answer short. The
+  record of payments starts with a line cut inside a character, and once is a full
+  disk (`/dev/full`, on Linux).
+- `x402_a_node_or_a_token_that_does_not_answer_hides_no_payment_and_stops_no_reclaim`:
+  a node without one transaction, one that refuses the search for failed
+  operations, one that is behind its own logs, one that fails; a token that does
+  not say whether an authorization was used, or gives no signing domain; and a
+  permission that was removed.
+
+`an_operation_the_native_budget_does_not_cover_is_refused_with_its_figures` holds
+an operation priced again for a bundler, and
+`a_config_that_can_no_longer_be_installed_finds_the_account_it_made` a config that
+is good for reading and removing alone. Each rule was broken once, alone, on
+2026-12-30 (UTC), and a test failed each time, 43 breaks [V]:
+
+| The rule, broken | The test that failed |
+|---|---|
+| a long list of options, or of signed offers, is compared; 64 are refused | the odd answers |
+| a URL with a user or a password is asked | the odd answers |
+| a POST goes on as a GET; a GET stops at a redirect; a POST stops at a 307 | the odd answers |
+| what was not followed is not said; a fragment is a redirect | the odd answers |
+| an ended offer is taken before the current one | the odd answers, unit |
+| an offer nobody signed is taken before a true one | unit |
+| an offer nobody signed rules its option out | the odd answers, unit |
+| a refusal's reason, a settlement, the server's id or its `maxTimeoutSeconds` is printed as it came | the odd answers |
+| a character past 16 bits is written as one escape | unit |
+| a cut line is not ended; a cut character refuses the record | the odd answers |
+| a record that could not be written is not said to the model | the odd answers |
+| a failed payment's id, status or settlement is not kept | the odd answers |
+| a receipt of another payment is this one's in the CSV | unit |
+| a transaction the node does not serve, or a refused search, ends the command | the unreliable nodes |
+| a refused search is not said; the tool leaves it out, or the operations not read | the unreliable nodes |
+| a silent token ends the list and the reclaim; its payment is reclaimed; the error does not name it | the unreliable nodes |
+| a silent token is not noted | the unreliable nodes, unit |
+| a node behind its logs is asked once | the unreliable nodes |
+| a contradiction of the token's event is not noted | unit |
+| a missing signing domain ends the list | the unreliable nodes |
+| a missing signing domain is not noted | the unreliable nodes, unit |
+| a removed permission ends the list, or is a budget of nothing | the unreliable nodes |
+| an operation priced again is not judged again; the first signature is not named | the native budget |
+| an account that is there is refused; one is made of a mandate nobody can install | the config |
+
 ### A budget period of one second (#568)
 
 The policy cuts an operation's window to its period's first and last

@@ -60,6 +60,7 @@ const REFUSED_BEFORE_SIGNING = [
   /is not a venue decoder of this config/,
   /is not a venue of rules/,
   /less than this call is charged/,
+  /nothing is signed/,
   /is not in this path's nonce space/,
 ];
 
