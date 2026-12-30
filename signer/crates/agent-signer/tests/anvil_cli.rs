@@ -12872,7 +12872,7 @@ fn sponsored_and_bundled() {
     // either. It may still be included, and here it was: a retry under its nonce is refused
     let nowhere = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::NamesNoTransaction);
     let said = chain.fails(&["demo", "--agent", &cfg, "--bundler", &nowhere]);
-    assert!(said.contains("the chain's node has no receipt of that transaction") && said.contains("it may still be included"), "{said}");
+    assert!(said.contains("the chain's node has no receipt of it") && said.contains("it may still be included"), "{said}");
     assert!(!said.contains("included: tx"), "{said}");
     assert_eq!(chain.counter(), before + U256::from(6));
 
@@ -21524,17 +21524,19 @@ fn the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_
     assert_eq!(agents(), next, "one agent was registered");
 
     // a node that refuses the read, or has no receipt however often it is asked: the command ends
-    // in an error that says the registration was made, and where
+    // in an error that says the registration was made, and where. The receipt is given once, and not
+    // at the first question: the wait for the transaction asks once or twice by whether the block
+    // was there already, and it is to end with the one given, so that the next question is the command's
     let gone = |method: &'static str, signature: &str| {
         let asked = selector(signature);
-        let given = AtomicBool::new(false);
+        let (asked_once, given) = (AtomicBool::new(false), AtomicBool::new(false));
         let upstream = chain.url.clone();
         node_with(&chain, move |request| {
             let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
             match method {
                 _ if request["method"] != method => None,
                 "eth_call" => data.starts_with(&asked).then(|| json!({"error": {"code": 3, "message": "execution reverted", "data": "0x"}})),
-                _ if given.load(Ordering::SeqCst) => Some(json!({"result": null})),
+                _ if !asked_once.swap(true, Ordering::SeqCst) || given.load(Ordering::SeqCst) => Some(json!({"result": null})),
                 _ => {
                     let answer: Value = serde_json::from_str(&http_post(&upstream, &request.to_string())).unwrap();
                     given.store(!answer["result"].is_null(), Ordering::SeqCst);
