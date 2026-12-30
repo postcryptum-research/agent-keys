@@ -1040,36 +1040,42 @@ impl Session {
     }
 
     /// The first block at or after `time`, by a binary search on the
-    /// blocks' times. A node that has dropped its old blocks (EIP-4444: it
-    /// answers error 4444, "pruned history unavailable", or with no block)
-    /// is asked for some of them on the way: such a block counts as before
-    /// `time`. Where the search then ends at the first block the node keeps
-    /// and that block is after `time`, the node does not reach back to
-    /// `time`: that is refused with the reason, since what happened before
-    /// that block cannot be read from it.
+    /// blocks' times. A node that does not serve its old blocks is asked for
+    /// some of them on the way: it answers with no block, with error 4444
+    /// (EIP-4444, "pruned history unavailable"), or with words of its own
+    /// ("Archive requests require a personal token"). Whatever the words, a
+    /// block the node refuses counts as before `time`; a rate limit or a lost
+    /// connection says nothing of the block and ends the search. Where the
+    /// block right before the answer was refused, the answer is only the first
+    /// block the node serves, and the refused one may lie at or after `time`
+    /// too, in the answer's own second where a chain has several blocks in one
+    /// (#793): that is refused with the reason and the node's words, since
+    /// what happened before that block cannot be read from it.
     async fn first_block_at(&self, time: u64, latest: u64) -> Result<u64> {
-        // `None`: the node no longer keeps the block
+        // the inner error: the node answered, and does not serve the block
         let at = |n: u64| async move {
-            match self.provider.get_block_by_number(n.into()).await {
-                Ok(block) => Ok::<Option<u64>, anyhow::Error>(block.map(|b| b.header.timestamp)),
-                Err(e) => {
-                    let e = anyhow::Error::from(e);
-                    if history_dropped(&e) { Ok(None) } else { Err(e) }
-                }
+            let block = self.provider.get_block_by_number(n.into()).await;
+            let refusal = block.as_ref().is_err_and(|e| e.is_error_resp());
+            match block.with_context(|| format!("the RPC does not serve block {n}")) {
+                Ok(Some(b)) => Ok(Ok(b.header.timestamp)),
+                Ok(None) => Ok(Err(anyhow::anyhow!("the RPC does not serve block {n}"))),
+                Err(e) if refusal && !crate::x402::rate_limited(&e) => Ok(Err(e)),
+                Err(e) => Err(e),
             }
         };
-        if at(latest).await?.with_context(|| format!("the RPC does not serve its latest block {latest}"))? < time {
+        if at(latest).await?? < time {
             return Ok(latest);
         }
         let (mut lo, mut hi) = (0u64, latest);
-        // the highest block the node said it no longer keeps
-        let mut dropped: Option<u64> = None;
+        // the highest block the node refused, and its words
+        let mut dropped: Option<(u64, anyhow::Error)> = None;
         while lo < hi {
             let mid = lo.midpoint(hi);
             let before = match at(mid).await? {
-                Some(t) => t < time,
-                None => {
-                    dropped = Some(dropped.map_or(mid, |d| d.max(mid)));
+                Ok(t) => t < time,
+                // `lo` moves past it, so a later one is higher
+                Err(e) => {
+                    dropped = Some((mid, e));
                     true
                 }
             };
@@ -1079,29 +1085,16 @@ impl Session {
                 hi = mid;
             }
         }
-        // the block before the answer was dropped, not read: the answer is only the first block the node keeps
-        if dropped.and_then(|d| d.checked_add(1)) == Some(lo) {
-            let first = at(lo).await?.with_context(|| format!("the RPC does not serve block {lo}"))?;
-            if first > time {
-                bail!(
-                    "this node keeps its blocks from {lo} on ({} UTC), and the budget's window began at {} UTC: what the agent did \
-                     between the two cannot be read from it. Ask a node that keeps its history",
-                    utc(first),
-                    utc(time)
-                );
-            }
+        match dropped {
+            Some((n, e)) if n.checked_add(1) == Some(lo) => Err(e.context(format!(
+                "this node keeps its blocks from {lo} on ({} UTC), and the budget's window began at {} UTC: what the agent did in it \
+                 before that block cannot be read from it. Ask a node that keeps its history",
+                utc(at(lo).await??),
+                utc(time)
+            ))),
+            _ => Ok(lo),
         }
-        Ok(lo)
     }
-}
-
-/// True for a node's answer that it no longer keeps a block (EIP-4444's
-/// history expiry): error 4444, or its words. Matched with the words around
-/// the number, as `rate_limited` is, so that a block number with 4444 in it
-/// is not taken for one.
-fn history_dropped(e: &anyhow::Error) -> bool {
-    let text = format!("{e:#}").to_lowercase();
-    ["code 4444", "\"code\":4444", "pruned history unavailable"].iter().any(|said| text.contains(said))
 }
 
 /// The config `v` without what the review saw unused: allow entries, payees

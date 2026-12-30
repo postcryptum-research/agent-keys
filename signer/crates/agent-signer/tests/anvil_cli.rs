@@ -15195,10 +15195,11 @@ fn a_rate_limited_log_scan_waits_and_asks_again() {
 }
 
 /// `permission spent` under a budget per period looks for the block where the current window
-/// began, by a search over the blocks' times. A node that has dropped its old blocks
-/// (EIP-4444: error 4444) is asked for some of them on the way: they count as before the
-/// window, and the answer is the one a node that keeps everything gives. A node that does
-/// not reach back to the window's start is refused with the reason, not read short.
+/// began, by a search over the blocks' times. A node that does not serve its old blocks is
+/// asked for some of them on the way: they count as before the window, whatever words it
+/// refuses them with, and the answer is the one a node that keeps everything gives. A node
+/// that does not reach back to the window's start is refused with the reason and its own
+/// words, not read short. A rate limit says nothing of a block and ends the search.
 #[test]
 fn spent_is_read_from_a_node_that_dropped_old_blocks() {
     let chain = chain_or_skip!("dropped-blocks");
@@ -15222,7 +15223,9 @@ fn spent_is_read_from_a_node_that_dropped_old_blocks() {
     chain.rpc("anvil_mine", json!(["0x78"]));
     let now = chain.now();
     let start = (now / 3600 + 1) * 3600;
-    chain.advance(start - now + 5);
+    // its first block has the hour's first second as its time
+    chain.rpc("evm_setNextBlockTimestamp", json!([start]));
+    chain.rpc("evm_mine", json!([]));
     chain.ok(&["demo", "--agent", &cfg]);
     chain.rpc("anvil_mine", json!(["0xa"]));
     let time_of = |n: u64| {
@@ -15231,30 +15234,32 @@ fn spent_is_read_from_a_node_that_dropped_old_blocks() {
     };
     let latest = u64::from_str_radix(chain.rpc("eth_blockNumber", json!([])).as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
     let first = (0..=latest).find(|n| time_of(*n) >= start).expect("a block in the new hour");
-    assert!(first > 20 && time_of(first - 1) < start, "the window's first block is {first}");
+    assert!(first > 20 && time_of(first - 1) < start && time_of(first) == start, "the window's first block is {first}");
 
-    // the node keeps its blocks from `kept` on and answers 4444 for an earlier one
-    let spent_from = |kept: u64| {
+    // EIP-4444's error, and what a public node of Base Sepolia answered on 2026-12-30, with its status
+    const PRUNED: (&str, i64, &str) = ("200 OK", 4444, "pruned history unavailable");
+    const ARCHIVE: (&str, i64, &str) = ("403 Forbidden", -32602, "Archive requests require a personal token");
+    const LIMITED: (&str, i64, &str) = ("200 OK", -32005, "too many requests");
+    // the node keeps its blocks from `kept` on and answers `refusal` for an earlier one
+    let spent_from = |kept: u64, (status, code, words): (&'static str, i64, &'static str)| {
         let dropped = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let (asked, upstream) = (dropped.clone(), chain.url.clone());
         let proxy = http_stub(move |body| {
             let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
             let block = request["params"][0].as_str().and_then(|n| u64::from_str_radix(n.trim_start_matches("0x"), 16).ok());
-            let answer = match block {
+            let (status, answer) = match block {
                 Some(n) if request["method"] == "eth_getBlockByNumber" && n < kept => {
                     asked.fetch_add(1, Ordering::SeqCst);
-                    json!({"jsonrpc": "2.0", "id": request["id"], "error": {"code": 4444,
-                        "message": format!("pruned history unavailable: requested {n}, earliest available {kept}")}})
-                    .to_string()
+                    (status, json!({"jsonrpc": "2.0", "id": request["id"], "error": {"code": code, "message": words}}).to_string())
                 }
-                _ => http_post(&upstream, body),
+                _ => ("200 OK", http_post(&upstream, body)),
             };
             Some(format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
                 answer.len()
             ))
         });
-        let env = chain.dir.join(format!("kept-{kept}.env"));
+        let env = chain.dir.join(format!("kept-{kept}{code}.env"));
         std::fs::write(&env, format!("RPC_URL={proxy}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display())).unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
         cmd.args(["permission", "spent", "--agent", &cfg, "--env-file", env.to_str().unwrap()])
@@ -15268,17 +15273,29 @@ fn spent_is_read_from_a_node_that_dropped_old_blocks() {
     let whole = chain.ok(&["permission", "spent", "--agent", &cfg]);
     assert!(whole.contains("  native: spent "), "{whole}");
 
-    // dropped below the window's start: the search meets dropped blocks and the answer is the same
-    let (ok, said, met) = spent_from(first - 10);
-    assert!(ok, "{said}");
-    assert!(met > 0, "the search asked for no dropped block: the case this checks");
-    assert_eq!(said.trim(), whole.trim());
+    for refusal in [PRUNED, ARCHIVE] {
+        // dropped below the window's start: the search meets dropped blocks and the answer is the same
+        let (ok, said, met) = spent_from(first - 10, refusal);
+        assert!(ok, "{said}");
+        assert!(met > 0, "the search asked for no dropped block: the case this checks");
+        assert_eq!(said.trim(), whole.trim());
 
-    // dropped past the window's start: the node cannot say what the window holds, and that is said
-    let (ok, said, _) = spent_from(first + 5);
-    assert!(!ok, "{said}");
-    assert!(said.contains(&format!("this node keeps its blocks from {} on", first + 5)), "{said}");
-    assert!(said.contains("cannot be read from it"), "{said}");
+        // dropped past the window's start: the node cannot say what the window holds, and that is said.
+        // So it is where the first block it serves has the window's first second as its time: the one
+        // before it, refused, could have the same (#793)
+        for kept in [first + 5, first] {
+            let (ok, said, _) = spent_from(kept, refusal);
+            assert!(!ok, "{said}");
+            assert!(said.contains(&format!("this node keeps its blocks from {kept} on")), "{said}");
+            assert!(said.contains("cannot be read from it"), "{said}");
+            assert!(said.contains(refusal.2), "the node's own words: {said}");
+        }
+    }
+
+    // a rate limit is no word on the block: never taken for a dropped one
+    let (ok, said, met) = spent_from(first - 10, LIMITED);
+    assert!(!ok && met > 0, "{said}");
+    assert!(said.contains(LIMITED.2) && !said.contains("keeps its blocks"), "{said}");
 }
 
 /// The views of #470 a test reads directly: a total and what was charged to it.
