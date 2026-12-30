@@ -17042,7 +17042,6 @@ impl ChannelWorld {
     const HELD: u64 = 100_000;
 
     fn new(chain: Chain) -> Self {
-        use channel_abi::*;
         let (owner, agent) = (key(1), key(2));
         let policy = chain.addr("agentPolicy");
         // the policy of this source in the place of the deployed one
@@ -17312,7 +17311,7 @@ fn the_validator_of_vouchers_comes_off_whatever_the_file_says_of_it() {
 fn requests_paid_through_a_payment_channel() {
     use channel_abi::*;
     let w = ChannelWorld::new(chain_or_skip!("channels"));
-    let (chain, account, usd, escrow, decoder, vouchers, policy, got) = (&w.chain, &w.account, &w.usd, &w.escrow, &w.decoder, &w.vouchers, &w.policy, &w.got);
+    let (chain, account, usd, escrow, vouchers, policy, got) = (&w.chain, &w.account, &w.usd, &w.escrow, &w.vouchers, &w.policy, &w.got);
     let (owner, agent, counter, until) = (&w.owner, &w.agent, chain.addr("demoCounter"), w.until);
     const DELAY: u64 = ChannelWorld::DELAY;
     const HELD: u64 = ChannelWorld::HELD;
