@@ -5478,6 +5478,8 @@ mod tests {
         // no URL, nothing to take out; and an empty one is no URL
         assert_eq!(super::redact(&super::secrets_of([None, None]), node), node);
         assert_eq!(super::redact(&super::secrets_of([Some(""), Some(" \n")]), node), node);
+        // a variable that holds spaces alone names nothing: the lines of a text stay as they are
+        assert_eq!(super::redact(&super::secrets_of([Some(" \n")]), "one line \nand another"), "one line \nand another");
     }
 
     /// #780: the HTTP client prints a URL as it parsed it, and not as the env gave it.
