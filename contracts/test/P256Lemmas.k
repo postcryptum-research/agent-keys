@@ -1,9 +1,10 @@
-// A name for the curve's equation, for the proofs of
-// contracts/test/P256ValidatorProof.t.sol and P256SignerProof.t.sol under
-// Kontrol (issue #663). The Kontrol workflow builds those harnesses with the
-// module below, and no policy harness with this file. Two proofs of the signer
-// take FACE-OFFSETS of NativeFaceLemmas.k as well. What was run with and
-// without each is in docs/FUZZING.md.
+// A name for the curve's equation and a fact about shifts, for the proofs of
+// contracts/test/P256ValidatorProof.t.sol, P256SignerProof.t.sol and
+// TimelockProof.t.sol under Kontrol (issue #663). The Kontrol workflow builds
+// those harnesses with both modules below and WORD-DIFFERENCE of
+// VenueCallLemmas.k, and no policy harness with this file. Two proofs of the
+// signer take FACE-OFFSETS of NativeFaceLemmas.k as well. What was run with
+// and without each is in docs/FUZZING.md.
 requires "foundry.md"
 
 // A definition, with no assumption in it.
@@ -34,4 +35,19 @@ module CURVE-EQUATION
       #Equals (Y:Int *Int Y) modInt 115792089210356248762697446949407573530086143415290314195533631308867097853951 }
       => { true #Equals #curveEquation(X, Y) }
       [simplification, comm]
+endmodule
+
+// A theorem, with no assumption in it.
+module SHIFTED-OUT
+    imports FOUNDRY
+    imports INT-SYMBOLIC
+
+    // A number of N bits, shifted right by N, is 0. Kontrol has no rule for
+    // it. The recovery's delay and its start are 48 bits each of one word, and
+    // without the rule "no start is on record" stays open beside a delay whose
+    // bits above the 48th are not 0: a proof then fails on a path no execution
+    // takes.
+    rule [shifted-out]: X:Int >>Int N:Int => 0
+      requires 0 <=Int N andBool 0 <=Int X andBool X <Int 2 ^Int N
+      [simplification, concrete(N), preserves-definedness]
 endmodule
