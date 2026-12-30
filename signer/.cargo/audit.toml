@@ -19,7 +19,7 @@ ignore = [
     # file no longer run the affected code. What is left comes through
     # `alloy`, which still needs `k256` 0.13 and `elliptic-curve` 0.13 (its
     # newest on 2026-12-30, 2.10.0, included): secp256k1 for transaction types and for the
-    # gas wallet's key, a hot key that holds a few dollars. The hardware
+    # gas wallet's key, a hot key for gas alone. The hardware
     # backends do the private-key arithmetic on the device. Reviewed 2026-11-19
     # (issue #16); drop this line when `alloy` releases on `elliptic-curve`
     # 0.14 and the lockfile no longer holds `crypto-bigint` 0.5.
