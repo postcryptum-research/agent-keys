@@ -225,7 +225,10 @@ contract TradingTest is AgentPermissionTest {
         entries[1] = abi.encodePacked(bytes2(0), address(signer), abi.encode(agentX, agentY));
         ValidationId vId = ValidatorLib.permissionToIdentifier(id);
         Execution[] memory batch = new Execution[](3);
-        batch[0] = Execution(acct, 0, _installCall(vId, Kernel(payable(acct)).currentNonce(), abi.encode(entries)));
+        // Kernel's reinstall rule: an id whose stored nonce equals currentNonce needs currentNonce + 1
+        uint32 nonce = Kernel(payable(acct)).currentNonce();
+        if (Kernel(payable(acct)).validationConfig(vId).nonce == nonce) nonce++;
+        batch[0] = Execution(acct, 0, _installCall(vId, nonce, abi.encode(entries)));
         batch[1] = Execution(acct, 0, abi.encodeCall(Kernel.grantAccess, (vId, Kernel.execute.selector, true)));
         batch[2] = Execution(address(usd), 0, abi.encodeCall(MockToken.approve, (address(settlement), USD_BUDGET)));
         return _rootOp(

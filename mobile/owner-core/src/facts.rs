@@ -605,6 +605,7 @@ fn place_name(kind: VenueKind, venue: &str) -> String {
         VenueKind::CallRules | VenueKind::SeaportBid => venue.to_string(),
         VenueKind::GatewayIntent => format!("{venue} wallet"),
         VenueKind::JobEscrow { .. } => format!("{venue} contract"),
+        VenueKind::X402Channels { .. } => format!("{venue} escrow"),
     }
 }
 
@@ -619,7 +620,7 @@ fn decoder_name(kind: VenueKind, venue: &str) -> String {
         VenueKind::CallRules => format!("{venue} rules decoder"),
         VenueKind::SeaportBid => format!("{venue} bid decoder"),
         VenueKind::GatewayIntent => format!("{venue} intent decoder"),
-        VenueKind::JobEscrow { .. } => format!("{venue} decoder"),
+        VenueKind::JobEscrow { .. } | VenueKind::X402Channels { .. } => format!("{venue} decoder"),
     }
 }
 
@@ -888,6 +889,8 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                 f.recovery_validators.push(addr);
                 f.timelocked_recovery_validators.push(addr);
             }
+            // it answers for vouchers under a mandate, holds no key and passes no operation (#673)
+            k if k.starts_with("voucherValidator") => f.voucher_validators.push(addr),
             _ => {}
         }
     }
@@ -976,6 +979,8 @@ const CONTRACTS: &[(&str, &str, bool)] = &[
     ("policyRecords", "AgentPolicy records code", true),
     ("seaportBidDecoder", "Seaport bid decoder", true),
     ("gatewayIntentDecoder", "Circle Gateway intent decoder", true),
+    ("x402ChannelDecoder", "x402 payment channel decoder", true),
+    ("voucherValidator", "VoucherValidator", true),
     // a decoder of rules is one per contract, each under a key of its own
     ("callRulesAaveV3Pool", "Aave V3 pool rules decoder", false),
     ("callRulesCctpMessenger", "CCTP messenger rules decoder", false),

@@ -1293,6 +1293,7 @@ impl Session {
                     VenueKind::Seaport => "a pair without a token, a collection or a price, a pair twice, no order lifetime, a token address without code, or a collection that does not say it is an ERC-721",
                     VenueKind::Gateway => "no lifetime or one above an hour, no route or more than sixteen, a route twice, a route without a minter or a token there, or a token the Gateway wallet does not take",
                     VenueKind::Jobs => "a life of five minutes or less, no provider or no evaluator, more than sixteen of either, a zero address or one twice in its list, or an escrow now paid in another token",
+                    VenueKind::Channels => "no time for a deposit to be taken in, a withdrawal delay outside the escrow's 15 minutes to 30 days, no receiver or more than sixteen, or a zero address or one twice among them",
                 };
                 bail!("the venue decoder {} refuses this config's terms for it (`checkConfig`): {what} ({e})", v.decoder);
             }
@@ -1303,9 +1304,9 @@ impl Session {
                     code_hash,
                     place: d.venue().call().await.with_context(|| ctx("venue"))?,
                     spender: d.spender().call().await.with_context(|| ctx("spender"))?,
-                    // a venue of swaps, of rules or of jobs signs nothing: it has no domain; Gateway's decoder answers each digest itself
+                    // a venue of swaps, of rules or of jobs signs nothing: it has no domain; Gateway's decoder and the channels' answer each digest themselves
                     domain: match v.kind {
-                        VenueKind::Uniswap | VenueKind::Rules | VenueKind::Gateway | VenueKind::Jobs => B256::ZERO,
+                        VenueKind::Uniswap | VenueKind::Rules | VenueKind::Gateway | VenueKind::Jobs | VenueKind::Channels => B256::ZERO,
                         VenueKind::Cowswap | VenueKind::OneInch | VenueKind::Seaport => d.domainSeparator().call().await.with_context(|| ctx("domainSeparator"))?,
                     },
                 },
@@ -1547,10 +1548,10 @@ impl Session {
     /// messages too: an x402 authorization is signed after the operation
     /// that registers it, and an order's signature is returned only after
     /// the operation that registers the order. A new command that gave a
-    /// signature under the permission without an operation would have to
-    /// ask here itself. The owner's operations are not held by it: the
+    /// signature under the permission without an operation has to ask here
+    /// itself: `channel pay` does, for its vouchers. The owner's operations are not held by it: the
     /// rotation off the module is one of them.
-    async fn agent_may_use(&self) -> Result<()> {
+    pub(crate) async fn agent_may_use(&self) -> Result<()> {
         if self.dep.withdrawn.is_empty() {
             return Ok(());
         }
@@ -2242,6 +2243,39 @@ impl Session {
         let nonce = self.install_nonce_for(kernel::validator_id(validator)).await?;
         let call = kernel::add_recovery_calldata(self.account, validator, kernel::recovery_install_data(key, delay), nonce);
         self.send_raw_at(call, SignAs::Owner, sponsored, None).await
+    }
+
+    /// Owner operation (#673): the validator that answers for the agent's
+    /// vouchers on payment channels is installed on the account, once. It
+    /// holds no key and lets no operation through; which vouchers it answers
+    /// for is each mandate's to say.
+    pub async fn add_vouchers(&self, sponsored: bool) -> Result<Included> {
+        let validator = self.voucher_validator()?;
+        if self.is_installed(validator).await? {
+            bail!("the validator of vouchers {validator} is installed already");
+        }
+        let vid = kernel::validator_id(validator);
+        let call = kernel::install_validation_call(vid, Bytes::new(), self.install_nonce_for(vid).await?);
+        self.send_raw_at(kernel::execute_calldata(self.account, U256::ZERO, &call), SignAs::Owner, sponsored, None).await
+    }
+
+    /// Owner operation: it is taken off again. No voucher given before is good after it.
+    pub async fn remove_vouchers(&self, sponsored: bool) -> Result<Included> {
+        let validator = self.voucher_validator()?;
+        if !self.is_installed(validator).await? {
+            bail!("the validator of vouchers {validator} is not installed on this account");
+        }
+        let call = kernel::uninstall_validator_call(validator);
+        self.send_raw_at(kernel::execute_calldata(self.account, U256::ZERO, &call), SignAs::Owner, sponsored, None).await
+    }
+
+    /// The chain's validator of vouchers, as the deployments file names it.
+    pub(crate) fn voucher_validator(&self) -> Result<Address> {
+        let validator = self.dep.voucher_validator.context("the deployments file names no `voucherValidator` for this chain: payment channels are not available on it")?;
+        match self.dep.withdrawn.get(&validator) {
+            Some(why) => bail!("{}", crate::agent::withdrawn_notice("validator of vouchers", validator, why)),
+            None => Ok(validator),
+        }
     }
 
     /// A recovery key is a third key. One that is the owner key recovers

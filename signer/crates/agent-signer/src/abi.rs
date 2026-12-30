@@ -216,6 +216,43 @@ sol! {
         function refund(bytes calldata order) external view returns (address token, bytes32 name, bytes memory call);
     }
 
+    /// The escrow of x402's payment channels, `x402BatchSettlement` (#673).
+    #[sol(rpc)]
+    interface IX402Escrow {
+        #[derive(Debug, PartialEq, Eq)]
+        struct ChannelConfig {
+            address payer;
+            address payerAuthorizer;
+            address receiver;
+            address receiverAuthorizer;
+            address token;
+            uint40 withdrawDelay;
+            bytes32 salt;
+        }
+        function channels(bytes32 channelId) external view returns (uint128 balance, uint128 totalClaimed);
+        function pendingWithdrawals(bytes32 channelId) external view returns (uint128 amount, uint40 initiatedAt);
+        function initiateWithdraw(ChannelConfig calldata config, uint128 amount) external;
+        function finalizeWithdraw(ChannelConfig calldata config) external;
+        event ChannelCreated(bytes32 indexed channelId, ChannelConfig config);
+        event WithdrawInitiated(bytes32 indexed channelId, uint128 amount, uint40 finalizeAfter);
+        event WithdrawFinalized(bytes32 indexed channelId, address indexed sender, uint128 amount);
+    }
+
+    /// What `X402ChannelDecoder` adds to a decoder: its token, and a deposit
+    /// as the policy registers it.
+    #[sol(rpc)]
+    interface IX402ChannelDecoder {
+        struct Deposit { IX402Escrow.ChannelConfig channel; uint128 amount; uint48 validBefore; uint256 salt; }
+        function token() external view returns (address);
+    }
+
+    /// The validator that answers for the agent's vouchers (#673).
+    #[sol(rpc)]
+    interface IVoucherValidator {
+        function POLICY() external view returns (address);
+        function SIGNER() external view returns (address);
+    }
+
     /// AgentPolicy's side of a refund (#674): what a mandate paid at a venue
     /// and has not got back, and the call that asks the venue for it.
     #[sol(rpc)]

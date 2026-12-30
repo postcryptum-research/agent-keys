@@ -19,6 +19,9 @@ import {CallRulesDecoder} from "../src/venues/CallRulesDecoder.sol";
 import {SeaportBidDecoder} from "../src/venues/SeaportBidDecoder.sol";
 import {JobEscrowDecoder} from "../src/venues/JobEscrowDecoder.sol";
 import {JobEscrowStandIn} from "./JobEscrow.t.sol";
+import {X402ChannelDecoder} from "../src/venues/X402ChannelDecoder.sol";
+import {VoucherValidator} from "../src/VoucherValidator.sol";
+import {ChannelEscrowStandIn, CollectorStandIn, ReceivingToken} from "./X402Channel.t.sol";
 import {MockToken} from "./AgentPermission.t.sol";
 import {SeaportStandIn, ConduitStandIn} from "./SeaportTrading.t.sol";
 import {DemoCounter} from "../src/demo/DemoCounter.sol";
@@ -102,6 +105,15 @@ contract VersionsTest is Test {
         address escrow = address(new JobEscrowStandIn(new MockToken()));
         assertEq(
             JobEscrowDecoder(deployed("JobEscrowDecoder", abi.encode(escrow))).VERSION(), FIRST, "JobEscrowDecoder"
+        );
+        address channels = address(new ChannelEscrowStandIn("x402 Batch Settlement"));
+        bytes memory args = abi.encode(channels, new CollectorStandIn(channels), new ReceivingToken());
+        assertEq(X402ChannelDecoder(deployed("X402ChannelDecoder", args)).VERSION(), FIRST, "X402ChannelDecoder");
+        // any contracts stand in for the policy and the signer: the validator asks only for code there
+        assertEq(
+            VoucherValidator(deployed("VoucherValidator", abi.encode(standIn, standIn))).VERSION(),
+            FIRST,
+            "VoucherValidator"
         );
         IAAEntryPoint entryPoint = IAAEntryPoint(EntryPointLib.deploy());
         assertEq(

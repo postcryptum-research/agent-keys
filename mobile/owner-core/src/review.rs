@@ -95,6 +95,9 @@ pub struct Facts {
     /// The recovery validators among them whose key takes root only after a
     /// delay (#557): their install data is the key and that delay.
     pub timelocked_recovery_validators: Vec<Address>,
+    /// `VoucherValidator`: answers for what a mandate's agent signs for
+    /// payment channels (#673). It holds no key and passes no operation.
+    pub voucher_validators: Vec<Address>,
     /// The project's root validators, current and superseded: a mandate may
     /// name none of them as a target, nor a recovery validator or a signer.
     pub validator_modules: Vec<Address>,
@@ -240,6 +243,10 @@ pub enum VenueKind {
     /// no token: `paid_in` is the one in the decoder's own code (`token()`),
     /// and the code hash of the venue holds it.
     JobEscrow { paid_in: Address },
+    /// `X402ChannelDecoder`: deposits into payment channels at x402's
+    /// `batch-settlement` escrow, for the sellers the owner listed. As with
+    /// a job escrow, the token is the decoder's own.
+    X402Channels { paid_in: Address },
 }
 
 impl VenueKind {
@@ -253,6 +260,7 @@ impl VenueKind {
             VenueKind::SeaportBid => "bids",
             VenueKind::GatewayIntent => "deposits",
             VenueKind::JobEscrow { .. } => "jobs",
+            VenueKind::X402Channels { .. } => "channels",
         }
     }
 
@@ -266,6 +274,7 @@ impl VenueKind {
             VenueKind::SeaportBid => "where it could fill, validate or cancel any order",
             VenueKind::GatewayIntent => "where it could name a delegate who spends this account's balance there outside the mandate, or move that balance",
             VenueKind::JobEscrow { .. } => "where it could hire anyone, with anyone to judge the work",
+            VenueKind::X402Channels { .. } => "where it could make any call, past the decoder",
         }
     }
 }
@@ -433,8 +442,8 @@ struct Builder<'a> {
     /// `(paymaster, the token it bills, that token's budget)`, the last two
     /// zero for a sponsor.
     paymasters: Vec<(Address, Address, U256)>,
-    /// The job escrows the mandates installed in this operation pay into.
-    job_escrows: Vec<Address>,
+    /// What the mandates installed in this operation pay without an allowance: job escrows, and the collector of payment channels.
+    given_none: Vec<Address>,
     /// Every ERC-20 `approve` of this operation: `(token, spender, amount)`.
     approvals: Vec<(Address, Address, U256)>,
 }
@@ -618,7 +627,7 @@ fn open_with(
         warnings: Vec::new(),
         sold: Vec::new(),
         paymasters: Vec::new(),
-        job_escrows: Vec::new(),
+        given_none: Vec::new(),
         approvals: Vec::new(),
     };
     let s = b.section("Operation");
@@ -702,13 +711,19 @@ fn open_with(
     //
     // A job escrow is given none: the agent approves each job's price itself,
     // and the policy funds no job from any other allowance (#674). One left
-    // there pays for nothing and is the escrow's to take.
+    // there pays for nothing and is the escrow's to take. Payment channels
+    // are given none either: a deposit is an authorization of its own (#673).
     for (token, who, amount) in &b.approvals {
-        let escrow = b.facts.venues.values().find(|v| matches!(v.kind, VenueKind::JobEscrow { .. }) && v.spender == *who);
-        if let Some(v) = escrow.filter(|_| !amount.is_zero()) {
-            let what = format!("an allowance of {} to {}: no job is paid from it, and whoever administers the escrow could take that much", b.name(*token), v.name);
-            if b.job_escrows.contains(who) {
-                return Review::refused(c, b.sections, format!("this operation installs a mandate for jobs, and gives {what}; refused"));
+        let none = |kind| match kind {
+            VenueKind::JobEscrow { .. } => Some("no job is paid from it, and whoever administers the escrow could take that much"),
+            VenueKind::X402Channels { .. } => Some("no deposit into a channel is paid from it"),
+            _ => None,
+        };
+        let given = b.facts.venues.values().filter(|v| v.spender == *who).find_map(|v| Some((v, none(v.kind)?)));
+        if let Some((v, why)) = given.filter(|_| !amount.is_zero()) {
+            let what = format!("an allowance of {} to {}: {why}", b.name(*token), v.name);
+            if b.given_none.contains(who) {
+                return Review::refused(c, b.sections, format!("this operation installs a mandate for {}, and gives {what}; refused", v.kind.noun()));
             }
             b.warnings.push(what);
         }
@@ -932,6 +947,14 @@ fn self_call(
                 VALIDATION_TYPE_VALIDATOR => {
                     let v = Address::from_slice(&vid.0[1..21]);
                     b.not_withdrawn("validator", v)?;
+                    if b.facts.voucher_validators.contains(&v) {
+                        if !vdata.is_empty() {
+                            return Err("installValidations: the validator of vouchers takes no data; refused".into());
+                        }
+                        b.row(s, "Install the validator of vouchers", format!("{} — it answers for what your agent signs for payment channels, within the mandate. It holds no key and passes no operation", b.name(v)));
+                        b.row(s, "Validation nonce", cfg.nonce.to_string());
+                        continue;
+                    }
                     let timelocked = b.facts.timelocked_recovery_validators.contains(&v);
                     let (key, delay) = if timelocked { vdata.split_at_checked(64).unwrap_or((vdata, &[])) } else { (vdata.as_ref(), &[][..]) };
                     let pk = decode_pubkey(key).ok_or("installValidations: validator data is not a P-256 key")?;
@@ -1074,6 +1097,10 @@ fn self_call(
                 if b.facts.recovery_validators.contains(&v) {
                     // the recovery key goes: said as that, whichever validator holds this phone's key
                     b.bold(s, "Remove the recovery key", format!("{} — unless another is installed, losing the owner key loses the account", b.name(v)));
+                    return Ok(());
+                }
+                if b.facts.voucher_validators.contains(&v) {
+                    b.row(s, "Remove the validator of vouchers", format!("{} — sellers can claim nothing more from this account's payment channels; what is left in them comes back by a withdrawal", b.name(v)));
                     return Ok(());
                 }
                 match acct.validator {
@@ -3146,6 +3173,50 @@ pub fn job_terms(config: &[u8]) -> Result<JobTerms, String> {
     Ok(JobTerms { max_life, providers, evaluators })
 }
 
+/// The terms of an `X402ChannelDecoder` config: whom the agent may open
+/// channels with, how long a registered deposit may still be taken, and how
+/// long a channel may hold a withdrawal back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelTerms {
+    pub max_life: u32,
+    pub max_withdraw_delay: u32,
+    pub receivers: Vec<Address>,
+}
+
+/// The escrow's bounds of a channel's `withdrawDelay`: the decoder's
+/// `SHORTEST_DELAY` and `LONGEST_DELAY`.
+const CHANNEL_DELAYS: std::ops::RangeInclusive<u32> = 900..=2_592_000;
+/// The most sellers a config may list: the decoder's `MAX_LISTED`.
+const CHANNEL_MAX_LISTED: usize = 16;
+
+/// Reads an `X402ChannelDecoder` config, or says what is wrong with it,
+/// under the same rule as `cow_terms`: only bytes that are the one canonical
+/// encoding of what it returns, and only a config the decoder's own
+/// `checkConfig` allows.
+pub fn channel_terms(config: &[u8]) -> Result<ChannelTerms, String> {
+    type Config = (u32, u32, Vec<Address>);
+    let (max_life, max_withdraw_delay, receivers) = Config::abi_decode_validate(config).map_err(|e| format!("does not decode: {e}"))?;
+    if (max_life, max_withdraw_delay, receivers.clone()).abi_encode() != config {
+        return Err("is not canonical".into());
+    }
+    if max_life == 0 {
+        return Err("gives a deposit no time to be taken in".into());
+    }
+    if !CHANNEL_DELAYS.contains(&max_withdraw_delay) {
+        return Err("bounds a channel's withdrawal delay outside the escrow's 15 minutes to 30 days".into());
+    }
+    if receivers.is_empty() || receivers.len() > CHANNEL_MAX_LISTED {
+        return Err("lists no seller or more than sixteen".into());
+    }
+    if receivers.iter().any(|a| a.is_zero()) {
+        return Err("lists the zero address as seller".into());
+    }
+    if receivers.iter().enumerate().any(|(i, a)| receivers[..i].contains(a)) {
+        return Err("lists one seller twice".into());
+    }
+    Ok(ChannelTerms { max_life, max_withdraw_delay, receivers })
+}
+
 /// The terms of a `SwapRouter02Decoder` config: the pairs alone. A swap is
 /// made at once, so there is no lifetime to bound.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3515,7 +3586,7 @@ fn job_rows(
     if listed.contains(&paid_in) {
         return Err(format!("{} is paid in a token whose payees this mandate lists; a job pays the provider it names; refused", venue.name));
     }
-    b.job_escrows.push(venue.spender);
+    b.given_none.push(venue.spender);
     b.row(s, "Jobs at", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
     let most = b.token_amount(paid_in, *budget);
     for provider in &terms.providers {
@@ -3540,6 +3611,57 @@ fn job_rows(
         format!("is held by {}, whose administrator can replace its rules. Revoking or pausing this mandate stops the next job, not one already paid in", b.name(venue.place)),
     );
     b.warnings.push(format!("a job paid into {} goes on even if this mandate is revoked or paused", venue.name));
+    Ok(())
+}
+
+/// A venue of payment channels: each seller that may be paid, in bold; what
+/// is charged and when; what a seller can still take, which ends with the
+/// mandate; and how the rest comes back. The token is the decoder's own, and
+/// the mandate must limit it, without a payee list.
+fn channel_rows(
+    b: &mut Builder<'_>,
+    s: usize,
+    venue: &Venue,
+    decoder: &Address,
+    (paid_in, terms): (Address, &ChannelTerms),
+    capped: &[(Address, U256)],
+    listed: &[Address],
+) -> Result<(), String> {
+    b.not_withdrawn("venue decoder", *decoder)?;
+    let Some((_, budget)) = capped.iter().find(|c| c.0 == paid_in) else {
+        return Err(format!("{} are paid in a token this mandate does not limit; refused", venue.name));
+    };
+    if listed.contains(&paid_in) {
+        return Err(format!("{} are paid in a token whose payees this mandate lists; a channel pays the seller it names; refused", venue.name));
+    }
+    b.given_none.push(venue.spender);
+    b.row(s, "Channels at", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
+    let most = b.token_amount(paid_in, *budget);
+    for seller in &terms.receivers {
+        b.bold(s, "May pay", format!("{}: channels can pay it up to the whole budget, {most}", b.name(*seller)));
+    }
+    b.row(
+        s,
+        "A deposit is charged",
+        format!(
+            "its amount in {}, when the agent registers it, at most {} before it is taken; the charge is not given back, also when the money comes back, it returns when budgets renew",
+            b.name(paid_in),
+            span_text(u64::from(terms.max_life))
+        ),
+    );
+    b.row(s, "Each request", "is paid by a signature that charges nothing: together they are worth no more than the deposits charged");
+    b.bold(
+        s,
+        "When this mandate ends",
+        "or is revoked or paused, or its key is replaced, sellers can claim nothing more: what they earned and did not claim is lost to them",
+    );
+    b.row(
+        s,
+        "Money in channels",
+        format!("is held by {}; what no seller claimed comes back to this account at most {} after it is asked for", b.name(venue.place), span_text(u64::from(terms.max_withdraw_delay))),
+    );
+    b.row(s, "Your allowance", format!("none is needed: leave none to {}", b.name(venue.spender)));
+    b.row(s, "Channels need", "the validator of vouchers on this account, which you install once in an operation of its own");
     Ok(())
 }
 
@@ -3612,6 +3734,12 @@ fn venue_rows(
             VenueKind::JobEscrow { paid_in } => {
                 let terms = job_terms(config).map_err(refused)?;
                 job_rows(b, s, &venue, decoder, (paid_in, &terms, refunds), capped, listed)?;
+                continue;
+            }
+            // money paid in ahead, in rows of its own
+            VenueKind::X402Channels { paid_in } => {
+                let terms = channel_terms(config).map_err(refused)?;
+                channel_rows(b, s, &venue, decoder, (paid_in, &terms), capped, listed)?;
                 continue;
             }
         };
@@ -4126,6 +4254,7 @@ mod tests {
             sponsoring_paymasters: vec![PAYMASTER],
             recovery_validators: vec![RECOVERY],
             timelocked_recovery_validators: vec![],
+            voucher_validators: vec![],
             validator_modules: vec![VALIDATOR],
             demo_counter: Some(COUNTER),
             policy_modules: vec![POLICY],

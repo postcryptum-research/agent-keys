@@ -39,6 +39,7 @@ but the decoders that read a chain's venues
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
 | `IVenueRefund` | what the decoder of a venue that can give a payment back adds to it (interface, #674) | the policy; the owner's tools | none: an interface |
+| `IVenueChannel` | what the decoder of a venue that pays out by vouchers adds to it (interface, #673) | `VoucherValidator` | none: an interface |
 | `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a` |
 | `VenuePairs` | the listed pairs and their lowest prices (library) | the 1inch and swap decoders | none: compiled into them |
 | `OneInchLimitOrderDecoder` | plain 1inch limit orders under that interface | the policy; the owner's tools | `0xAD754dA240f27dCe0cF79F6d323e56d5C29D08E6` |
@@ -48,6 +49,8 @@ but the decoders that read a chain's venues
 | `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0x713165a6157a4B2952A775A9D1C9948D9a703128` |
 | `GatewayIntentDecoder` | a transfer at Circle's Gateway (a burn intent), and a deposit into its wallet, under that interface | the policy; the owner's tools | `0x2404898Ca32b6c05EB3F0f33cA6a034F69661099` (Sepolia, Base Sepolia, Arc testnet and Arbitrum Sepolia) |
 | `JobEscrowDecoder` | a job paid through an ERC-8183 escrow, as calls the account makes as its client | the policy; the owner's tools | none of record; a trial on Arc testnet: `0x63C043e2C40E708a92277c080E86Bdd327fa5596` |
+| `X402ChannelDecoder` | a deposit into a payment channel of x402's `batch-settlement` scheme, and its withdrawal, under that interface | the policy; `VoucherValidator`; the owner's tools | none yet |
+| `VoucherValidator` | the account's answer for the vouchers its agent signs on such channels, as a validator beside the permission (#673) | Kernel, from the account, when a seller claims or asks | none yet |
 | `DemoCounter` | a demo target | anyone; the agent in demos | `0x29da894F3E456CAC92b3EC76710524E74411E99f` |
 
 The addresses are the file's current entries [V `contracts/deployments/84532.json`].
@@ -1722,6 +1725,17 @@ the account received ("A venue's refund" above). Only `JobEscrowDecoder`
 implements it. A venue whose payment comes back only when the payer itself
 asks cannot: the call is the policy's.
 
+## IVenueChannel
+
+`contracts/src/venues/IVenueChannel.sol`. What the decoder of a venue adds where
+the account's deposits are paid out to a seller by vouchers ([#673](https://github.com/postcryptum-research/agent-keys/issues/673)).
+A deposit is an order like any other: `judge` judges it, and the policy charges
+and records it. `voucher(account, channel, amount, deposits)` answers with the
+channel's token, the hash the venue asks the account to vouch for, bound to the
+venue and the chain, and the digest `judge` gave for each of the deposits. It is
+asked outside validation, by `VoucherValidator`. Only `X402ChannelDecoder`
+implements it.
+
 ## CowSwapDecoder
 
 `contracts/src/venues/CowSwapDecoder.sol`. `IVenueDecoder` for CoW
@@ -2484,6 +2498,145 @@ sixteen addresses on each list, none zero and none twice in its list, a
 `judge` reads the longest lists, the names last on them, with four kilobytes of
 description in 20,560 gas, of the 150,000 the policy gives a decoder [V
 `test_decoder_theLongestListsFitTheGasBound`].
+
+## X402ChannelDecoder
+
+`contracts/src/venues/X402ChannelDecoder.sol`. `IVenueDecoder` and
+`IVenueChannel` for the payment channels of x402's `batch-settlement` scheme
+[V source]. The account pays an amount into the scheme's escrow for one seller
+and pays each request with a voucher; the seller claims from the channel what
+the vouchers allow. The decoder judges the deposit and the two calls of a
+withdrawal. **No instance yet.** The CLI's `channel` commands use it
+([`X402_CHANNELS.md`](X402_CHANNELS.md)), and the phone's review reads the
+mandate that allows it. `script/Deploy.s.sol` deploys it where the chain has the
+escrow, its collector and a USDC that takes EIP-3009 signatures of any length
+(Base Sepolia, Sepolia, Arbitrum Sepolia, Arc testnet), and records it as
+`x402ChannelDecoder`.
+
+**State.** None: no storage, no upgrade path, no `delegatecall`, no
+`selfdestruct`. Immutables: `venue` (the escrow), `spender` (its collector,
+which brings a deposit in) and `token`, with the two signing domains. The
+constructor refuses a collector of another escrow, and an escrow that names a
+channel or hashes a voucher in another way than the decoder (`NotTheEscrow`).
+
+**The config** is `abi.encode(Config{maxLife, maxWithdrawDelay, receivers})`:
+how long a deposit can be taken, the longest `withdrawDelay` of a channel, both
+in seconds, and up to sixteen sellers.
+
+**The order** is a deposit, or the call itself [V source; one test for each rule
+in `contracts/test/X402Channel.t.sol`]:
+
+| Order | Rule | Refused with |
+|---|---|---|
+| a deposit, `abi.encode(Deposit{channel, amount, validBefore, salt})` | ten words, and the one encoding of them | `NotAnOrder`, or the decoding's revert |
+| | the account is the channel's payer | `PayerIsNotTheAccount` |
+| | no other key may sign the channel's vouchers | `PayerAuthorizerNamed` |
+| | the channel is in the decoder's token | `AnotherToken` |
+| | the channel's receiver is on the list and not zero | `ReceiverNotListed` |
+| | its `withdrawDelay` is at most `maxWithdrawDelay` | `WithdrawDelayTooLong` |
+| | it can be taken for at most `maxLife` after the operation: the answer's `notBefore` is `validBefore` less `maxLife` | the EntryPoint, or `AlreadyOver` for an end that is no time |
+| `initiateWithdraw(config, amount)`, `finalizeWithdraw(config)` | the account is the channel's payer | `PayerIsNotTheAccount` |
+| every other function | refused | `NotAnOrder` |
+
+A deposit's digest is the token's hash of an EIP-3009
+`ReceiveWithAuthorization` from the account to the collector. Its nonce is the
+hash of the channel's name and a salt, so whoever submits it, the money goes
+into that channel. The policy charges `amount` when it is registered and answers
+for the digest while the mandate is in force, as for an x402 payment.
+
+**A voucher** is `voucher(account, channel, amount, deposits)`: its hash in the
+escrow's domain, and the digest of each deposit listed, at most sixteen
+(`MAX_DEPOSITS`). Each is 54 bytes: the amount (16), `validBefore` (6) and the
+salt (32).
+
+**What the rules rest on in the escrow** [V the verified source of
+`0x4020074e9dF2ce1deE5A9C1b5c3f541D02a10003`, code hash
+`0xbaeca2aab3b55b232145a81b38b687084b986131651ea91da9e2c9f78e976145` on Base
+Sepolia, and of its collector `0x4020806089470a89826cB9fB1f4059150b550004`, code
+hash `0x0c2cfe8840e964588598801e8d109593fdc57e16d85f214653139c79186d1f3b`, read on
+2026-12-27; V the tests of `X402ChannelTradingTest`, run a second time on that
+code by `X402ChannelDeployedTest`]: only the escrow may call the collector; a
+claim is held to the voucher's amount, counted from the channel's first day, and
+to the channel's balance, and pays the channel's receiver whoever makes it; a
+withdrawal and a refund pay the payer. The escrow has no owner and no upgrade
+path.
+
+**What the owner accepts with this venue.**
+
+- **A voucher names no price.** A listed seller can claim all that vouchers
+  allow, for whatever it served, and an agent that was misled can sign for the
+  whole deposit. The loss stops at what was paid in, which was charged to the
+  budget before (`test_channel_aVoucherIsHeldToTheCharge`).
+- **What came back stays spent.** Only the payer may finish a withdrawal, so the
+  policy cannot make that call and measure it. A withdrawal, a seller's refund
+  and a deposit never taken return no charge until the period turns
+  (`test_channel_theAgentWithdraws`,
+  `test_channel_theRecordOfADepositIsNotGivenBack`).
+- **A revoke stops the vouchers already given**, which is the owner's protection
+  and the seller's risk (`test_channel_aRevokeStopsVouchersAndTheOwnerWithdraws`).
+  The money in the channel is then the owner's to withdraw.
+
+**Other functions.** `untouched(account, order)` is true while the token has not
+seen the deposit's nonce, and always false for a call. `checkConfig(config)`
+returns true or reverts `InvalidConfig`: one to sixteen receivers, none zero and
+none twice, a `maxLife` above zero, and a `maxWithdrawDelay` within the escrow's
+15 minutes to 30 days.
+
+## VoucherValidator
+
+`contracts/src/VoucherValidator.sol`. An ERC-7579 validator that signs nothing
+but vouchers ([#673](https://github.com/postcryptum-research/agent-keys/issues/673)).
+A seller claims with a voucher the agent signed off chain, the escrow asks the
+account about it by ERC-1271, and Kernel hands the question to this module, which
+the signature names. **No instance yet.** The owner installs it once an account
+(`owner add-vouchers`), and `script/Deploy.s.sol` records it as
+`voucherValidator`.
+
+**Why a validator.** Kernel v3.3 gives a permission's policies the hash alone in
+an ERC-1271 check, and refuses a signature that carries a policy's part [V
+`_checkSignaturePolicy` of the submodule's source; reported as
+[zerodevapp/kernel#157](https://github.com/zerodevapp/kernel/issues/157)]. A voucher's hash says nothing
+without the channel and the amount behind it. A validator is handed the whole
+signature.
+
+**State.** None, and no owner and no upgrade path. Immutables: `POLICY` and
+`SIGNER`, the `AgentPolicy` and the `P256Signer` it reads; the constructor
+refuses an address without code (`NoCode`). A new policy or signer needs a new
+instance and an install of it.
+
+**When it says yes.** All of it is read when it is asked [V source; one test for
+each in `contracts/test/X402Channel.t.sol`]:
+
+- the permission the signature names is installed on the account and not
+  invalidated since, with this policy and this signer;
+- its mandate is in its window, and the decoder is a venue of it, with the code
+  the owner pinned and paused by nobody;
+- the hash asked about is the one that decoder arrives at for the channel and
+  the amount, wrapped for this account on this chain. The form of a signature
+  Kernel accepts on every chain is refused
+  (`test_channel_noVoucherIsGoodOnEveryChain`);
+- the deposits listed are registered under the mandate's current installation, in
+  the channel's token, none twice, and add up to at least the amount;
+- the permission's key signed that hash.
+
+Otherwise it answers no, or the decoder reverts for data in no form it reads.
+Everything in the signature but `r` and `s` is unsigned, and altering it gains
+nothing: it says how to arrive at the hash the key signed and where its charge is
+recorded.
+
+**Who asked is not read.** The escrow asks at a claim, and before that the
+seller's server or its facilitator asks by a plain call, before it serves. The
+answer is the same to all of them, and the hash names the escrow and the chain.
+
+**What it cannot do.** `validateUserOp` refuses every operation, so the module
+gives nobody a way to act for the account (`test_vouchers_noOperation`). It is
+asked in a seller's claim and not in an operation's validation, so it may read
+the clock.
+
+**Gas.** One answer costs 108,942 gas for a voucher that rests on one deposit and
+294,320 for one that rests on sixteen [V `test_measure_gas_aVoucher` with
+`--isolate`, 2026-12-28]; what a claim costs the seller is in
+[`X402_CHANNELS.md`](X402_CHANNELS.md#for-a-seller).
 
 ## DemoCounter
 

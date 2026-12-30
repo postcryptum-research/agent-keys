@@ -60,8 +60,11 @@ agent-signer op send --root --agent allowance.json --target <TOKEN> \
   --data $(cast calldata "transfer(address,uint256)" <DEPOSIT_ADDRESS> 1000000)
 ```
 
-**3. The mandate.** For a token with six decimals such as USDC, at most 100 a
-transfer, 300 a week and 1,000 in all:
+**3. The mandate.** The starter file
+[`capped-allowance.json`](../examples/mandates/README.md#capped-allowancejson)
+is this mandate with your values left open: copy it as `allowance.json` and
+fill them in. For a token with six decimals such as USDC, at most 100 a
+transfer, 300 a week and 1,000 in all, its policy reads:
 
 ```json
 "policy": {
@@ -120,10 +123,9 @@ exits with 2 once either is 80% used, so that a scheduler can tell you.
 
 ## What was run
 
-On 2026-12-29, on a local chain with the contracts and the CLI of
-`22e7373ea092956a68648c463be5e985d57cfe33`, a mandate of this shape with a cap
-of 100,000 units, 300,000 a week and 500,000 in all `[V: the CLI's own
-commands as above, each answer checked]`:
+The starter file on a local chain, with a cap of 100,000 units, 300,000 a week
+and 500,000 in all, by the CLI's own commands as above `[V anvil_cli:
+a_starter_mandate_tops_up_one_address_within_its_allowance]`:
 
 - **Sent:** a transfer of exactly the cap; the week's budget to the unit; the
   next week again, until the total was reached to the unit.
@@ -136,8 +138,8 @@ commands as above, each answer checked]`:
 - **Stopped:** a unit the total still had could not be sent after the owner's
   revoke, nor a second after `validUntil`.
 
-With the mandate changed on purpose the same run failed each time: with a
-second address listed, with a day in place of the week, and with `transferFrom`
+With the file changed on purpose the test fails each time: with a second
+address listed, with a day in place of the week, and with `transferFrom`
 allowed.
 
 No exchange was part of the run. Whether an exchange credits a transfer from a

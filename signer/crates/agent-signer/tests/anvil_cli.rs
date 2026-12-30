@@ -16763,6 +16763,615 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     assert!(review.lines().any(|l| l.contains("used") && !l.contains("UNUSED") && l.to_lowercase().contains(&decoder.to_lowercase())), "{review}");
 }
 
+/// The escrow of x402's payment channels, its collector and the account, as a
+/// seller and the tests call them.
+mod channel_abi {
+    alloy::sol! {
+        #[derive(Debug)]
+        struct ChannelConfig { address payer; address payerAuthorizer; address receiver; address receiverAuthorizer; address token; uint40 withdrawDelay; bytes32 salt; }
+        struct Voucher { ChannelConfig channel; uint128 maxClaimableAmount; }
+        struct VoucherClaim { Voucher voucher; bytes signature; uint128 totalClaimed; }
+        function deposit(ChannelConfig config, uint128 amount, address collector, bytes collectorData) external;
+        function claim(VoucherClaim[] claims) external;
+        function settle(address receiver, address token) external;
+        function getChannelId(ChannelConfig config) external view returns (bytes32);
+        function getVoucherDigest(bytes32 channelId, uint128 maxClaimableAmount) external view returns (bytes32);
+        function channels(bytes32 channelId) external view returns (uint128 balance, uint128 totalClaimed);
+        function pendingWithdrawals(bytes32 channelId) external view returns (uint128 amount, uint40 initiatedAt);
+        function isValidSignature(bytes32 hash, bytes signature) external view returns (bytes4);
+    }
+}
+
+/// How [`channel_seller`] treats the requests that come next.
+#[derive(Clone, Debug)]
+struct ChannelTerms {
+    price: u64,
+    /// What a request is charged; the price where none is named.
+    charge: Option<u64>,
+    /// The count the seller claims instead of its own, refusing every payment.
+    claims_count: Option<u128>,
+    /// Takes the payment and hangs up without an answer.
+    hangs_up: bool,
+    /// Leaves its count out of the answer.
+    silent: bool,
+    min_deposit: Option<u64>,
+    /// Changes the option the server lists.
+    option: fn(&mut Value),
+}
+
+/// A payment as the seller got it, and what became of it.
+#[derive(Clone, Debug)]
+struct ChannelPayment {
+    kind: String,
+    channel: B256,
+    config: channel_abi::ChannelConfig,
+    ceiling: u128,
+    signature: Bytes,
+    taken: bool,
+}
+
+/// A seller that takes x402's `batch-settlement`, as the scheme has a server
+/// do: it keeps a count for each channel, takes a voucher of exactly that
+/// count and the price, asks the payer's account about it (ERC-1271), brings
+/// a deposit into the escrow itself, and answers a count that differs with a
+/// 402 that names its own. Its URL, its terms, and the payments it got.
+fn channel_seller(chain_url: String, escrow: Address, collector: Address, option: Value) -> (String, Arc<std::sync::Mutex<ChannelTerms>>, Arc<std::sync::Mutex<Vec<ChannelPayment>>>) {
+    use channel_abi::*;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/data", listener.local_addr().unwrap());
+    let resource = url.clone();
+    let terms = Arc::new(std::sync::Mutex::new(ChannelTerms { price: 100, charge: None, claims_count: None, hangs_up: false, silent: false, min_deposit: None, option: |_| {} }));
+    let got = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (now, log) = (terms.clone(), got.clone());
+    std::thread::spawn(move || {
+        let rpc = |method: &str, params: Value| -> Value {
+            serde_json::from_str(&http_post(&chain_url, &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string())).unwrap()
+        };
+        let ask = |to: Address, data: Vec<u8>| -> Option<Vec<u8>> {
+            let v = rpc("eth_call", json!([{"to": to, "data": Bytes::from(data).to_string()}, "latest"]));
+            v["result"].as_str().map(|r| hex::decode(r.trim_start_matches("0x")).unwrap())
+        };
+        let mut counts: std::collections::HashMap<B256, u128> = std::collections::HashMap::new();
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut payment, mut started) = (None, false);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                started = true;
+                if let Some((name, value)) = line.split_once(':') {
+                    if name.trim().eq_ignore_ascii_case("payment-signature") {
+                        payment = Some(serde_json::from_slice::<Value>(&B64.decode(value.trim()).unwrap()).unwrap());
+                    }
+                }
+            }
+            if !started {
+                continue;
+            }
+            let t = now.lock().unwrap().clone();
+            let mut listed = option.clone();
+            listed["amount"] = json!(t.price.to_string());
+            if let Some(m) = t.min_deposit {
+                listed["extra"]["minDeposit"] = json!(m.to_string());
+            }
+            (t.option)(&mut listed);
+            let refuse = |s: &mut TcpStream, error: &str, state: Value| {
+                let mut listed = listed.clone();
+                if !state.is_null() {
+                    listed["extra"]["channelState"] = state;
+                }
+                let h = B64.encode(json!({"x402Version": 2, "error": error, "resource": {"url": resource}, "accepts": [listed]}).to_string());
+                write!(s, "HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {h}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            };
+            let Some(v) = payment else {
+                refuse(&mut stream, "PAYMENT-SIGNATURE header is required", Value::Null);
+                continue;
+            };
+            let p = &v["payload"];
+            let text = |v: &Value| v.as_str().unwrap().to_string();
+            let whole = |v: &Value| v.as_str().unwrap().parse::<u128>().unwrap();
+            let c = &p["channelConfig"];
+            let at = |k: &str| c[k].as_str().unwrap().parse::<Address>().unwrap();
+            let config = ChannelConfig {
+                payer: at("payer"),
+                payerAuthorizer: at("payerAuthorizer"),
+                receiver: at("receiver"),
+                receiverAuthorizer: at("receiverAuthorizer"),
+                token: at("token"),
+                withdrawDelay: alloy::primitives::aliases::U40::from(c["withdrawDelay"].as_u64().unwrap()),
+                salt: text(&c["salt"]).parse().unwrap(),
+            };
+            let id = B256::from_slice(&ask(escrow, getChannelIdCall { config: config.clone() }.abi_encode()).unwrap());
+            assert_eq!(p["voucher"]["channelId"], json!(id.to_string()), "the payer's name of the channel is the escrow's");
+            assert_eq!(v["accepted"], listed, "the option is sent back as it was listed");
+            let ceiling = whole(&p["voucher"]["maxClaimableAmount"]);
+            let signature: Bytes = text(&p["voucher"]["signature"]).parse().unwrap();
+            let one = ChannelPayment { kind: text(&p["type"]), channel: id, config: config.clone(), ceiling, signature: signature.clone(), taken: false };
+            log.lock().unwrap().push(one);
+            let held = |count: u128| {
+                let on = ask(escrow, channelsCall { channelId: id }.abi_encode()).unwrap();
+                let n = |i: usize| U256::from_be_slice(&on[i..i + 32]).to_string();
+                json!({"channelId": id.to_string(), "balance": n(0), "totalClaimed": n(32), "withdrawRequestedAt": 0, "chargedCumulativeAmount": count.to_string()})
+            };
+            let count = counts.get(&id).copied().unwrap_or(0);
+            if t.claims_count.is_some() || ceiling != count + u128::from(t.price) {
+                let named = t.claims_count.unwrap_or(count);
+                refuse(&mut stream, "invalid_batch_settlement_evm_cumulative_amount_mismatch", held(named));
+                continue;
+            }
+            let digest = B256::from_slice(&ask(escrow, getVoucherDigestCall { channelId: id, maxClaimableAmount: ceiling }.abi_encode()).unwrap());
+            let vouched = ask(config.payer, isValidSignatureCall { hash: digest, signature }.abi_encode()).is_some_and(|r| r[..4] == [0x16, 0x26, 0xba, 0x7e]);
+            if !vouched {
+                refuse(&mut stream, "invalid_batch_settlement_evm_voucher_signature", Value::Null);
+                continue;
+            }
+            if p["type"] == "deposit" {
+                let a = &p["deposit"]["authorization"]["erc3009Authorization"];
+                let word = |v: &Value| U256::from(whole(v));
+                let salt: U256 = text(&a["salt"]).parse::<B256>().unwrap().into();
+                let data = (word(&a["validAfter"]), word(&a["validBefore"]), salt, text(&a["signature"]).parse::<Bytes>().unwrap()).abi_encode_params();
+                let call = depositCall { config: config.clone(), amount: whole(&p["deposit"]["amount"]), collector, collectorData: data.into() }.abi_encode();
+                let sent = rpc("eth_sendTransaction", json!([{"from": FACILITATOR, "to": escrow, "data": Bytes::from(call).to_string(), "gas": "0x989680"}]));
+                let done = sent.get("result").is_some_and(|hash| {
+                    (0..200).any(|_| {
+                        std::thread::sleep(Duration::from_millis(25));
+                        rpc("eth_getTransactionReceipt", json!([hash]))["result"]["status"] == "0x1"
+                    })
+                });
+                if !done {
+                    refuse(&mut stream, "invalid_batch_settlement_evm_deposit_transaction_failed", Value::Null);
+                    continue;
+                }
+            }
+            let balance: u128 = held(0)["balance"].as_str().unwrap().parse().unwrap();
+            if ceiling > balance {
+                refuse(&mut stream, "invalid_batch_settlement_evm_cumulative_exceeds_balance", Value::Null);
+                continue;
+            }
+            let charge = u128::from(t.charge.unwrap_or(t.price));
+            counts.insert(id, count + charge);
+            log.lock().unwrap().last_mut().unwrap().taken = true;
+            if t.hangs_up {
+                continue;
+            }
+            let mut response = json!({"success": true, "transaction": "", "network": "eip155:31337", "payer": config.payer.to_string()});
+            if !t.silent {
+                response["extra"] = json!({"chargedAmount": charge.to_string(), "channelState": held(count + charge)});
+            }
+            let h = B64.encode(response.to_string());
+            let content = "paid content";
+            write!(stream, "HTTP/1.1 200 OK\r\nPAYMENT-RESPONSE: {h}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{content}", content.len()).unwrap();
+        }
+    });
+    (url, terms, got)
+}
+
+/// Requests paid through a payment channel, end to end (#673): the policy, the
+/// decoder and the validator of vouchers built from this repository's sources,
+/// the escrow's and the collector's stand-ins, and a seller that keeps to the
+/// scheme's rules for a server ([`channel_seller`]). The owner installs the
+/// validator and a mandate that names one seller. The agent pays in once,
+/// charged whole; the requests after that are paid by signatures, which charge
+/// nothing, and the seller claims on chain what they allow and no more. A
+/// lost answer, a silent seller and a seller that names a count of its own
+/// end in the right count or in a refusal. What nobody claimed comes back in
+/// two steps, by the agent or, with the mandate gone, by the owner. What
+/// `channel` refuses it refuses with nothing registered.
+///
+/// With `CHANNEL_CODE` naming a directory that holds the code deployed on
+/// Base Sepolia, the same test runs on that code:
+///
+///   for a in 0x4020074e9dF2ce1deE5A9C1b5c3f541D02a10003 0x4020806089470a89826cB9fB1f4059150b550004; do
+///     cast code $a --rpc-url <an RPC of Base Sepolia> > <directory>/$a.code; done
+#[test]
+fn requests_paid_through_a_payment_channel() {
+    use channel_abi::*;
+    let chain = chain_or_skip!("channels");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let address = |a: &str| a.parse::<Address>().unwrap();
+    let code_hash = |a: &str| {
+        let code = chain.rpc("eth_getCode", json!([a, "latest"]));
+        alloy::primitives::keccak256(hex::decode(code.as_str().unwrap().trim_start_matches("0x")).unwrap()).to_string()
+    };
+
+    // the policy of this source in the place of the deployed one
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
+    let code = chain.rpc("eth_getCode", json!([built, "latest"]));
+    chain.rpc("anvil_setCode", json!([policy, code]));
+
+    let usd = deploy("receivingTokenInitCode", vec![]);
+    let (escrow, collector) = match std::env::var("CHANNEL_CODE") {
+        Ok(dir) => {
+            let place = |at: &str, hash: &str| {
+                let code = std::fs::read_to_string(Path::new(&dir).join(format!("{at}.code"))).expect("CHANNEL_CODE");
+                chain.rpc("anvil_setCode", json!([at, code.trim()]));
+                assert_eq!(code_hash(at), hash, "not the code read on 2026-12-27");
+                at.to_string()
+            };
+            (
+                place("0x4020074e9dF2ce1deE5A9C1b5c3f541D02a10003", "0xbaeca2aab3b55b232145a81b38b687084b986131651ea91da9e2c9f78e976145"),
+                place("0x4020806089470a89826cB9fB1f4059150b550004", "0x0c2cfe8840e964588598801e8d109593fdc57e16d85f214653139c79186d1f3b"),
+            )
+        }
+        Err(_) => {
+            let escrow = deploy("channelEscrowStandInInitCode", ("x402 Batch Settlement".to_string(),).abi_encode_params());
+            let collector = deploy("collectorStandInInitCode", address(&escrow).abi_encode());
+            (escrow, collector)
+        }
+    };
+    let decoder = deploy("x402ChannelDecoderInitCode", (address(&escrow), address(&collector), address(&usd)).abi_encode_params());
+    let vouchers = deploy("voucherValidatorInitCode", (address(&policy), address(&chain.addr("p256Signer"))).abi_encode_params());
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    const PERIOD: u64 = 30 * 86_400;
+    const DELAY: u64 = 86_400;
+    chain.to_period_start(PERIOD);
+    let seller = PAYEE;
+    let mandate = |name: &str, permission: &'static str, change: &dyn Fn(&mut Value)| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission,
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
+                account: Some(account.clone()),
+                tokens: json!([{"token": usd, "maxPerOp": "4000", "budget": "10000", "payees": "none"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["period"] = json!(PERIOD);
+        v["policy"]["venues"] = json!([{
+            "kind": "channels", "decoder": decoder, "codeHash": code_hash(&decoder), "maxLife": 1_800,
+            "receivers": [seller], "maxWithdrawDelay": DELAY,
+        }]);
+        change(&mut v);
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    const ID: &str = "0x6368616e";
+    let cfg = mandate("channels.json", ID, &|_| {});
+    let venue = |name: &str, change: &dyn Fn(&mut Value)| mandate(name, ID, &|v| change(&mut v["policy"]["venues"][0]));
+
+    // the owner's terms: what the venue has and what it has not
+    for (name, change, said) in [
+        ("nobody.json", &(|v: &mut Value| v["receivers"] = json!([])) as &dyn Fn(&mut Value), "no receiver or more than sixteen"),
+        ("twice.json", &|v: &mut Value| v["receivers"] = json!([seller, seller]), "one twice among them"),
+        ("endless.json", &|v: &mut Value| { v.as_object_mut().unwrap().remove("maxLife"); }, "no `maxLife`"),
+        ("no-delay.json", &|v: &mut Value| { v.as_object_mut().unwrap().remove("maxWithdrawDelay"); }, "or no `maxWithdrawDelay`"),
+        ("short-delay.json", &|v: &mut Value| v["maxWithdrawDelay"] = json!(899), "outside the escrow's 15 minutes to 30 days"),
+        ("long-delay.json", &|v: &mut Value| v["maxWithdrawDelay"] = json!(30 * 86_400 + 1), "outside the escrow's 15 minutes to 30 days"),
+        ("jobs.json", &|v: &mut Value| v["providers"] = json!([seller]), "only a venue of kind `jobs` has them"),
+        ("data.json", &|v: &mut Value| v["appData"] = json!(B256::ZERO.to_string()), "an `appData`"),
+        ("unpinned.json", &|v: &mut Value| { v.as_object_mut().unwrap().remove("codeHash"); }, "x402ChannelDecoder"),
+    ] {
+        let why = chain.fails(&["permission", "show", "--agent", &venue(name, change)]);
+        assert!(why.contains(said), "{name}: {why}");
+    }
+
+    let (acct, usd_a, escrow_a) = (address(&account), address(&usd), address(&escrow));
+    let balance = |who: Address| u64::try_from(U256::from_be_slice(&chain.call(&usd, balanceOfCall { account: who }.abi_encode()))).unwrap();
+    let held = |id: B256| -> (u64, u64) {
+        let on = chain.call(&escrow, channelsCall { channelId: id }.abi_encode());
+        let n = |i: usize| u64::try_from(U256::from_be_slice(&on[i..i + 32])).unwrap();
+        (n(0), n(32))
+    };
+    let spent_under = |config: &str, n: u64| chain.ok(&["permission", "show", "--agent", config]).contains(&format!("(spent {n})"));
+    let spent = |n: u64| spent_under(&cfg, n);
+    let run = |config: &str, args: &[&str]| {
+        let all: Vec<&str> = [&args[..2], &["--agent", config], &args[2..]].concat();
+        let out = chain.cli(&all);
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
+    };
+    let done = |config: &str, args: &[&str]| -> (String, String) {
+        let (ok, stdout, stderr) = run(config, args);
+        assert!(ok, "{args:?} failed:\n{stderr}\n{stdout}");
+        (stdout, stderr)
+    };
+    let said = |config: &str, args: &[&str]| -> Value { serde_json::from_str(done(config, args).0.trim()).unwrap() };
+    let refused = |config: &str, args: &[&str], why: &str| {
+        let (ok, stdout, stderr) = run(config, args);
+        assert!(!ok && format!("{stdout}{stderr}").contains(why), "{args:?} was to be refused with `{why}`:\n{stderr}\n{stdout}");
+        stderr
+    };
+
+    const HELD: u64 = 100_000;
+    chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(HELD) }.abi_encode());
+    let option = json!({
+        "scheme": "batch-settlement", "network": "eip155:31337", "amount": "100", "asset": usd, "payTo": seller, "maxTimeoutSeconds": 3600,
+        "extra": {"name": "USDC", "version": "2", "receiverAuthorizer": FACILITATOR, "withdrawDelay": DELAY, "assetTransferMethod": "eip3009"},
+    });
+    let (url, terms, got) = channel_seller(chain.url.clone(), escrow_a, address(&collector), option);
+    let last = || got.lock().unwrap().last().unwrap().clone();
+    let set = |change: &dyn Fn(&mut ChannelTerms)| change(&mut terms.lock().unwrap());
+    let pay = |more: &[&str]| -> Vec<String> { [&["channel", "pay", url.as_str()][..], more].concat().iter().map(|s| s.to_string()).collect() };
+    let paid = |config: &str, more: &[&str], says: &[&str]| {
+        let args = pay(more);
+        let (stdout, stderr) = done(config, &args.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(stdout.trim(), "paid content", "{stderr}");
+        for s in says {
+            assert!(stderr.contains(s), "`{s}` is not in:\n{stderr}");
+        }
+        stderr
+    };
+    let refused_pay = |config: &str, more: &[&str], why: &str| {
+        let args = pay(more);
+        refused(config, &args.iter().map(String::as_str).collect::<Vec<_>>(), why)
+    };
+    // what the seller brings to the escrow, and whether it passes
+    let claim = |p: &ChannelPayment, total: u128| -> bool {
+        let row = VoucherClaim { voucher: Voucher { channel: p.config.clone(), maxClaimableAmount: p.ceiling }, signature: p.signature.clone(), totalClaimed: total };
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"from": FACILITATOR, "to": escrow, "data": Bytes::from(claimCall { claims: vec![row.clone()] }.abi_encode()).to_string()}, "latest"]});
+        let asked: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+        if asked.get("result").is_some() {
+            chain.send_from(FACILITATOR, Some(&escrow), claimCall { claims: vec![row] }.abi_encode());
+        }
+        asked.get("result").is_some()
+    };
+
+    chain.ok(&["permission", "add", "--agent", &cfg]);
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
+    assert!(shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
+
+    // the validator of vouchers: named by the deployments file, installed by the owner once
+    refused_pay(&cfg, &["--deposit", "1000"], "names no `voucherValidator`");
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["x402ChannelDecoder"] = json!(decoder);
+    dep["voucherValidator"] = json!(vouchers);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+    // (the deployments file's decoder is taken without its code hash)
+    chain.ok(&["permission", "show", "--agent", chain.dir.join("unpinned.json").to_str().unwrap()]);
+    refused_pay(&cfg, &["--deposit", "1000"], "owner add-vouchers");
+    // one built for another signer or policy would answer for nothing, and is found before a deposit is charged
+    for (n, args) in [(address(&policy), address(&counter)), (address(&counter), address(&chain.addr("p256Signer")))].into_iter().enumerate() {
+        let other = deploy("voucherValidatorInitCode", args.abi_encode_params());
+        std::fs::write(&dep_path, dep.to_string().replace(vouchers.as_str(), &other)).unwrap();
+        done(&cfg, &["owner", "add-vouchers"]);
+        refused_pay(&cfg, &["--deposit", "1000"], "speaks for permissions of the policy");
+        done(&cfg, &["owner", "remove-vouchers"]);
+        assert!(spent(0), "{n}");
+    }
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+    refused(&cfg, &["owner", "remove-vouchers"], "is not installed on this account");
+    done(&cfg, &["owner", "add-vouchers"]);
+    refused(&cfg, &["owner", "add-vouchers"], "is installed already");
+
+    // what the command refuses before anything is registered
+    refused_pay(&cfg, &[], "has 0 left, and this request costs 100: name what to pay in with --deposit, 100 or more");
+    refused_pay(&cfg, &["--deposit", "99"], "--deposit 99 is too little");
+    refused_pay(&cfg, &["--deposit", "1000", "--max-amount", "99"], "asks 100, more than --max-amount 99");
+    refused_pay(&cfg, &["--deposit", "1000", "--option", "1"], "there is no option 1");
+    refused_pay(&cfg, &["--deposit", "100001"], "the account holds 100000");
+    refused_pay(&cfg, &["--deposit", "4001"], "inner revert 0x3e4983f6");
+    set(&|t| t.min_deposit = Some(500));
+    refused_pay(&cfg, &[], "--deposit, 500 or more");
+    refused_pay(&cfg, &["--deposit", "499"], "the server asks for a deposit of at least 500");
+    set(&|t| t.min_deposit = None);
+    for (change, why) in [
+        ((|o: &mut Value| o["payTo"] = json!("0x90F79bf6EB2c4f870365E785982E1f101E93b906")) as fn(&mut Value), "is not one of this mandate's channels"),
+        (|o| o["extra"]["withdrawDelay"] = json!(86_401), "its withdrawal delay (86401) is not within 900 s and the 86400 s"),
+        (|o| o["scheme"] = json!("exact"), "not the `batch-settlement` scheme"),
+        (|o| o["network"] = json!("eip155:8453"), "not on eip155:31337"),
+        (|o| o["asset"] = json!("0x90F79bf6EB2c4f870365E785982E1f101E93b906"), "the token of this mandate's channels"),
+        (|o| o["extra"]["version"] = json!("1"), "is not the token's"),
+        (|o| o["extra"]["assetTransferMethod"] = json!("permit2"), "by EIP-3009 only"),
+    ] {
+        set(&|t| t.option = change);
+        refused_pay(&cfg, &["--deposit", "1000"], why);
+    }
+    set(&|t| t.option = |_| {});
+    assert!(spent(0) && got.lock().unwrap().is_empty() && balance(acct) == HELD, "nothing was registered, paid or sent");
+
+    // the first request pays in; the next ones are signatures alone, and charge the budget nothing
+    paid(&cfg, &["--deposit", "1000"], &["charged to the budget", "charged:        100 by the server's word, 100 through", "paid in:        1000"]);
+    let first = last();
+    let id = first.channel;
+    assert_eq!((first.kind.as_str(), first.ceiling, held(id)), ("deposit", 100, (1_000, 0)));
+    assert!(spent(1_000) && balance(acct) == HELD - 1_000);
+    for (n, charge, total) in [(1u128, None, 200u128), (2, Some(40), 240), (3, Some(0), 240)] {
+        set(&|t| t.charge = charge);
+        paid(&cfg, &["--deposit", "1000"], &[&format!("{total} through this channel so far")]);
+        assert_eq!((last().kind.as_str(), last().channel, last().taken), ("voucher", id, true), "{n}");
+    }
+    set(&|t| t.charge = None);
+    assert!(spent(1_000) && held(id) == (1_000, 0));
+
+    // the seller claims what it charged, not above the voucher; the money is its own once settled
+    let voucher = last();
+    assert_eq!(voucher.ceiling, 340);
+    assert!(!claim(&voucher, 341));
+    assert!(claim(&voucher, 240));
+    assert_eq!(held(id), (1_000, 240));
+    chain.send_from(FACILITATOR, Some(&escrow), settleCall { receiver: address(seller), token: usd_a }.abi_encode());
+    assert_eq!(balance(address(seller)), 240);
+
+    // an answer that never came: the seller charged, this side did not hear, and the count is taken from the refusal
+    set(&|t| t.hangs_up = true);
+    refused_pay(&cfg, &[], "the server may have charged for it");
+    set(&|t| t.hangs_up = false);
+    assert_eq!((last().ceiling, last().taken), (340, true));
+    paid(&cfg, &[], &["the server has charged 340 so far", "440 through this channel so far"]);
+    assert_eq!(last().ceiling, 440);
+    // a seller that gives no count is held to have charged nothing until it says otherwise
+    set(&|t| t.silent = true);
+    paid(&cfg, &[], &["440 through this channel so far"]);
+    set(&|t| t.silent = false);
+    paid(&cfg, &[], &["the server has charged 540 so far", "640 through this channel so far"]);
+
+    // a count above what was signed before this request (the voucher it refuses is no request it
+    // served), or below what it claimed, is not taken: one request signs for one price
+    for (count, why) in [(641u128, "no voucher above 640 was signed here before this request"), (239, "less than the 240 claimed on chain")] {
+        set(&|t| t.claims_count = Some(count));
+        refused_pay(&cfg, &[], why);
+        assert_eq!(last().ceiling, 740);
+    }
+    // one within the bounds is taken once: a seller that repeats it is not paid again and again
+    set(&|t| t.claims_count = Some(500));
+    let before = got.lock().unwrap().len();
+    refused_pay(&cfg, &[], "the server has charged 500 so far");
+    let tried = got.lock().unwrap().len() - before;
+    assert_eq!((tried, last().ceiling), (2, 600));
+    set(&|t| t.claims_count = None);
+    paid(&cfg, &[], &["the server has charged 640 so far", "740 through this channel so far"]);
+    let shown = said(&cfg, &["channel", "show"]);
+    let one = &shown["channels"][0];
+    assert_eq!(
+        (one["channel"].clone(), one["balance"].clone(), one["claimed"].clone(), one["charged"].clone(), one["signed"].clone(), one["withdrawal"].clone()),
+        (json!(id.to_string()), json!("1000"), json!("240"), json!("740"), json!("740"), Value::Null)
+    );
+
+    // the channel is full: more is paid into the same one, and a voucher rests on both deposits
+    set(&|t| t.price = 300);
+    refused_pay(&cfg, &[], "has 260 left, and this request costs 300");
+    refused_pay(&cfg, &["--deposit", "39"], "--deposit 39 is too little");
+    paid(&cfg, &["--deposit", "40"], &["1040 through this channel so far"]);
+    assert_eq!((last().kind.as_str(), last().channel, held(id)), ("deposit", id, (1_040, 240)));
+    assert!(spent(1_040));
+    assert!(claim(&last(), 1_040));
+    set(&|t| t.price = 100);
+
+    // a deposit registered and not taken (the seller hung up before it): the next request sends the same one
+    set(&|t| t.claims_count = Some(5_000));
+    refused_pay(&cfg, &["--deposit", "500"], "no voucher above 1040 was signed here before this request");
+    set(&|t| t.claims_count = None);
+    assert!(spent(1_540) && held(id) == (1_040, 1_040));
+    paid(&cfg, &["--deposit", "500"], &["the deposit of 500 registered before was never taken: it is sent again", "1140 through this channel so far"]);
+    assert!(spent(1_540) && held(id) == (1_540, 1_040), "charged once");
+    // one that ends untaken stays charged, and the channel goes on
+    set(&|t| (t.price, t.claims_count) = (500, Some(50_000)));
+    refused_pay(&cfg, &["--deposit", "200"], "its count is not taken");
+    set(&|t| t.claims_count = None);
+    // (with seconds left it is not sent: it would end before the escrow took it)
+    chain.advance(1_780);
+    refused_pay(&cfg, &[], "name what to pay in with --deposit, 100 or more");
+    chain.advance(30);
+    set(&|t| t.price = 400);
+    paid(&cfg, &[], &["1540 through this channel so far"]);
+    assert!(last().channel == id && last().kind == "voucher" && spent(1_740));
+
+    // the agent asks back what nobody claimed: what vouchers promise stays unless it is named
+    refused(&cfg, &["channel", "withdraw"], "holds 500 that nobody claimed, 600 of it under vouchers already given");
+    refused(&cfg, &["channel", "withdraw", "--amount", "501"], "501 cannot be asked back");
+    refused(&cfg, &["channel", "withdraw", "--channel", &B256::ZERO.to_string()], "is not in the state file");
+    let asked = said(&cfg, &["channel", "withdraw", "--amount", "400"]);
+    assert_eq!((asked["asked"].clone(), asked["stillPromised"].clone()), (json!("400"), json!("600")));
+    refused(&cfg, &["channel", "withdraw"], "run this again then");
+    // while it waits a new channel is opened: the seller serves nothing more from the old one
+    set(&|t| t.price = 100);
+    refused_pay(&cfg, &[], "the channel with 0x000000000000000000000000000000000000bEEF has 0 left, and this request costs 100");
+    paid(&cfg, &["--deposit", "300"], &["100 through this channel so far"]);
+    let second = last().channel;
+    assert!(second != id && held(second) == (300, 0) && spent(2_040));
+    // the seller claims 200 of the 500 while it waits: 300 come back, and nothing to the budget
+    let old = got.lock().unwrap().iter().rfind(|p| p.channel == id && p.taken).unwrap().clone();
+    assert!(claim(&old, 1_240));
+    chain.advance(DELAY + 1);
+    let before = balance(acct);
+    let id_text = id.to_string();
+    let back = said(&cfg, &["channel", "withdraw", "--channel", &id_text]);
+    assert_eq!((back["returned"].clone(), balance(acct) - before, held(id)), (json!("300"), 300, (1_240, 1_240)));
+    assert!(spent(2_040));
+    // the old channel is empty and the new one has room
+    paid(&cfg, &[], &["200 through this channel so far"]);
+    assert_eq!((last().channel, last().kind.as_str()), (second, "voucher"));
+
+    // the state file lost: the chain names both channels, and neither is paid from
+    let state = chain.dir.join("channels.channels.json");
+    std::fs::rename(&state, chain.dir.join("kept.json")).unwrap();
+    let count = |more: &[&str]| said(&cfg, &[&["channel", "show"][..], more].concat())["channels"].as_array().unwrap().len();
+    assert_eq!((count(&[]), count(&["--from-block", "0"])), (0, 2));
+    refused(&cfg, &["channel", "withdraw", "--from-block", "0"], "there are 2 channels");
+    refused(&cfg, &["channel", "withdraw"], "no channel is known");
+    std::fs::write(&state, "{}").unwrap();
+    refused_pay(&cfg, &[], "is not what this command writes");
+    std::fs::rename(chain.dir.join("kept.json"), &state).unwrap();
+
+    // the mandate revoked: the vouchers given are worth nothing, and the owner brings the money back
+    let promised = got.lock().unwrap().iter().rfind(|p| p.channel == second && p.taken).unwrap().clone();
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", ID]);
+    assert!(!claim(&promised, 100));
+    refused_pay(&cfg, &["--deposit", "300"], "the permission is not installed on the account");
+    // installed again it answers for no deposit of before: a new channel, though the old one holds 300
+    chain.ok(&["permission", "add", "--agent", &cfg]);
+    paid(&cfg, &["--deposit", "250"], &["100 through this channel so far"]);
+    let anew = last();
+    assert!(![id, second].contains(&anew.channel) && !claim(&promised, 100) && claim(&anew, 100));
+    let second_text = second.to_string();
+    let asked = said(&cfg, &["channel", "withdraw", "--channel", &second_text, "--amount", "300", "--as-owner"]);
+    assert_eq!(asked["asked"], json!("300"));
+    chain.advance(DELAY + 1);
+    let before = balance(acct);
+    said(&cfg, &["channel", "withdraw", "--channel", &second_text, "--as-owner"]);
+    assert_eq!((balance(acct) - before, held(second)), (300, (0, 0)));
+
+    // a mandate of another id opens a channel of its own; without the validator nothing is vouched for
+    let next = mandate("next.json", "0x6e657874", &|_| {});
+    chain.ok(&["permission", "add", "--agent", &next]);
+    std::fs::copy(&state, chain.dir.join("next.channels.json")).unwrap();
+    paid(&next, &["--deposit", "300"], &["100 through this channel so far"]);
+    let third = last();
+    assert!(![id, second, anew.channel].contains(&third.channel) && spent_under(&next, 300));
+    done(&next, &["owner", "remove-vouchers"]);
+    assert!(!claim(&third, 100));
+    refused_pay(&next, &[], "owner add-vouchers");
+    done(&next, &["owner", "add-vouchers"]);
+    assert!(claim(&third, 100), "installed again, it answers for the voucher given before");
+    // paid into sixteen times, the most a voucher rests on, it is not paid into again: a new channel
+    set(&|t| t.price = 300);
+    for n in 2..=16 {
+        paid(&next, &["--deposit", "300"], &["paid in:        300"]);
+        assert_eq!(last().channel, third.channel, "{n}");
+    }
+    assert!(claim(&last(), 4_600) && held(third.channel) == (4_800, 4_600));
+    set(&|t| t.price = 200);
+    paid(&next, &[], &["4800 through this channel so far"]);
+    refused_pay(&next, &[], "has 0 left, and this request costs 200: name what to pay in with --deposit, 200 or more");
+    paid(&next, &["--deposit", "200"], &["200 through this channel so far"]);
+    assert_ne!(last().channel, third.channel);
+    set(&|t| t.price = 100);
+    // a facilitator that keeps the vouchers: the seller's key for refunds is in the channel's salt, so it is another channel
+    set(&|t| t.option = |o| (o["extra"]["voucherManager"], o["extra"]["refundAuthorizer"]) = (json!("facilitator"), json!(BUNDLER_WALLET)));
+    paid(&next, &["--deposit", "250"], &["100 through this channel so far"]);
+    let kept = last();
+    assert!(kept.channel != third.channel && kept.config.salt[12..] == address(BUNDLER_WALLET)[..]);
+    paid(&next, &[], &["200 through this channel so far"]);
+    assert_eq!(last().channel, kept.channel);
+    // what came back is no room, although its charge stands: the escrow would not have it to pay
+    let kept_text = kept.channel.to_string();
+    let asked = said(&next, &["channel", "withdraw", "--channel", &kept_text]);
+    assert_eq!((asked["asked"].clone(), asked["stillPromised"].clone()), (json!("50"), json!("200")));
+    chain.advance(DELAY + 1);
+    said(&next, &["channel", "withdraw", "--channel", &kept_text]);
+    assert_eq!(held(kept.channel), (200, 0));
+    set(&|t| t.price = 50);
+    refused_pay(&next, &[], "has 0 left, and this request costs 50");
+    paid(&next, &["--deposit", "50"], &["250 through this channel so far"]);
+    assert_eq!((last().channel, held(kept.channel)), (kept.channel, (250, 0)));
+
+    // the other commands of a venue name this one's, and `channel` names its own kind
+    refused(&next, &["order", "call", "--data", "0x5b7baf64"], "`channel pay`");
+    let pair = ["--sell", usd.as_str(), "--buy", usd.as_str(), "--sell-amount", "1", "--buy-amount", "1"];
+    refused(&next, &[&["order", "sell"][..], &pair[..]].concat(), "`channel pay`");
+    refused(&next, &[&["order", "swap"][..], &pair[..]].concat(), "`channel pay`");
+    refused(&next, &["job", "show", "1"], "is not a job escrow (kind `jobs`)");
+    refused_pay(&chain.config("no-venue.json", &Cfg { account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) }), &[], "venue");
+}
+
 /// What the phone reads of a Gateway config (`owner_core::review::gateway_terms`)
 /// and what `GatewayIntentDecoder` takes are held together. 300 configs from
 /// a seed, mostly within the rules and near them (no lifetime or more than an
@@ -16986,6 +17595,114 @@ fn the_phone_reads_a_job_escrow_config_as_the_decoder_does() {
     assert!(both > 400 && changed > 20 && stricter > 0 && neither > 400, "the seed reaches each case: {both} {changed} {stricter} {neither}");
 }
 
+/// What the owner is shown of a payment channels config and what the decoder
+/// takes are held together, as for a job escrow's above. Configs come from a
+/// seed, on both sides of each rule of `checkConfig` (some life, a delay of 15
+/// minutes to 30 days, one to sixteen sellers, no zero, none twice), a third
+/// of them with one byte changed or one after the end. The phone's reader
+/// (`channel_terms`) and the decoder on a local chain take the same ones; of
+/// the changed bytes the phone may refuse more. Where both take one, a deposit is judged at what the phone
+/// shows: any seller read may be paid, at the longest delay read and no longer
+/// one, for the life read; a seller that is not read is refused.
+#[test]
+fn the_phone_reads_a_channels_config_as_the_decoder_does() {
+    use channel_abi::ChannelConfig;
+    use owner_core::kernel::channel_config;
+    use owner_core::review::channel_terms;
+    let chain = chain_or_skip!("channels-config");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().parse::<Address>().unwrap()
+    };
+    let usd = deploy("receivingTokenInitCode", vec![]);
+    let escrow = deploy("channelEscrowStandInInitCode", ("x402 Batch Settlement".to_string(),).abi_encode_params());
+    let collector = deploy("collectorStandInInitCode", escrow.abi_encode());
+    let decoder = deploy("x402ChannelDecoderInitCode", (escrow, collector, usd).abi_encode_params());
+    let ask = |signature: &str, args: Vec<u8>| -> Option<Vec<u8>> {
+        let mut data = alloy::primitives::keccak256(signature)[..4].to_vec();
+        data.extend(args);
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": decoder, "data": Bytes::from(data).to_string()}, "latest"]});
+        let v: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+        v.get("result").and_then(|r| r.as_str()).map(|r| hex::decode(r.trim_start_matches("0x")).unwrap())
+    };
+    let account: Address = "0x00000000000000000000000000000000000acc01".parse().unwrap();
+    const END: u64 = 5_000_000_000;
+    // the earliest a deposit for this seller at this delay may be registered, where the decoder takes it
+    let judged = |config: &Bytes, receiver: Address, delay: u32| {
+        let channel = ChannelConfig {
+            payer: account,
+            payerAuthorizer: Address::ZERO,
+            receiver,
+            receiverAuthorizer: receiver,
+            token: usd,
+            withdrawDelay: alloy::primitives::aliases::U40::from(delay),
+            salt: B256::ZERO,
+        };
+        let deposit = Bytes::from((channel, 1_000u128, U256::from(END), U256::from(7)).abi_encode());
+        ask("judge(address,bytes,bytes)", (account, config.clone(), deposit).abi_encode_params())
+            .map(|answer| U256::from_be_slice(&answer[64..96]).to::<u64>())
+    };
+
+    let mut rng = Seeded(0x6368_616e_0000_0001);
+    let (mut both, mut neither, mut changed, mut stricter) = (0, 0, 0, 0);
+    for _ in 0..1500 {
+        let max_life = rng.pick(&[0u32, 1, 300, 1_800, 1_800, 3_600, 3_600, 86_400, 86_400, u32::MAX]);
+        let max_delay = rng.pick(&[0u32, 899, 900, 900, 901, 86_400, 86_400, 86_400, 604_800, 2_592_000, 2_592_000, 2_592_001, u32::MAX]);
+        let count = match rng.below(12) {
+            0 => 0,
+            1 => 16,
+            2 => 17,
+            _ => 1 + rng.below(3) as u8,
+        };
+        let mut receivers: Vec<Address> = (0..count).map(|i| Address::repeat_byte(0x10 + i)).collect();
+        if count > 1 && rng.one_in(8) {
+            receivers[count as usize - 1] = receivers[rng.below(u64::from(count) - 1) as usize];
+        }
+        if count > 0 && rng.one_in(12) {
+            receivers[rng.below(u64::from(count)) as usize] = Address::ZERO;
+        }
+        let mut bytes = channel_config(max_life, max_delay, &receivers).to_vec();
+        let damaged = rng.one_in(3);
+        if damaged && rng.one_in(4) {
+            // after the end, which the decoder does not read
+            bytes.push(rng.below(256) as u8);
+        } else if damaged {
+            let at = rng.below(bytes.len() as u64) as usize;
+            bytes[at] ^= 1 << rng.below(8);
+        }
+        let config = Bytes::from(bytes);
+        let takes = ask("checkConfig(bytes)", (config.clone(),).abi_encode_params()).is_some();
+        match channel_terms(&config) {
+            Ok(read) => {
+                assert!(takes, "the phone reads a config the decoder refuses: {read:?}");
+                if damaged {
+                    changed += 1;
+                } else {
+                    both += 1;
+                    assert_eq!((read.max_life, read.max_withdraw_delay, &read.receivers), (max_life, max_delay, &receivers), "the phone reads the terms the owner wrote");
+                }
+                for seller in &read.receivers {
+                    assert_eq!(judged(&config, *seller, read.max_withdraw_delay), Some(END - u64::from(read.max_life)), "{seller}: {read:?}");
+                }
+                assert_eq!(judged(&config, read.receivers[0], read.max_withdraw_delay + 1), None, "a longer delay than the phone shows is refused: {read:?}");
+                assert_eq!(judged(&config, Address::repeat_byte(0xee), read.max_withdraw_delay), None, "a seller the phone does not show is refused: {read:?}");
+            }
+            Err(why) if takes => {
+                stricter += 1;
+                assert!(damaged && (why.contains("canonical") || why.contains("does not decode")), "the decoder takes a config the phone does not read ({why}): {max_life} {max_delay} {receivers:?}");
+            }
+            Err(_) => neither += 1,
+        }
+    }
+    eprintln!("both {both}, both with a byte changed {changed}, the phone stricter {stricter}, neither {neither}");
+    assert!(both > 300 && changed > 20 && stricter > 20 && neither > 400, "the seed reaches each case: {both} {changed} {stricter} {neither}");
+}
+
 // ---------------------------------------------------------------- the starter mandates (#669)
 
 /// A starter config of `examples/mandates/` with each placeholder replaced by
@@ -17179,6 +17896,112 @@ fn a_starter_mandate_pays_listed_x402_sellers_within_its_limits() {
     assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was included");
 }
 
+/// `examples/mandates/capped-allowance.json` on a local chain, its placeholders
+/// filled and nothing else changed: the agent sends one token to one address,
+/// a transfer of exactly the cap among them. The policy refuses a unit over the
+/// cap, any other recipient, the account's own among them, every other function
+/// that moves the token, a call elsewhere and native value. A week's budget ends
+/// the week's transfers and money that comes back does not renew it; the next
+/// week does; the total ends them for good though the week has room; and a unit
+/// the total still had cannot be sent after the mandate's end.
+#[test]
+fn a_starter_mandate_tops_up_one_address_within_its_allowance() {
+    use starter_gas_669::{approveCall, transferFromCall};
+    const WEEK: u64 = 604_800;
+    const PERMISSION: &str = "0x746f7031";
+    const OUTSIDER: &str = "0x00000000000000000000000000000000000d15c0";
+    let chain = chain_or_skip!("starter-allowance");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    // a token with every function the mandate is to refuse: a call that would fail by itself says nothing of the policy
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let code = hex::decode(fixture["mockTokenInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let usdc = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let acct: Address = account.parse().unwrap();
+    let mint = |amount: u64| chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: acct, amount: U256::from(amount) }.abi_encode());
+    mint(10_000_000);
+
+    // a second into a week, with the end two weeks and a day after it
+    chain.to_period_start(WEEK);
+    let until = chain.now() + 2 * WEEK + 86_400;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<GAS_BUDGET_PER_WEEK>", json!("1000000000000000000")),
+        ("<TOKEN>", json!(usdc)),
+        ("<CAP_PER_TRANSFER>", json!("100000")),
+        ("<BUDGET_PER_WEEK>", json!("300000")),
+        ("<TOTAL>", json!("500000")),
+        ("<DEPOSIT_ADDRESS>", json!(PAYEE)),
+    ]);
+    let cfg = starter(&chain, "capped-allowance.json", &with);
+    install_starter(&chain, &cfg, true);
+    let spent = || starter_spent(&chain, &account, PERMISSION, &usdc);
+    let arrived = || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
+
+    let transfer = |to: &str, amount: u64| Bytes::from(transferCall { to: to.parse().unwrap(), amount: U256::from(amount) }.abi_encode()).to_string();
+    let sent = |amount: u64| chain.ok(&["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer(PAYEE, amount)]);
+    let not_sent = |to: &str, amount: u64| refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer(to, amount)]);
+
+    // exactly the cap arrives; a unit over it, and one unit to anyone else, does not leave
+    sent(100_000);
+    assert_eq!((arrived(), spent()), (U256::from(100_000u64), 100_000));
+    not_sent(PAYEE, 100_001);
+    not_sent(OUTSIDER, 1);
+    not_sent(&account, 1);
+    // so that the account's own `transferFrom` would go through but for the policy
+    let own = Bytes::from(approveCall { spender: acct, amount: U256::from(1u64) }.abi_encode()).to_string();
+    chain.ok(&["op", "send", "--root", "--agent", &cfg, "--target", &usdc, "--data", &own]);
+    // no other way to move the token, no other contract, no native value, to the listed address either
+    let approve = Bytes::from(approveCall { spender: PAYEE.parse().unwrap(), amount: U256::from(1u64) }.abi_encode()).to_string();
+    let from = Bytes::from(transferFromCall { from: acct, to: PAYEE.parse().unwrap(), amount: U256::from(1u64) }.abi_encode()).to_string();
+    for data in [&approve, &from] {
+        refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &usdc, "--data", data]);
+    }
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", PAYEE, "--wei", "1"]);
+    assert_eq!((arrived(), spent()), (U256::from(100_000u64), 100_000), "a refusal charges nothing");
+
+    // the week's budget, to the unit; what comes back to the account does not renew it, nor do three days
+    sent(100_000);
+    sent(100_000);
+    assert_eq!(spent(), 300_000);
+    not_sent(PAYEE, 1);
+    mint(300_000);
+    not_sent(PAYEE, 1);
+    chain.advance(3 * 86_400);
+    not_sent(PAYEE, 1);
+    // the next week, until the total is reached with the week's budget not used up
+    chain.to_period_start(WEEK);
+    sent(100_000);
+    sent(99_999);
+    let one_unit_left = chain.rpc("evm_snapshot", json!([]));
+    sent(1);
+    assert_eq!((arrived(), spent()), (U256::from(500_000u64), 200_000));
+    not_sent(PAYEE, 1);
+    let said = chain.ok(&["permission", "spent", "--agent", &cfg]);
+    assert!(said.contains("spent 200000 of 300000 (66%)") && said.contains("total: spent 500000 of 500000 (100%) over the mandate's life"), "{said}");
+    // the week after: the total still holds
+    chain.to_period_start(WEEK);
+    assert!(chain.now() < until, "the mandate has not ended");
+    not_sent(PAYEE, 1);
+
+    // from the chain where a unit of the total was left: the owner's revoke stops it, and so does the end alone
+    assert_eq!(chain.rpc("evm_revert", json!([one_unit_left])), json!(true));
+    let one_unit_left = chain.rpc("evm_snapshot", json!([]));
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", PERMISSION]);
+    chain.fails(&["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer(PAYEE, 1)]);
+    assert_eq!(arrived(), U256::from(499_999u64), "revoked");
+    assert_eq!(chain.rpc("evm_revert", json!([one_unit_left])), json!(true));
+    chain.advance(until - chain.now() + 1);
+    let late = chain.fails(&["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer(PAYEE, 1)]);
+    assert!(late.contains("AA22 expired or not due"), "{late}");
+    assert_eq!(arrived(), U256::from(499_999u64), "after the end");
+}
+
 /// What the test of gas in the token asks of the stand-in beside its payments.
 mod starter_gas_669 {
     alloy::sol! {
@@ -17186,6 +18009,7 @@ mod starter_gas_669 {
         function depositTo(address account) external payable;
         function allowance(address owner, address spender) external view returns (uint256);
         function approve(address spender, uint256 amount) external returns (bool);
+        function transferFrom(address from, address to, uint256 amount) external returns (bool);
     }
 }
 

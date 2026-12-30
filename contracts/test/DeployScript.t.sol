@@ -13,6 +13,7 @@ import {PolicyViews} from "../src/policy/PolicyViews.sol";
 import {TimelockedP256RecoveryValidator} from "../src/TimelockedP256RecoveryValidator.sol";
 import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
 import {JobEscrowDecoder} from "../src/venues/JobEscrowDecoder.sol";
+import {X402ChannelDecoder} from "../src/venues/X402ChannelDecoder.sol";
 
 /// @dev How the deploy script names a superseded instance when a redeploy
 /// replaces it (`REDEPLOY=true`, house rule 9): `<name>V<n>`, one above the
@@ -21,6 +22,7 @@ import {JobEscrowDecoder} from "../src/venues/JobEscrowDecoder.sol";
 import {ConduitStandIn} from "./SeaportTrading.t.sol";
 import {GatewayWalletStandIn} from "./GatewayIntentDecoder.t.sol";
 import {JobEscrowStandIn} from "./JobEscrow.t.sol";
+import {ReceivingToken} from "./X402Channel.t.sol";
 import {MockToken} from "./AgentPermission.t.sol";
 import {deployed} from "./Deployed.sol";
 
@@ -222,6 +224,40 @@ contract DeployScriptTest is Test {
         JobEscrowDecoder decoder = JobEscrowDecoder(deployed("JobEscrowDecoder", abi.encode(script.jobEscrow())));
         assertEq(decoder.venue(), escrow);
         assertEq(decoder.token(), address(paidIn));
+    }
+
+    /// x402's payment channels: the decoder is deployed on the four test
+    /// networks with Circle's USDC, once the escrow, its collector and the
+    /// token all have code there.
+    function test_theChannelsTokenIsNamedOnFourTestNetworksOnly() public {
+        uint256[6] memory others = [uint256(1), 8453, 42161, 56, 97, 31337];
+        for (uint256 i; i < others.length; i++) {
+            vm.chainId(others[i]);
+            assertEq(script.channelToken(), address(0), vm.toString(others[i]));
+        }
+        uint256[4] memory named = [uint256(84532), 11155111, 421614, 5042002];
+        address escrow = 0x4020074e9dF2ce1deE5A9C1b5c3f541D02a10003;
+        address collector = 0x4020806089470a89826cB9fB1f4059150b550004;
+        for (uint256 i; i < named.length; i++) {
+            vm.chainId(named[i]);
+            ReceivingToken token = ReceivingToken(script.channelToken());
+            assertTrue(address(token) != address(0));
+            assertFalse(script.channelsAreHere(), "nothing has code");
+            deployCodeTo("X402Channel.t.sol:ChannelEscrowStandIn", abi.encode("x402 Batch Settlement"), escrow);
+            assertFalse(script.channelsAreHere(), "no collector");
+            deployCodeTo("X402Channel.t.sol:CollectorStandIn", abi.encode(escrow), collector);
+            assertFalse(script.channelsAreHere(), "no token");
+            deployCodeTo("X402Channel.t.sol:ReceivingToken", address(token));
+            assertTrue(script.channelsAreHere());
+            X402ChannelDecoder decoder =
+                X402ChannelDecoder(deployed("X402ChannelDecoder", abi.encode(escrow, collector, token)));
+            assertEq(decoder.venue(), escrow);
+            assertEq(decoder.spender(), collector);
+            assertEq(decoder.token(), address(token));
+            vm.etch(escrow, "");
+            vm.etch(collector, "");
+            vm.etch(address(token), "");
+        }
     }
 
     /// #588: the validator with a delay is deployed taking a delay from ten

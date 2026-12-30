@@ -909,8 +909,14 @@ It pays x402's `exact` scheme, a stated price for one request. An option in
 another scheme is passed over before anything is registered or signed:
 `upto` (metered use, up to a maximum), `batch-settlement` (a prepaid channel
 for many small payments) and `auth-capture` (an amount held in escrow)
-`[V x402.rs: only_the_exact_scheme_is_payable]`. How the first two could be
-held by a mandate is a design under review, with nothing built
+`[V x402.rs: only_the_exact_scheme_is_payable]`.
+
+The `batch-settlement` scheme has a command of its own, `agent-signer channel
+pay`, for payments too small for an operation each: the agent pays an amount
+into a channel with one seller, charged to the budget whole, and pays each
+request with a signature ([`X402_CHANNELS.md`](X402_CHANNELS.md)). It is built
+and tested on a local chain, and its contracts are on no network yet. How a
+mandate could hold `upto` is a design, with nothing built
 ([#673](https://github.com/postcryptum-research/agent-keys/issues/673)).
 
 ### What does an operation cost, and how long does it take?

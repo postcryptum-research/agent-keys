@@ -116,7 +116,7 @@
   "delivery_unsigned_status": "Met",
   "delivery_unsigned_justification": "No hash is fetched over http.",
   "vulnerabilities_fixed_60_days_status": "Met",
-  "vulnerabilities_fixed_60_days_justification": "None is known in the project's own code. The Rust lock files are checked against the advisory database on every pull request and weekly. Three advisories in libraries are accepted, with the reasons in https://github.com/postcryptum-research/agent-keys/blob/master/signer/.cargo/audit.toml : two do not reach our use; the third, on timing, concerns the library that signs with the gas wallet's software key, and waits for a release of the library above it. Packages of the examples and of a test tool have open npm advisories; they are in no release.",
+  "vulnerabilities_fixed_60_days_justification": "None is known in the project's own code. The Rust lock files are checked against the advisory database on every pull request and weekly. Two advisories in libraries are accepted, with the reasons in https://github.com/postcryptum-research/agent-keys/blob/master/signer/.cargo/audit.toml : one does not reach our use; the other, on timing, concerns the library that signs with the gas wallet's software key, and waits for a release of the library above it. Packages of the examples and of a test tool have open npm advisories; they are in no release.",
   "vulnerabilities_critical_fixed_status": "Met",
   "vulnerabilities_critical_fixed_justification": "A High or a Medium finding stops every change to the product code but its fix: https://github.com/postcryptum-research/agent-keys/blob/master/audits/README.md",
   "no_leaked_credentials_status": "Met",

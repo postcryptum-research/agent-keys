@@ -255,7 +255,7 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
     from the chain (`x402 payments`), a price asked without paying
     (`x402 quote`), several sellers added in one rotation
     ([`docs/ERC1271.md`](ERC1271.md)).
-  - Five starter mandates, complete configs with the owner's values left
+  - Six starter mandates, complete configs with the owner's values left
     open ([`examples/mandates/`](../examples/mandates/README.md)).
   - CoW Swap: the document behind an order's `appData` built, registered and
     shown to the owner
@@ -272,6 +272,11 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
     a job nobody judged returned to the budget by the policy, and the
     phone's review of such a mandate. It is for test networks only
     ([`docs/JOB_ESCROW.md`](JOB_ESCROW.md)).
+  - Requests paid through a payment channel (x402's `batch-settlement`
+    scheme): a venue decoder and a validator that answers for the agent's
+    vouchers up to what the budget was charged for, the CLI's `channel`
+    commands, and the phone's review of such a mandate. Tested on a local
+    chain, on no network yet ([`docs/X402_CHANNELS.md`](X402_CHANNELS.md)).
   - The mandate's accounting proved in a model in Lean 4 for a history of
     any length, its histories replayed on the contract
     ([`docs/ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md)); and two lists of

@@ -55,6 +55,10 @@ Paying for another agent's work through an escrow (ERC-8183, a draft): the
 mandate that says whom the agent may hire and who judges the work, and the
 commands that open, pay and take back a job:
 [`docs/JOB_ESCROW.md`](JOB_ESCROW.md).
+Paying a seller by signatures out of an amount paid in once (x402's
+`batch-settlement` scheme): the owner's two steps, the agent's command, and
+what a seller who takes such vouchers has to know:
+[`docs/X402_CHANNELS.md`](X402_CHANNELS.md).
 A trading agent end to end — an account created by the agent, its owner key
 moved to a phone, a trading mandate approved there, and an order filled on
 CoW Swap — step by step, with every transaction:
