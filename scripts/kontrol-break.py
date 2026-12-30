@@ -13,8 +13,8 @@ execution (issue #663), and every rule of P256Validator, of P256Signer and
 of TimelockedP256RecoveryValidator, which
 contracts/test/P256ValidatorProof.t.sol, contracts/test/P256SignerProof.t.sol
 and contracts/test/TimelockProof.t.sol prove (the same issue), and the one
-rule P256RecoveryValidator adds (contracts/test/P256RecoveryProof.t.sol), is
-broken here alone, and .github/workflows/kontrol.yml requires its proof to
+rule P256RecoveryValidator adds (contracts/test/P256RecoveryProof.t.sol), and
+those of WhitelistPaymaster (contracts/test/PaymasterProof.t.sol), is broken here alone, and .github/workflows/kontrol.yml requires its proof to
 fail (issue #130, item 3): a proof that still passed with its rule broken
 would prove nothing about that rule.
 
@@ -26,7 +26,7 @@ file, beside AgentPolicy.sol (`policy/PolicyInstall.sol`,
 `policy/PolicyLedger.sol`, `policy/PolicyRecords.sol`), and so does a break
 of a judge (`judges/SafeShapes.sol`) or of a P-256 module (`P256Validator.sol`,
 `P256Signer.sol`, `TimelockedP256RecoveryValidator.sol`, `P256RecoveryValidator.sol`,
-`P256Point.sol`); the
+`P256Point.sol`) or of the gas sponsor (`WhitelistPaymaster.sol`); the
 others are in AgentPolicy.sol.
 """
 import os
@@ -255,6 +255,25 @@ BREAKS = [
     # the recovery key without a delay: P256Validator, but for this (#663, item C)
     ("recovery-answers-erc1271", "P256RecoveryProof.check_erc1271", "isValidSignatureWithSender",
      "return ERC1271_INVALID;", "return 0x1626ba7e;", "P256RecoveryValidator.sol"),
+    # the gas sponsor (#663, item C); the last two are rules of the library it extends, taken away by an override
+    ("paymaster-cap", "PaymasterProof.check_charge", "_validatePaymasterUserOp",
+     "maxCost > s.maxPerOp || maxCost > s.remaining", "maxCost > s.remaining", "WhitelistPaymaster.sol"),
+    ("paymaster-budget-reverts", "PaymasterProof.check_charge", "_validatePaymasterUserOp",
+     "maxCost > s.maxPerOp || maxCost > s.remaining", "maxCost > s.maxPerOp", "WhitelistPaymaster.sol"),
+    ("paymaster-not-charged", "PaymasterProof.check_charge_twoOps", "_validatePaymasterUserOp",
+     "s.remaining -= uint128(maxCost);", "", "WhitelistPaymaster.sol"),
+    ("paymaster-budget-for-all", "PaymasterProof.check_isolation", "_validatePaymasterUserOp",
+     "sponsorships[userOp.sender]", "sponsorships[address(0)]", "WhitelistPaymaster.sol"),
+    ("paymaster-asks-for-postop", "PaymasterProof.check_charge", "_validatePaymasterUserOp",
+     'return ("", SIG_VALIDATION_SUCCESS);', 'return ("x", SIG_VALIDATION_SUCCESS);', "WhitelistPaymaster.sol"),
+    ("paymaster-listed-by-anyone", "PaymasterProof.check_setSponsored", "setSponsored",
+     "external onlyOwner", "external", "WhitelistPaymaster.sol"),
+    ("paymaster-budget-added", "PaymasterProof.check_setSponsored", "setSponsored",
+     "Sponsorship(budget, maxPerOp)", "Sponsorship(sponsorships[account].remaining + budget, maxPerOp)", "WhitelistPaymaster.sol"),
+    ("paymaster-judges-for-anyone", "PaymasterProof.check_onlyEntryPoint", "sponsored",
+     "return sponsorships[account].remaining > 0;", "return sponsorships[account].remaining > 0; } function _requireFromEntryPoint() internal pure override {", "WhitelistPaymaster.sol"),
+    ("paymaster-owner-not-asked", "PaymasterProof.check_onlyOwner", "sponsored",
+     "return sponsorships[account].remaining > 0;", "return sponsorships[account].remaining > 0; } function _checkOwner() internal pure override {", "WhitelistPaymaster.sol"),
 ]
 
 

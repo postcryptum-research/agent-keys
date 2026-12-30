@@ -3615,7 +3615,7 @@ What it does not state. Why the Safe failed: under a prover the gas is symbolic 
 **Under Halmos alone.** The three proofs and the two breaks are in `scripts/halmos.py` and so on every pull request. Kontrol was tried on them by hand with the workflow's image, the project being the policy, its libraries and this harness: it passes the three in 18 min 34 s with two workers (2 min 1 s to build, under 4 GB), and it passes `check_safe_faithful_value` with `safe-tx-gas-not-held` applied as well, where Halmos fails it. Six probes with concrete words say why: under Kontrol's gas model `gasleft()` is below 3000, so the Safe's own `require(gasleft() >= max(safeTxGas * 64 / 63, safeTxGas + 2500) + 500)` (GS010) reverts every Safe transaction, a plain transfer the Safe can pay among them, and only the failed branch of each proof is reached, which holds with or without the judge's hold `[V 2026-12-27, the review of #683: the six probes; the cause inferred from the two on gasleft(), not read from the nodes]`. The three witnesses of `SafeFaithfulWitness.t.sol`, each asserting that no accepted transaction of its shape executes, pass under Kontrol as well (17 min 35 s with two workers), the same statement seen directly `[V 2026-12-27, the review of #683]`. A Kontrol pass therefore states nothing of the branch that matters, and `.github/workflows/kontrol.yml` leaves the proofs and their breaks out (`SAFE_HALMOS_ONLY_BREAKS`; the `bites` job refuses a break of this harness not named there). Halmos reaches the executed branch, and `SafeFaithfulWitness.t.sol` holds that it does: each witness must fail with an executed transaction. `kontrol prove --use-gas`, which tracks gas through the whole proof, was tried on the three witnesses: `setUp` does not complete in 30 minutes at 12 GB with two workers, the backend stopping before any witness is reached `[V 2026-12-27, the review of #683]`; more memory or one worker was not tried.
 
 **The same proofs under Halmos.** `scripts/halmos.py` runs the harnesses, unchanged, under Halmos 0.3.3, and `.github/workflows/halmos.yml` runs that on every pull request that touches `contracts/`. It requires what the Kontrol workflow requires, and each rule of its own is there for a way to pass without a proof:
-- **Every `check_` function of the nine harnesses passes**, the names read from the files, so one that did not run is a failure.
+- **Every `check_` function of the ten harnesses passes**, the names read from the files, so one that did not run is a failure.
 - **Each break fails its proof with a counterexample** that Halmos calls valid. A timeout, an unknown instruction or a proof none of whose paths reach its end is a failure.
 - **No loop was cut at the bound.** Halmos unrolls loops to a bound (4 here) and says "PASS", with a warning, when that left paths unexplored. With a bound of 1 it says so of `check_allowance_mustBeWithdrawn` and `check_tokenBatch_twoLegs`, and the script refuses the run [V 2026-12-22].
 - **Both witnesses of `NativeFaceWitness.t.sol` fail**, with an accepted registration and a reclaim that went through (above), **and the three of `SafeFaithfulWitness.t.sol`**, each with a Safe transaction that executed.
@@ -3771,3 +3771,36 @@ Times are of 40 bits, about 34,000 years. That two calls, or two starts, have no
 - **Solady's fallback verifier.** Where a chain has no precompile, Solady's `P256` asks a verifier contract if there is one. The account at that address is empty in the harness, so nothing is said of a chain that relies on it.
 - **Kernel's side.** That Kernel calls the module as the account, and refuses what the module refuses, is not modelled; the tests with the real Kernel hold it (`contracts/test/P256Validator.t.sol`, `AgentPermission.t.sol`).
 - **Other lengths.** Any content, at the lengths named.
+
+## Beyond fuzzing: a proof of the gas sponsor
+
+`WhitelistPaymaster` pays the gas of the accounts its owner lists, out of one deposit that all of them share. What keeps one compromised agent from emptying it is a budget and a cap for each account, so `contracts/test/PaymasterProof.t.sol` states the charge and who may change it, under the same two provers (#663, item C) and on the code that is deployed, the rules it takes from `BasePaymaster` and OpenZeppelin's `Ownable` included.
+
+| Proof | What holds, for any words |
+|---|---|
+| `check_charge` | an operation is sponsored exactly when its maximum cost is within the account's cap and within what is left; then what is left falls by that cost and nothing else changes; otherwise nothing changes, and the refusal is an answer, not a revert. There is no context, so no `postOp`, and no time range |
+| `check_charge_twoOps` | two operations are never charged more than the budget together, and the second is judged by what the first left |
+| `check_isolation` | an account's operations are charged to it alone, and an account that is not listed is sponsored for nothing but a cost of 0 |
+| `check_onlyEntryPoint` | an operation is judged for the EntryPoint and not for another caller, the owner included, and nobody, the EntryPoint included, gets `postOp` run |
+| `check_onlyEntryPoint_anyCaller` | the same refusals for a call from any address but the EntryPoint's. Under Halmos alone |
+| `check_setSponsored` | exactly the owner lists an account; the budget and the cap are then the ones given, not added to what was left, and another account's stay |
+| `check_onlyOwner` | nobody else withdraws the deposit, touches the stake or passes the ownership on, the deployer included; the owner's withdrawal asks the EntryPoint for the address and the amount given |
+
+| Break | Proof that must fail |
+|---|---|
+| `paymaster-cap`: the cap per operation not looked at | `check_charge` |
+| `paymaster-budget-reverts`: the budget not looked at, so that the charge reverts instead of being refused | `check_charge` |
+| `paymaster-asks-for-postop`: a context returned | `check_charge` |
+| `paymaster-not-charged`: an operation sponsored and not charged | `check_charge_twoOps` |
+| `paymaster-budget-for-all`: one budget for every account | `check_isolation` |
+| `paymaster-listed-by-anyone`: the owner not asked for on a listing | `check_setSponsored` |
+| `paymaster-budget-added`: a new budget added to what was left | `check_setSponsored` |
+| `paymaster-judges-for-anyone`, `paymaster-owner-not-asked`: the library's two checks of the caller, each taken away by an override | `check_onlyEntryPoint`, `check_onlyOwner` |
+
+The caller is the harness and the owner any address, the harness among them: the contract compares the two, so this is a statement about any caller as well, and both provers finish it. The EntryPoint's address is in the contract's code and cannot be any address, so `check_onlyEntryPoint_anyCaller` has any caller instead, which Kontrol does not finish ("The recovery key behind a delay" says why).
+
+`contracts/test/PaymasterProofSamples.t.sol` runs the statements on sample values under `forge test`, and lists an account and has its operation sponsored.
+
+**What the runs took** [V 2026-12-29]. Kontrol 1.0.255 passes the six it is asked in 14 min 4 s with two workers, after a build of 2 min 35 s; the longest is `check_charge_twoOps`, 10 min. Halmos 0.3.3 passes the seven, no loop cut at the bound, and fails the proof named for each of the nine breaks with a counterexample it calls valid.
+
+**What it does not prove.** The EntryPoint is a stand-in that writes down what it is asked. That the real one charges the deposit no more than the maximum cost, and refuses an operation whose paymaster answers 1, is its own; `contracts/test/Paymaster.t.sol` runs the real one.

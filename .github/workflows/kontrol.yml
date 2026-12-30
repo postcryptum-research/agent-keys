@@ -5,8 +5,9 @@ name: kontrol
 # native token's face of contracts/test/NativeFaceProof.t.sol and those of the
 # P-256 modules of contracts/test/P256ValidatorProof.t.sol,
 # contracts/test/P256SignerProof.t.sol, contracts/test/TimelockProof.t.sol
-# and contracts/test/P256RecoveryProof.t.sol under Kontrol (KEVM), issues
-# #130, #225, #568 and #663, and each rule broken alone to see its proof fail.
+# and contracts/test/P256RecoveryProof.t.sol and the gas sponsor's of
+# contracts/test/PaymasterProof.t.sol under Kontrol (KEVM), issues #130,
+# #225, #568 and #663, and each rule broken alone to see its proof fail.
 # It takes hours (each job's limit is below), so it does not run on every
 # pull request: by hand, once a week (on master), and on a pull request that
 # changes the policy, a P-256 module, a harness, the breaks, the compiler settings or this
@@ -25,6 +26,7 @@ on:
       - contracts/src/P256Signer.sol
       - contracts/src/TimelockedP256RecoveryValidator.sol
       - contracts/src/P256RecoveryValidator.sol
+      - contracts/src/WhitelistPaymaster.sol
       - contracts/src/P256Point.sol
       - contracts/test/BudgetProof.t.sol
       - contracts/test/VenueCallProof.t.sol
@@ -37,6 +39,7 @@ on:
       - contracts/test/P256SignerProof.t.sol
       - contracts/test/TimelockProof.t.sol
       - contracts/test/P256RecoveryProof.t.sol
+      - contracts/test/PaymasterProof.t.sol
       - contracts/test/P256ProofBase.sol
       - contracts/test/VenueCallLemmas.k
       - contracts/test/ShapedMandate.sol
@@ -83,12 +86,12 @@ env:
   # not close without that assumption either, and they alone of the P-256
   # modules' proofs, and their breaks, are built with it.
   P256_OFFSET_PROOFS: P256SignerProof.check_twoPermissions|P256SignerProof.check_isolation
-  # A statement about a call from any address is Halmos's alone, and so is
-  # its break: Kontrol takes the address as each account it knows and as none
+  # A statement about a call from any address is Halmos's alone, and so is a
+  # break only it catches: Kontrol takes the address as each account it knows and as none
   # of them, does not write down that it is none, and asks again without end
   # (docs/FUZZING.md, "The recovery key behind a delay").
-  P256_HALMOS_ONLY_PROOFS: TimelockProof.check_start_byAnyone
-  P256_HALMOS_ONLY_BREAKS: timelock-start-by-the-account-alone
+  MODULES_HALMOS_ONLY_PROOFS: TimelockProof.check_start_byAnyone|PaymasterProof.check_onlyEntryPoint_anyCaller
+  MODULES_HALMOS_ONLY_BREAKS: timelock-start-by-the-account-alone
 jobs:
   prove:
     runs-on: ubuntu-latest
@@ -228,12 +231,13 @@ jobs:
 
   # The proofs of the P-256 modules (contracts/test/P256ValidatorProof.t.sol,
   # P256SignerProof.t.sol, TimelockProof.t.sol and P256RecoveryProof.t.sol,
-  # which extends the first, issue #663): contracts of their own, built apart
-  # from the policy's harnesses, with a name for the curve's equation and two
-  # theorems, on shifts and on differences
+  # which extends the first) and of the gas sponsor (PaymasterProof.t.sol),
+  # issue #663: contracts of their own, built apart from the policy's
+  # harnesses, with a name for the curve's equation and two theorems, on
+  # shifts and on differences
   # (contracts/test/P256Lemmas.k), and those of P256_OFFSET_PROOFS in a build
   # of their own with the assumption. Their breaks are among those below.
-  p256-modules:
+  modules:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -245,6 +249,7 @@ jobs:
           - {harness: P256SignerProof, offsets: true}
           - {harness: TimelockProof, offsets: false}
           - {harness: P256RecoveryProof, offsets: false}
+          - {harness: PaymasterProof, offsets: false}
     env:
       HARNESS: ${{ matrix.harness }}
       OFFSETS: ${{ matrix.offsets }}
@@ -273,7 +278,7 @@ jobs:
           set -euo pipefail
           tests=()
           for proof in $(grep -oE '^[[:space:]]*function check_[A-Za-z0-9_]+' -h "$RUNNER_TEMP"/proof/test/*Proof.t.sol | awk '{print $2}' | sort -u); do
-            [[ ! "$HARNESS.$proof" =~ ^($P256_HALMOS_ONLY_PROOFS)$ ]] || continue
+            [[ ! "$HARNESS.$proof" =~ ^($MODULES_HALMOS_ONLY_PROOFS)$ ]] || continue
             offsets=false
             [[ ! "$HARNESS.$proof" =~ ^($P256_OFFSET_PROOFS)$ ]] || offsets=true
             [[ "$offsets" != "$OFFSETS" ]] || tests+=(--match-test "$HARNESS.$proof(")
@@ -344,7 +349,7 @@ jobs:
           persist-credentials: false
       - id: list
         # a break whose proof Kontrol does not finish is Halmos's alone
-        run: echo "list=$(python3 scripts/kontrol-break.py --list | grep -vxE "$FACE_HALMOS_ONLY_BREAKS|$SAFE_HALMOS_ONLY_BREAKS|$P256_HALMOS_ONLY_BREAKS" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+        run: echo "list=$(python3 scripts/kontrol-break.py --list | grep -vxE "$FACE_HALMOS_ONLY_BREAKS|$SAFE_HALMOS_ONLY_BREAKS|$MODULES_HALMOS_ONLY_BREAKS" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
 
   # Each rule broken alone, in a copy of the contracts: its proof must fail with
   # a counterexample. A proof that passed with its rule broken would not be
@@ -396,10 +401,10 @@ jobs:
             [[ "${proof#NativeFaceProof.}" =~ ^($FACE_OFFSET_PROOFS)$ ]] && module=FACE-OFFSETS
             echo "built with the module $module"
             printf "[build.default]\nrequire = 'NativeFaceLemmas.k'\nmodule-import = 'NativeFaceProof:%s'\n" "$module" > "$dir/kontrol.toml"
-          elif [[ "$proof" =~ ^(P256ValidatorProof|P256SignerProof|TimelockProof|P256RecoveryProof)\. ]]; then
-            # its harness alone, as in the job `p256-modules`
-            [[ ! "$proof" =~ ^($P256_HALMOS_ONLY_PROOFS)$ ]] \
-              || { echo "$BREAK breaks $proof, which Kontrol does not finish: name it in P256_HALMOS_ONLY_BREAKS"; exit 1; }
+          elif [[ "$proof" =~ ^(P256ValidatorProof|P256SignerProof|TimelockProof|P256RecoveryProof|PaymasterProof)\. ]]; then
+            # its harness alone, as in the job `modules`
+            [[ ! "$proof" =~ ^($MODULES_HALMOS_ONLY_PROOFS)$ ]] \
+              || { echo "$BREAK breaks $proof, which Kontrol does not finish: name it in MODULES_HALMOS_ONLY_BREAKS"; exit 1; }
             cp "contracts/test/${proof%%.*}.t.sol" contracts/test/P256ProofBase.sol contracts/test/Deployed.sol "$dir/test/"
             [[ "$proof" != P256RecoveryProof.* ]] || cp contracts/test/P256ValidatorProof.t.sol "$dir/test/"
             cp contracts/test/P256Lemmas.k contracts/test/VenueCallLemmas.k contracts/test/NativeFaceLemmas.k "$dir/"
