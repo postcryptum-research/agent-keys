@@ -21,6 +21,7 @@
 
 use std::path::{Path, PathBuf};
 
+use alloy::eips::BlockId;
 use alloy::primitives::aliases::{U40, U48};
 use alloy::primitives::{keccak256, Address, Bytes, B256, U256};
 use alloy::providers::Provider;
@@ -36,9 +37,9 @@ use serde_json::{json, Value};
 
 use crate::abi::{IEip3009Token, IErc20Allowance, IKernel, IVenueDecoder, IVoucherValidator, IX402ChannelDecoder, IX402Escrow};
 use crate::agent::{open_signer, Role, VenueEntry, VenueKind};
-use crate::chain::{Session, VenueOnChain};
+use crate::chain::{ask_again, Session, VenueOnChain, ASK_AGAIN, ASK_EVERY};
 use crate::kernel;
-use crate::x402::{answered_extensions, body, eip712_domain, end_with_period, header_json, lifetime, reports_success, said, scan_in_chunks, Asked, Request};
+use crate::x402::{answered_extensions, body, eip712_domain, end_with_period, header_json, lifetime, now, reports_success, said, scan_in_chunks, Asked, Request};
 
 /// The escrow's least `withdrawDelay` (`X402ChannelDecoder.SHORTEST_DELAY`).
 const SHORTEST_DELAY_SECS: u32 = 900;
@@ -70,6 +71,14 @@ struct Deposit {
     salt: B256,
     /// The transaction that registered it; none while that was not seen.
     tx: Option<B256>,
+}
+
+impl Deposit {
+    /// What an error after its registration says of it.
+    fn stands(&self) -> String {
+        let by = self.tx.map(|tx| format!(", registered in tx {tx},")).unwrap_or_default();
+        format!("the deposit of {}{by} stays charged, and until {} a payment it is enough for sends it again without a new charge", self.amount, self.valid_before)
+    }
 }
 
 /// A channel this command opened: its terms, what was signed for it and what
@@ -205,15 +214,14 @@ impl Channel {
     }
 
     /// A deposit as the policy registers it: `abi.encode(X402ChannelDecoder.Deposit)`.
-    fn order(&self, d: &Deposit) -> Bytes {
-        IX402ChannelDecoder::Deposit {
+    fn order(&self, d: &Deposit) -> Result<Bytes> {
+        let order = IX402ChannelDecoder::Deposit {
             channel: self.config(),
             amount: d.amount,
-            validBefore: U48::from(d.valid_before),
+            validBefore: U48::try_from(d.valid_before).context("the deposit's end does not fit the decoder's clock")?,
             salt: U256::from_be_bytes(d.salt.0),
-        }
-        .abi_encode()
-        .into()
+        };
+        Ok(order.abi_encode().into())
     }
 }
 
@@ -238,7 +246,7 @@ fn listed(mut charged: Vec<(B256, Deposit)>, amount: u128) -> Option<Bytes> {
     let mut out = Vec::new();
     for (_, d) in taken {
         out.extend_from_slice(&d.amount.to_be_bytes());
-        out.extend_from_slice(d.valid_before.to_be_bytes().get(2..)?);
+        out.extend_from_slice(&U48::try_from(d.valid_before).ok()?.to_be_bytes::<6>());
         out.extend_from_slice(d.salt.as_slice());
     }
     Some(out.into())
@@ -410,6 +418,27 @@ pub struct Withdrawing {
     pub sponsored: bool,
 }
 
+/// One attempt at a payment, and what it left behind.
+struct Attempt {
+    channel: B256,
+    /// What its voucher lets the seller claim.
+    ceiling: u128,
+    /// The deposit this run registered for it.
+    registered: Option<Deposit>,
+    status: u16,
+    body: String,
+    /// What a `402` says, where that reads.
+    refusal: Option<Value>,
+}
+
+impl Attempt {
+    /// What the next attempt's refusals say of this one.
+    fn stands(&self) -> String {
+        let voucher = format!("The server holds a voucher of {} on the channel {} from this run, and nothing more was registered or signed", self.ceiling, self.channel);
+        self.registered.as_ref().map_or(voucher.clone(), |d| format!("{voucher}; {}", d.stands()))
+    }
+}
+
 /// A channel at the escrow.
 struct OnChain {
     balance: u128,
@@ -428,9 +457,9 @@ impl Session {
         Ok((v, on))
     }
 
-    async fn at_escrow(&self, escrow: Address, id: B256) -> Result<OnChain> {
-        let at = IX402Escrow::new(escrow, self.provider.clone());
-        let (held, asked) = (at.channels(id), at.pendingWithdrawals(id));
+    async fn at_escrow(&self, escrow: Address, id: B256, at: BlockId) -> Result<OnChain> {
+        let escrowed = IX402Escrow::new(escrow, self.provider.clone());
+        let (held, asked) = (escrowed.channels(id).block(at), escrowed.pendingWithdrawals(id).block(at));
         let (held, asked) = tokio::try_join!(held.call(), asked.call()).with_context(|| format!("reading the channel {id} at the escrow {escrow}"))?;
         Ok(OnChain { balance: held.balance, claimed: held.totalClaimed, asked_back: (asked.amount, seconds(asked.initiatedAt)?) })
     }
@@ -494,9 +523,9 @@ impl Session {
     /// the paid request's status and body.
     pub async fn channel_pay(&self, http: &reqwest::Client, paid_http: &reqwest::Client, request: &Request, a: &Paying) -> Result<(u16, String)> {
         let (v, on) = self.channel_venue(a.venue)?;
-        let (answered, required) = match self.x402_ask(http, None, request, |_, _| Ok(())).await? {
+        let (answered, required, signed) = match self.x402_ask(http, None, request, |_, _| Ok(())).await? {
             Asked::Answer { status, body, .. } => return Ok((status, body)),
-            Asked::Price { answered, required, .. } => (answered, required),
+            Asked::Price { answered, required, signed, .. } => (answered, required, signed),
         };
         let decoder = IX402ChannelDecoder::new(v.decoder, self.provider.clone());
         let token = decoder.token().call().await.with_context(|| format!("reading token() of the venue decoder {}", v.decoder))?;
@@ -511,11 +540,13 @@ impl Session {
         let accepts = required.get("accepts").and_then(Value::as_array).context("402 without `accepts`")?;
         let judged: Vec<Result<Terms, String>> = accepts
             .iter()
-            .map(|offer| {
+            .zip(&signed)
+            .map(|(offer, signed)| {
                 let terms = channel_terms(offer, &takes, self.dep.chain_id)?;
                 match a.max_amount {
                     Some(max) if terms.amount > max => Err(format!("the server asks {}, more than --max-amount {max}", terms.amount)),
-                    _ => Ok(terms),
+                    // as for `x402 fetch`: the seller's own signed offer of the option
+                    _ => signed.as_ref().and_then(|o| o.over(now())).map_or(Ok(terms), Err),
                 }
             })
             .collect();
@@ -542,30 +573,38 @@ impl Session {
         // the server's own count is taken once: a second refusal is the answer. It is held to what was
         // signed before this request, so that one request never signs for more than one price above that
         let before: Vec<(B256, u128)> = state.book.channels.iter().map(|c| (c.id, c.signed)).collect();
-        let mut corrected = false;
+        let mut first: Option<Attempt> = None;
         loop {
-            let paid = Box::pin(self.channel_payment(paid_http, request, &answered, &required, &accepted, &terms, v, on, (policy, validator, token_domain), &mut state, a));
-            let (id, status, text, refusal) = paid.await?;
-            let Some(refusal) = refusal.filter(|_| !corrected) else { return Ok((status, text)) };
-            let signed = before.iter().find(|(c, _)| *c == id).map_or(0, |(_, signed)| *signed);
-            match servers_count(&refusal, id, signed, self.at_escrow(on.place, id).await?.claimed) {
+            let paid = self.channel_payment(paid_http, request, &answered, &required, &accepted, &terms, v, on, (policy, validator, token_domain), &mut state, first.as_ref(), a);
+            let one = Box::pin(paid).await?;
+            let Some(refusal) = one.refusal.as_ref().filter(|_| first.is_none()) else { return Ok((one.status, one.body)) };
+            let signed = before.iter().find(|(c, _)| *c == one.channel).map_or(0, |(_, signed)| *signed);
+            match self.servers_count_kept(&mut state, on.place, one.channel, refusal, signed).await {
                 Ok(count) => {
                     eprintln!("channel:        the server has charged {count} so far: paying again from there");
-                    state.channel(id)?.charged = count;
-                    state.save()?;
-                    corrected = true;
+                    first = Some(one);
                 }
                 Err(why) => {
                     eprintln!("channel:        {why:#}");
-                    return Ok((status, text));
+                    return Ok((one.status, one.body));
                 }
             }
         }
     }
 
+    /// The server's own count from its refusal, where it is within the bounds, kept in the state file.
+    async fn servers_count_kept(&self, state: &mut State, escrow: Address, id: B256, refusal: &Value, signed: u128) -> Result<u128> {
+        let claimed = self.at_escrow(escrow, id, BlockId::latest()).await?.claimed;
+        let count = servers_count(refusal, id, signed, claimed)?;
+        state.channel(id)?.charged = count;
+        state.save()?;
+        Ok(count)
+    }
+
     /// One attempt at a payment: the channel, a deposit where it needs one,
-    /// the voucher, the request, and the seller's count of it. Answers with
-    /// the channel, the status, the body and, for a refusal, what it says.
+    /// the voucher, the request, and the seller's count of it. `first` is the
+    /// attempt before it, where the server named its own count: a run
+    /// registers one deposit at most.
     #[allow(clippy::too_many_arguments)]
     async fn channel_payment(
         &self,
@@ -579,82 +618,97 @@ impl Session {
         on: &VenueOnChain,
         (policy, validator, token_domain): (Address, Address, B256),
         state: &mut State,
+        first: Option<&Attempt>,
         a: &Paying,
-    ) -> Result<(B256, u16, String, Option<Value>)> {
+    ) -> Result<Attempt> {
         let token = v_token(accepted)?;
         let chain_now = self.chain_time().await?;
-        // 1. the channel with this seller, on these terms, under this installation of the
-        // mandate: one with room for the request, or else one that may be paid into
-        let mut open = None;
+        let so_far = first.map_or("Nothing was registered or signed".into(), Attempt::stands);
+        // 1. the channel with this seller, on these terms, under this installation of the mandate:
+        // one with room for the request, or else the one it costs least to pay into
+        let mut open: Option<((u128, u128), Channel, u128, Vec<(B256, Deposit, bool)>)> = None;
         for c in state.book.channels.iter().filter(|c| self.is_with(c, on.place, token, terms)) {
-            let held = self.at_escrow(on.place, c.id).await?;
+            // a node behind another one is asked again: what it does not have yet would be charged twice
+            let seen = ask_again(|| self.channel_seen(c, on, policy, token_domain, chain_now), Result::is_ok, ASK_AGAIN, ASK_EVERY);
+            let (held, deposits) = seen.await.with_context(|| so_far.clone())?;
             // paid in under an earlier installation or another permission: no voucher of this one covers
             // what the seller counts there
-            let deposits = self.deposits_of(c, policy, token_domain, on.spender).await?;
             let Some(deposits) = deposits.filter(|_| held.asked_back.1 == 0) else { continue };
-            let room = covered_by(&deposits, &held) >= c.charged.saturating_add(terms.amount);
-            let full = deposits.iter().filter(|(_, _, taken)| *taken).count() >= MAX_DEPOSITS;
-            if room || (open.is_none() && !full) {
-                open = Some((c.clone(), held, deposits));
+            let covered = covered_by(&deposits, &held);
+            let least = c.charged.saturating_add(terms.amount).saturating_sub(covered);
+            if least != 0 && deposits.iter().filter(|(_, _, taken)| *taken).count() >= MAX_DEPOSITS {
+                continue;
             }
-            if room {
+            let charge = if waiting(&deposits, least, terms, chain_now).is_some() { 0 } else { least };
+            if open.as_ref().is_none_or(|(needs, ..)| (charge, least) < *needs) {
+                open = Some(((charge, least), c.clone(), covered, deposits));
+            }
+            if least == 0 {
                 break;
             }
         }
-        let (mut channel, held, deposits) = match open {
-            Some(found) => found,
-            None => (self.new_channel(on.place, token, terms), OnChain { balance: 0, claimed: 0, asked_back: (0, 0) }, Vec::new()),
+        let (mut channel, covered, deposits) = match open {
+            Some((_, channel, covered, deposits)) => (channel, covered, deposits),
+            None => (self.new_channel(on.place, token, terms), 0, Vec::new()),
         };
         let ceiling = channel.charged.checked_add(terms.amount).context("the channel's total does not fit")?;
-        let covered = covered_by(&deposits, &held);
-        let taken: Vec<(B256, Deposit)> = deposits.iter().filter(|(_, _, taken)| *taken).map(|(at, d, _)| (*at, d.clone())).collect();
+        let least = ceiling.saturating_sub(covered);
 
         // 2. a deposit, where there is no room: one registered before and never taken, or a new one
-        let mut rests_on = taken;
-        let deposit = if ceiling <= covered {
+        let mut fresh = false;
+        let deposit = if least == 0 {
             None
+        } else if let Some((digest, d, _)) = waiting(&deposits, least, terms, chain_now) {
+            eprintln!("channel:        the deposit of {} registered before was never taken: it is sent again", d.amount);
+            Some((*digest, d.clone()))
         } else {
-            let enough = |amount: u128| covered.saturating_add(amount) >= ceiling;
-            let waiting = deposits.into_iter().find(|(_, d, taken)| !*taken && enough(d.amount) && d.valid_before > chain_now.saturating_add(LEAST_LEFT_SECS));
-            let (digest, d) = match waiting {
-                Some((digest, d, _)) => {
-                    eprintln!("channel:        the deposit of {} registered before was never taken: it is sent again", d.amount);
-                    (digest, d)
-                }
-                None => {
-                    let least = ceiling.saturating_sub(covered);
-                    let Some(amount) = a.deposit else {
-                        bail!(
-                            "the channel with {} has {} left, and this request costs {}: name what to pay in with --deposit, {} or more. \
-                             Whatever is paid in is charged to the token's budget at once. Nothing was registered or signed",
-                            terms.receiver,
-                            covered.saturating_sub(channel.charged),
-                            terms.amount,
-                            terms.min_deposit.map_or(least, |m| m.max(least))
-                        );
-                    };
-                    if amount < least {
-                        bail!("--deposit {amount} is too little: this request takes {least} more than the channel holds. Nothing was registered or signed");
-                    }
-                    if let Some(least) = terms.min_deposit.filter(|m| amount < *m) {
-                        bail!("--deposit {amount}: the server asks for a deposit of at least {least} and may refuse this one, which would stay charged. Nothing was registered or signed");
-                    }
-                    self.register_deposit(v, on, policy, token_domain, &mut channel, amount, accepted, state, a.sponsored).await?
-                }
-            };
-            rests_on.push((digest, d.clone()));
-            let signature = self.sign_for_account(digest)?;
-            if let Some(magic) = self.refused_by_account(digest, &signature).await? {
-                bail!("the account does not vouch for the deposit (isValidSignature = {magic}), although it is registered: it was not sent");
+            let at_least = terms.min_deposit.map_or(least, |m| m.max(least));
+            if first.is_some_and(|one| one.registered.is_some()) {
+                bail!(
+                    "by the server's count this request takes {least} more than the channel holds, beside the deposit this run registered for it, and one run \
+                     registers no second one: run it again with --deposit {at_least} or more. {so_far}"
+                );
             }
-            Some((d, signature))
+            let Some(amount) = a.deposit else {
+                bail!(
+                    "the channel with {} has {} left, and this request costs {}: name what to pay in with --deposit, {at_least} or more. \
+                     Whatever is paid in is charged to the token's budget at once. {so_far}",
+                    terms.receiver,
+                    covered.saturating_sub(channel.charged),
+                    terms.amount
+                );
+            };
+            if amount < least {
+                bail!("--deposit {amount} is too little: this request takes {least} more than the channel holds. {so_far}");
+            }
+            if amount < at_least {
+                bail!("--deposit {amount}: the server asks for a deposit of at least {at_least} and may refuse this one, which would stay charged. {so_far}");
+            }
+            fresh = true;
+            Some(self.new_deposit(v, on, token_domain, &channel, amount, accepted, &so_far).await?)
         };
 
-        // 3. the voucher, asked about on chain as the seller will ask
-        let entries = listed(rests_on, ceiling).with_context(|| format!("the deposits charged do not cover a voucher of {ceiling}"))?;
-        let (digest, signature) = self.sign_voucher(validator, v.decoder, &channel, ceiling, &entries)?;
-        if let Some(magic) = self.refused_by_account(digest, &signature).await? {
-            bail!("the account does not vouch for the voucher of {ceiling} on the channel {} (isValidSignature = {magic}): it was not sent", channel.id);
+        // 3. both signatures, before anything is charged: a key that fails then has charged nothing
+        let mut rests_on: Vec<(B256, Deposit)> = deposits.into_iter().filter(|(_, _, taken)| *taken).map(|(at, d, _)| (at, d)).collect();
+        rests_on.extend(deposit.clone());
+        let entries = listed(rests_on, ceiling).with_context(|| format!("no list of the deposits charged covers a voucher of {ceiling}"))?;
+        let (digest, signature) = self.sign_voucher(validator, v.decoder, &channel, ceiling, &entries).with_context(|| so_far.clone())?;
+        let mut deposit = match deposit {
+            Some((digest, d)) => Some((digest, d, self.sign_for_account(digest).with_context(|| so_far.clone())?)),
+            None => None,
+        };
+        if let Some((_, d, _)) = deposit.as_mut().filter(|_| fresh) {
+            self.register_deposit(v, policy, &mut channel, d, state, a.sponsored).await?;
+        }
+        let standing = || deposit.as_ref().map_or("no deposit was charged for this request".into(), |(_, d, _)| d.stands());
+        // both asked about on chain as the seller will ask
+        if let Some((digest, _, signature)) = &deposit {
+            if let Some(magic) = self.refused_by_account(*digest, signature).await.with_context(standing)? {
+                bail!("the account does not vouch for the deposit (isValidSignature = {magic}), although it is registered: it was not sent; {}", standing());
+            }
+        }
+        if let Some(magic) = self.refused_by_account(digest, &signature).await.with_context(standing)? {
+            bail!("the account does not vouch for the voucher of {ceiling} on the channel {} (isValidSignature = {magic}): it was not sent; {}", channel.id, standing());
         }
         // counted as given before it goes: what the seller holds is known whatever becomes of the request
         channel.signed = channel.signed.max(ceiling);
@@ -662,7 +716,7 @@ impl Session {
             Some(known) => known.signed = channel.signed,
             None => state.book.channels.push(channel.clone()),
         }
-        state.save()?;
+        state.save().with_context(standing)?;
 
         // 4. the same request again, with the payment
         let config = channel.config();
@@ -679,7 +733,7 @@ impl Session {
             },
             "voucher": {"channelId": channel.id.to_string(), "maxClaimableAmount": ceiling.to_string(), "signature": signature.to_string()},
         });
-        if let Some((d, signature)) = &deposit {
+        if let Some((_, d, signature)) = &deposit {
             payment["deposit"] = json!({
                 "amount": d.amount.to_string(),
                 "authorization": {"erc3009Authorization": {
@@ -694,13 +748,30 @@ impl Session {
         if let (Some(extensions), _) = answered_extensions(required) {
             payload["extensions"] = extensions;
         }
-        let paying = || format!("{} {answered} with a voucher of {ceiling} on the channel {}: the server may have charged for it, and the next payment settles the count", request.method, channel.id);
+        let paying = || {
+            format!(
+                "{} {answered} with a voucher of {ceiling} on the channel {}: the server may have charged for it, and the next payment settles the count; {}",
+                request.method,
+                channel.id,
+                standing()
+            )
+        };
         let header = B64.encode(serde_json::to_vec(&payload)?);
         let resp = request.send(paid_http, answered.as_str()).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
         let status = resp.status().as_u16();
-        let settlement = header_json(&resp, "PAYMENT-RESPONSE").with_context(paying)?;
-        let refusal = if status == 402 { header_json(&resp, "PAYMENT-REQUIRED")? } else { None };
+        // a header that does not read says nothing: the answer paid for is given out all the same, and
+        // the next payment settles the count
+        let read = |name: &str| {
+            header_json(&resp, name).unwrap_or_else(|e| {
+                eprintln!("channel:        the server's answer is not read whole: {e:#}");
+                None
+            })
+        };
+        let settlement = read("PAYMENT-RESPONSE");
+        let refusal = if status == 402 { read("PAYMENT-REQUIRED") } else { None };
         let (text, _) = body(resp, None).await.with_context(paying)?;
+        // a price is taken from the body too where no header gives it, and so is a refusal
+        let refusal = refusal.or_else(|| (status == 402).then(|| serde_json::from_str(&text).ok()).flatten());
         if let Some(why) = refusal.as_ref().and_then(|r| r.get("error")) {
             eprintln!("refused:        {}", said(why));
         }
@@ -710,23 +781,64 @@ impl Session {
         match settled.and_then(|s| charge_of(s, terms.amount, channel.charged)) {
             Some(total) => {
                 let charge = total.saturating_sub(channel.charged);
-                state.channel(channel.id)?.charged = total;
-                state.save()?;
+                let kept = state.channel(channel.id).map(|c| c.charged = total).and_then(|()| state.save());
                 eprintln!("charged:        {charge} by the server's word, {total} through this channel so far");
+                if let Err(e) = kept {
+                    eprintln!("charged:        this count was not kept, and the next payment settles it: {e:#}");
+                }
             }
             None if (200..300).contains(&status) => {
                 eprintln!("charged:        the server gave no count that fits this side's ({} before): the next payment settles it", channel.charged);
             }
             None => {}
         }
-        if let Some((d, _)) = &deposit {
+        if let Some((_, d, _)) = &deposit {
             let used = IEip3009Token::new(token, self.provider.clone()).authorizationState(self.account, channel.nonce(d)).call().await;
             match used {
                 Ok(true) => eprintln!("paid in:        {} into the channel {}", d.amount, channel.id),
                 _ => eprintln!("paid in:        the token does not show the deposit of {} as taken yet; it can be taken until {}", d.amount, d.valid_before),
             }
         }
-        Ok((channel.id, status, text, refusal))
+        let registered = deposit.filter(|_| fresh).map(|(_, d, _)| d);
+        Ok(Attempt { channel: channel.id, ceiling, registered, status, body: text, refusal })
+    }
+
+    /// The channel at the escrow, and its deposits that this installation of
+    /// the mandate holds charged, each with its digest and whether the escrow
+    /// took it; `None` where the escrow took one that it does not hold. All
+    /// of one block: a deposit taken between two reads would look neither
+    /// taken nor waiting. An error where the node has not seen the block of a
+    /// deposit registered here that can still be taken.
+    async fn channel_seen(
+        &self,
+        c: &Channel,
+        on: &VenueOnChain,
+        policy: Address,
+        token_domain: B256,
+        chain_now: u64,
+    ) -> Result<(OnChain, Option<Vec<(B256, Deposit, bool)>>)> {
+        let block = self.provider.get_block_number().await?;
+        let at = BlockId::number(block);
+        let held = self.at_escrow(on.place, c.id, at).await?;
+        let token = IEip3009Token::new(c.token, self.provider.clone());
+        let mut out = Vec::with_capacity(c.deposits.len());
+        for d in &c.deposits {
+            let digest = c.deposit_digest(token_domain, on.spender, d);
+            let taken = token.authorizationState(self.account, c.nonce(d)).block(at).call().await.context("asking the token whether a deposit was taken")?;
+            match (self.registered_until(policy, digest, at).await?, d.tx) {
+                (Some(_), _) => out.push((digest, d.clone(), taken)),
+                (None, _) if taken => return Ok((held, None)),
+                // of an earlier installation, or not there yet
+                (None, Some(tx)) if d.valid_before > chain_now => {
+                    let receipt = self.provider.get_transaction_receipt(tx).await?;
+                    if receipt.and_then(|r| r.block_number).is_none_or(|of| of > block) {
+                        bail!("the node does not have the transaction {tx} at its block {block}, which registered a deposit of {} until {}: it would be charged a second time. Run this again", d.amount, d.valid_before);
+                    }
+                }
+                (None, _) => {}
+            }
+        }
+        Ok((held, Some(out)))
     }
 
     /// Whether a channel of the state file is the account's with the seller, on the option's terms.
@@ -767,64 +879,50 @@ impl Session {
         c
     }
 
-    /// The channel's deposits that this installation of the mandate holds
-    /// charged, each with its digest and whether the escrow took it; `None`
-    /// where the escrow took one that it does not hold.
-    async fn deposits_of(&self, c: &Channel, policy: Address, token_domain: B256, collector: Address) -> Result<Option<Vec<(B256, Deposit, bool)>>> {
-        let token = IEip3009Token::new(c.token, self.provider.clone());
-        let mut out = Vec::with_capacity(c.deposits.len());
-        for d in &c.deposits {
-            let digest = c.deposit_digest(token_domain, collector, d);
-            let taken = token.authorizationState(self.account, c.nonce(d)).call().await.context("asking the token whether a deposit was taken")?;
-            match self.registered_until(policy, digest).await? {
-                Some(_) => out.push((digest, d.clone(), taken)),
-                None if taken => return Ok(None),
-                None => {}
-            }
-        }
-        Ok(Some(out))
-    }
-
-    /// Registers a deposit of `amount` into the channel under the mandate,
-    /// which charges it to the token's budget, and keeps it in the state file.
+    /// A new deposit of `amount` into the channel with its digest, its end
+    /// within every bound and its terms taken by the venue's decoder. Nothing
+    /// is charged for it yet.
     #[allow(clippy::too_many_arguments)]
-    async fn register_deposit(
+    async fn new_deposit(
         &self,
         v: &VenueEntry,
         on: &VenueOnChain,
-        policy: Address,
         token_domain: B256,
-        channel: &mut Channel,
+        channel: &Channel,
         amount: u128,
         accepted: &Value,
-        state: &mut State,
-        sponsored: bool,
+        so_far: &str,
     ) -> Result<(B256, Deposit)> {
         let balance = IErc20Allowance::new(channel.token, self.provider.clone()).balanceOf(self.account).call().await.context("reading the account's balance")?;
         if balance < U256::from(amount) {
-            bail!("the account holds {balance} of {}, less than the deposit of {amount}: nothing was registered or signed", channel.token);
+            bail!("the account holds {balance} of {}, less than the deposit of {amount}. {so_far}", channel.token);
         }
-        // as for an x402 payment: the server's time within this tool's bounds, no longer than the
-        // owner's `maxLife` and no later than the budget period it is charged in
-        let life = lifetime(accepted.get("maxTimeoutSeconds").and_then(Value::as_u64).unwrap_or(0)).min(u64::from(v.max_life));
+        // as for an x402 payment: the server's time within this tool's bounds, and no later than the
+        // budget period it is charged in
+        let life = lifetime(accepted.get("maxTimeoutSeconds").and_then(Value::as_u64).unwrap_or(0));
         let chain_now = self.chain_time().await?;
-        let mut valid_before = chain_now.checked_add(life).context("the deposit's end does not fit a timestamp")?;
+        let mut valid_before = deposit_end(life, v.max_life, chain_now, now())?;
         if let Some(next) = self.period_next().await? {
             valid_before = end_with_period(valid_before, next, chain_now)?.0;
         }
         let mut salt = [0u8; 32];
         OsRng.fill_bytes(&mut salt);
-        let mut d = Deposit { amount, valid_before, salt: B256::from(salt), tx: None };
-        let (config, order) = (v.config()?, channel.order(&d));
+        let d = Deposit { amount, valid_before, salt: B256::from(salt), tx: None };
         let digest = channel.deposit_digest(token_domain, on.spender, &d);
         let judged = IVenueDecoder::new(v.decoder, self.provider.clone())
-            .judge(self.account, config.clone(), order.clone())
+            .judge(self.account, v.config()?, channel.order(&d)?)
             .call()
             .await
-            .with_context(|| format!("the venue's decoder {} refuses this deposit under the owner's terms: nothing was sent", v.decoder))?;
+            .with_context(|| format!("the venue's decoder {} refuses this deposit under the owner's terms: it was not registered", v.decoder))?;
         if judged.digest != digest {
-            bail!("the venue's decoder {} hashes this deposit to {}, and this build to {digest}: nothing was sent", v.decoder, judged.digest);
+            bail!("the venue's decoder {} hashes this deposit to {}, and this build to {digest}: it was not registered", v.decoder, judged.digest);
         }
+        Ok((digest, d))
+    }
+
+    /// Registers the deposit under the mandate, which charges it to the
+    /// token's budget, and keeps it in the state file.
+    async fn register_deposit(&self, v: &VenueEntry, policy: Address, channel: &mut Channel, d: &mut Deposit, state: &mut State, sponsored: bool) -> Result<()> {
         // kept before it is sent: a registration included after this run was cut short is charged all the same
         channel.deposits.push(d.clone());
         match state.book.channels.iter_mut().find(|c| c.id == channel.id) {
@@ -832,15 +930,14 @@ impl Session {
             None => state.book.channels.push(channel.clone()),
         }
         state.save()?;
-        let inc = self.send_op(policy, U256::ZERO, kernel::order_register_calldata(v.decoder, &config, &order), false, sponsored, None).await?;
-        eprintln!("registered:     a deposit of {amount} into the channel {}, charged to the budget; tx {} (block {})", channel.id, inc.tx, inc.block);
+        let inc = self.send_op(policy, U256::ZERO, kernel::order_register_calldata(v.decoder, &v.config()?, &channel.order(d)?), false, sponsored, None).await?;
+        eprintln!("registered:     a deposit of {} into the channel {}, charged to the budget; tx {} (block {})", d.amount, channel.id, inc.tx, inc.block);
         d.tx = Some(inc.tx);
         if let Some(last) = channel.deposits.last_mut() {
             last.tx = d.tx;
         }
         state.channel(channel.id)?.deposits = channel.deposits.clone();
-        state.save()?;
-        Ok((digest, d))
+        state.save().with_context(|| d.stands())
     }
 
     /// The channels this account opened at the escrow since `from_block`, from
@@ -873,8 +970,13 @@ impl Session {
 
     /// The channels known: those of the state file and, from `from_block`,
     /// those the chain shows. Each with its entry in the file, if any.
-    async fn channels_known(&self, v: &VenueEntry, on: &VenueOnChain, from_block: Option<u64>) -> Result<Vec<(B256, IX402Escrow::ChannelConfig, Option<Channel>)>> {
-        let state = State::open(State::beside(&self.config_file))?;
+    async fn channels_known(
+        &self,
+        state: &State,
+        v: &VenueEntry,
+        on: &VenueOnChain,
+        from_block: Option<u64>,
+    ) -> Result<Vec<(B256, IX402Escrow::ChannelConfig, Option<Channel>)>> {
         let ours = |c: &&Channel| c.chain_id == self.dep.chain_id && c.escrow == on.place && c.account == self.account;
         let mut out: Vec<_> = state.book.channels.iter().filter(ours).map(|c| (c.id, c.config(), Some(c.clone()))).collect();
         if let Some(from) = from_block {
@@ -893,8 +995,9 @@ impl Session {
     pub async fn channel_show(&self, venue: Option<Address>, from_block: Option<u64>) -> Result<Value> {
         let (v, on) = self.channel_venue(venue)?;
         let mut out = Vec::new();
-        for (id, config, known) in self.channels_known(v, on, from_block).await? {
-            let held = self.at_escrow(on.place, id).await?;
+        let state = State::open(State::beside(&self.config_file))?;
+        for (id, config, known) in self.channels_known(&state, v, on, from_block).await? {
+            let held = self.at_escrow(on.place, id, BlockId::latest()).await?;
             let (asked, at) = held.asked_back;
             let delay = seconds(config.withdrawDelay)?;
             out.push(json!({
@@ -918,7 +1021,9 @@ impl Session {
     /// nothing returns to the budget.
     pub async fn channel_withdraw(&self, a: &Withdrawing) -> Result<Value> {
         let (v, on) = self.channel_venue(a.venue)?;
-        let known = self.channels_known(v, on, a.from_block).await?;
+        // held to the end: a voucher signed meanwhile would promise what is asked back here
+        let state = State::open(State::beside(&self.config_file))?;
+        let known = self.channels_known(&state, v, on, a.from_block).await?;
         let (id, config, entry) = match (a.channel, known.as_slice()) {
             (Some(id), _) => known.iter().find(|(known, ..)| *known == id).with_context(|| {
                 format!("the channel {id} is not in the state file; --from-block <a block before it was opened> finds it on the chain. Nothing was sent")
@@ -927,10 +1032,13 @@ impl Session {
             (None, []) => bail!("no channel is known: --from-block <a block before it was opened> finds one on the chain. Nothing was sent"),
             (None, many) => bail!("there are {} channels: name one with --channel (`channel show` lists them). Nothing was sent", many.len()),
         };
-        let held = self.at_escrow(on.place, *id).await?;
+        let held = self.at_escrow(on.place, *id, BlockId::latest()).await?;
         let open = held.balance.saturating_sub(held.claimed);
         let delay = seconds(config.withdrawDelay)?;
         if held.asked_back.1 != 0 {
+            if let Some(named) = a.amount.filter(|named| *named != held.asked_back.0) {
+                bail!("{} were asked back from the channel {id} before, and one withdrawal waits at a time: --amount {named} can be asked for once that one came. Nothing was sent", held.asked_back.0);
+            }
             let from = held.asked_back.1.saturating_add(delay);
             let at = self.chain_time().await?;
             if at < from {
@@ -944,14 +1052,17 @@ impl Session {
                 .with_context(|| format!("the transaction {} carries no `WithdrawFinalized` event of the escrow {}", inc.tx, on.place))?;
             return Ok(json!({"channel": id.to_string(), "returned": came.amount.to_string(), "tx": inc.tx.to_string(), "block": inc.block}));
         }
-        // what the seller holds vouchers for stays unless an amount is named
-        let promised = entry.as_ref().map_or(0, |c| c.signed.saturating_sub(held.claimed));
-        let amount = a.amount.unwrap_or(open.saturating_sub(promised));
+        // what the seller holds vouchers for stays unless an amount is named. More claimed than was
+        // signed here is an old state file: what it promised since is not known
+        let promised = entry.as_ref().and_then(|c| c.signed.checked_sub(held.claimed));
+        let amount = a.amount.unwrap_or(open.saturating_sub(promised.unwrap_or(0)));
         if amount == 0 || amount > open {
-            bail!("the channel {id} holds {open} that nobody claimed, {promised} of it under vouchers already given: {amount} cannot be asked back (--amount). Nothing was sent");
+            let under = promised.map_or("an amount not known here".into(), |p| p.to_string());
+            bail!("the channel {id} holds {open} that nobody claimed, {under} of it under vouchers already given: {amount} cannot be asked back (--amount). Nothing was sent");
         }
-        if entry.is_none() {
-            eprintln!("note:           this channel is not in the state file: what vouchers its seller holds is not known here");
+        if promised.is_none() {
+            let why = if entry.is_none() { "this channel is not in the state file" } else { "the seller claimed more than this state file knows of, which is an old one" };
+            eprintln!("note:           {why}: what vouchers its seller holds is not known here");
         }
         let call: Bytes = IX402Escrow::initiateWithdrawCall { config: config.clone(), amount }.abi_encode().into();
         let inc = self.channel_call(v, on, call, a.as_owner, a.sponsored).await?;
@@ -963,7 +1074,7 @@ impl Session {
             "channel": id.to_string(),
             "asked": asked.amount.to_string(),
             "from": seconds(asked.finalizeAfter)?,
-            "stillPromised": promised.to_string(),
+            "stillPromised": promised.map(|p| p.to_string()),
             "tx": inc.tx.to_string(),
             "block": inc.block,
         }))
@@ -980,9 +1091,28 @@ impl Session {
 }
 
 /// What the channel's vouchers may name in all: the deposits the escrow took,
-/// or its balance where some of it went back.
+/// the largest [`MAX_DEPOSITS`] of them, or its balance where some of it went back.
 fn covered_by(deposits: &[(B256, Deposit, bool)], held: &OnChain) -> u128 {
-    deposits.iter().filter(|(_, _, taken)| *taken).fold(0u128, |sum, (_, d, _)| sum.saturating_add(d.amount)).min(held.balance)
+    let mut taken: Vec<u128> = deposits.iter().filter(|(_, _, taken)| *taken).map(|(_, d, _)| d.amount).collect();
+    taken.sort_unstable_by_key(|amount| std::cmp::Reverse(*amount));
+    taken.into_iter().take(MAX_DEPOSITS).fold(0u128, u128::saturating_add).min(held.balance)
+}
+
+/// When a deposit of that `life` ends: counted from the later of the chain's
+/// time and this machine's (`clock`), since the last block of an idle chain can
+/// be older than the deposit would live. The decoder counts the owner's
+/// `maxLife` by the chain's time, so no later than that.
+fn deposit_end(life: u64, max_life: u32, chain_now: u64, clock: u64) -> Result<u64> {
+    let longest = chain_now.checked_add(u64::from(max_life)).context("the deposit's end does not fit a timestamp")?;
+    Ok(clock.max(chain_now).saturating_add(life).min(longest))
+}
+
+/// A deposit registered before and never taken that this payment can send
+/// again: enough for what it takes (`least`) and for the server's own least,
+/// and not about to end.
+fn waiting<'a>(deposits: &'a [(B256, Deposit, bool)], least: u128, terms: &Terms, chain_now: u64) -> Option<&'a (B256, Deposit, bool)> {
+    let enough = least.max(terms.min_deposit.unwrap_or(0));
+    deposits.iter().find(|(_, d, taken)| !*taken && d.amount >= enough && d.valid_before > chain_now.saturating_add(LEAST_LEFT_SECS))
 }
 
 /// The token of an option already judged.
@@ -1078,6 +1208,39 @@ mod tests {
         assert_eq!(listed(Vec::new(), 0), None);
         let full = vec![deposit(u128::MAX, 1), deposit(u128::MAX, 2)];
         assert_eq!(listed(full, u128::MAX).map(|b| b.len()), Some(54));
+    }
+
+    /// A deposit lives its time by the later clock, and never past the owner's `maxLife` by the chain's.
+    #[test]
+    fn a_deposit_ends_by_the_later_clock_within_the_owners_life() {
+        let end = |life, clock| deposit_end(life, 600, 1_000, clock).unwrap();
+        assert_eq!((end(60, 1_000), end(60, 900)), (1_060, 1_060), "this machine's clock is not ahead");
+        assert_eq!(end(60, 1_050), 1_110, "the last block is 50 s old");
+        assert_eq!((end(600, 1_050), end(60, 9_999)), (1_600, 1_600), "the decoder takes no later one");
+        assert!(deposit_end(60, 600, u64::MAX, 0).is_err());
+    }
+
+    /// An end above 48 bits, the decoder's, is refused and not cut.
+    #[test]
+    fn a_deposits_end_is_never_cut() {
+        let of = |valid_before| (B256::ZERO, Deposit { amount: 5, valid_before, salt: B256::ZERO, tx: None });
+        const LAST: u64 = (1 << 48) - 1;
+        assert!(listed(vec![of(LAST)], 5).is_some() && listed(vec![of(LAST + 1)], 5).is_none());
+        let channel = Channel {
+            id: B256::ZERO,
+            chain_id: 1,
+            escrow: KEY,
+            account: KEY,
+            receiver: SELLER,
+            receiver_authorizer: KEY,
+            token: TOKEN,
+            withdraw_delay: 900,
+            salt: B256::ZERO,
+            charged: 0,
+            signed: 0,
+            deposits: Vec::new(),
+        };
+        assert!(channel.order(&of(LAST).1).is_ok() && channel.order(&of(LAST + 1).1).is_err());
     }
 
     /// A server's count is taken from the one refusal that is about it, for

@@ -1757,6 +1757,27 @@ later instance, both on the account at once, ended by `invalidateNonce` and
 installed again. `owner remove-vouchers` takes off every instance, and each command
 says that the account has a withdrawn one for as long as it has it, and not after.
 
+What goes wrong around a payment (#777) has tests of its own, each on a chain and
+with a seller of its own:
+
+- `a_run_of_channel_pay_charges_one_deposit_at_most`: a seller that refuses the
+  first attempt and names its own count, so that the deposit just registered is
+  not enough, or takes until that deposit has ended;
+- `a_node_that_is_behind_charges_no_deposit_twice` and
+  `a_node_that_stays_behind_ends_a_payment_uncharged`: a node that has not seen a
+  deposit's registration, for a few answers and for good, and a deposit that is
+  taken between two reads;
+- `a_request_is_paid_from_the_channel_it_costs_least_in` and
+  `a_waiting_deposit_is_sent_again_only_where_it_serves`: two channels with one
+  seller, a seller whose least has risen, and a seventeenth deposit brought in
+  late;
+- `a_paid_answer_is_given_out_whatever_is_wrong_around_it`: headers that do not
+  decode, a refusal in the body, a state file that cannot be written, a node that
+  fails, a redirect, an option whose own offer has ended;
+- `a_withdrawal_knows_what_it_does_not_know`: a state file older than the chain,
+  another `--amount` than the one that waits, and a payment made while the
+  withdrawal is sent.
+
 With `CHANNEL_CODE` naming a folder with the escrow's and the collector's code from
 Base Sepolia (the test's comment has the command that reads it), the same test runs
 on that code. CI runs the stand-ins.
@@ -1766,7 +1787,11 @@ each fails this test or a unit test beside the code. Three more that no test
 missed were found to repeat another rule and were taken out. The phone's review
 of the venue was broken in 17 places the same day, and each fails a test of
 `mobile/owner-core/tests/channels.rs`. The two tests of the validator fail on the
-code before #776, and on each of its nine rules broken alone [V 2026-12-30].
+code before #776, and on each of its nine rules broken alone. The tests of #777
+fail on the code before it, and each of its 34 rules broken alone fails one of
+them or a unit test [V 2026-12-30]. No test holds that both signatures are made
+before the deposit is charged: a key that fails between two signatures is not
+something the local chain can show.
 
 **The phone's review of the same venue.** `mobile/owner-core/tests/channels.rs`
 holds the rows, the refusals and the module's installation and removal, and

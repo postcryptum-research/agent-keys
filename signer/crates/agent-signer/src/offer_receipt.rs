@@ -113,6 +113,12 @@ impl Offer {
         self.valid_until != 0 && self.valid_until < now
     }
 
+    /// Why an option whose own offer has ended is passed over: the server may
+    /// refuse a payment of it, and the amount would stay booked for nothing.
+    pub fn over(&self, now: u64) -> Option<String> {
+        self.ended(now).then(|| format!("its signed offer ended at {} ({} s ago)", self.valid_until, now.saturating_sub(self.valid_until)))
+    }
+
     /// One line: who signed, for which URL, until when. `asked` is the URL
     /// that answered `402`, named where the offer is for another.
     pub fn line(&self, asked: &str) -> String {

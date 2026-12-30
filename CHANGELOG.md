@@ -78,7 +78,11 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   withdrawn or names a later one, each command says that an account has a
   withdrawn one, and a deposit is no longer charged for vouchers which the
   validator would refuse: under a permission of another signer than it speaks
-  for, or after an `invalidateNonce` (#776).
+  for, or after an `invalidateNonce` (#776). `channel pay` charges one deposit at
+  most in a run, names it whenever a payment ends without an answer, and sends
+  it again instead of charging another; an answer that was paid for is given out
+  whatever is wrong around it; and `channel withdraw` says what it does not know
+  of the vouchers given (#777).
 
 ### Changed
 

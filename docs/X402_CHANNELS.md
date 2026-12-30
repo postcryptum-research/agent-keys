@@ -139,6 +139,13 @@ the body goes to standard output. Where there is no channel, or no room in it,
 it pays in what `--deposit` names, and without that option it refuses and says
 how much is missing: how much money is tied up is not the server's to say.
 
+**One run charges one deposit at most.** The deposit is signed first and then
+registered, which charges it. Whatever goes wrong after that, the message names the
+deposit, its transaction and until when it can be used, and a run before then
+sends the same one again instead of charging another. Where the node that answers
+has not seen the registration yet, the tool asks again for half a minute and then
+stops, with nothing more charged.
+
 What was signed and what the seller charged is kept in `<config>.channels.json`
 beside the config, for one process at a time. Losing the file loses no money:
 `--from-block` finds the account's channels on the chain, and what nobody
@@ -156,14 +163,18 @@ the seller already had, whatever the seller says.
 **One channel a seller, and new ones when needed.** A voucher rests on at most
 sixteen deposits, so a channel paid into sixteen times is spent to its end and
 followed by a new one. The same happens after a withdrawal was asked for, and
-under a mandate installed anew.
+under a mandate installed anew. Where there are several with one seller, a
+request is paid from one that has room, then from one for which a deposit waits
+already, and otherwise the one is paid into that needs least.
 
 ### Taking money back
 
 `channel withdraw` asks the escrow for what no seller claimed, less what
 vouchers already given still allow (`--amount` names another sum), and the same
 command after the channel's delay brings it. While it waits, the seller can
-still claim what it holds vouchers for. With the mandate gone, the owner does the
+still claim what it holds vouchers for, and no payment is signed in the moment
+the withdrawal is sent. A state file older than the chain does not know what was
+promised since: the tool says so, and names no amount for it. With the mandate gone, the owner does the
 same with `--as-owner`; an owner whose key is on a phone sees there how much is
 asked back, and from the channel with which seller.
 
@@ -245,8 +256,9 @@ owner or an upgrade path
 - **A refund asked of the seller.** The scheme has a message by which a seller
   returns the rest of a channel at once; the tool withdraws by itself instead,
   and a refund the seller makes anyway arrives at the account.
-- **The records of `x402 fetch`** (`--record`, a seller's signed offer and
-  receipt) and a tool for it in the MCP server.
+- **The records of `x402 fetch`** (`--record`, a seller's receipt) and a tool for
+  it in the MCP server. Of a seller's signed offer it reads the end alone: an
+  option whose own offer has ended is not paid.
 
 ## The tests
 
