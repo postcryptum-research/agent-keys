@@ -33,10 +33,12 @@ Sepolia (11155111). What is deployed where, with every earlier instance:
    contract as that commit does.
    `scripts/deployed-code.py --check` says that the deploy scripts carry the
    code the tests and the proofs ran. A run of the scripts holds it too: forge
-   may run a script with the code of the tests' build, for one after
-   `forge test` when nothing changed since the script's last run, and the
+   runs a script with the code of the tests' build where one lies beside the
+   deployed code, after `forge test` and after `forge build` too, and the
    script then stops before it sends anything and names `forge clean` as the
-   way on [V `compiledThroughIR` in `contracts/script/Deploy.s.sol`;
+   way on: clean, then the script, with no build between them [V a run
+   after `forge build --skip test` and one after `forge clean`, 2026-12-30,
+   forge 1.8.5; V `compiledThroughIR` in `contracts/script/Deploy.s.sol`;
    `test/DeploymentsRecord.t.sol`].
 3. **CI green on that commit**: `ci` (forge tests, `source-record`, clippy,
    the Rust tests, the fuzz targets, the ERC-7562 check), `kontrol` and
