@@ -19767,7 +19767,8 @@ fn a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one() {
         let perm = kernel::PermissionId::from_slice(&hex::decode(&id[2..]).unwrap());
         let nonce = U256::from_be_slice(&chain.call(&account, alloy::primitives::keccak256("currentNonce()")[..4].to_vec())).to::<u32>();
         let call = format!("{account}:0:{}", kernel::install_permission_calldata(perm, entries.abi_encode().into(), nonce));
-        chain.ok(&["op", "batch", "--agent", &listed, "--root", "--call", &call]);
+        let grant = format!("{account}:0:{}", kernel::grant_execute_calldata(perm));
+        chain.ok(&["op", "batch", "--agent", &listed, "--root", "--call", &call, "--call", &grant]);
     };
     by_owner("0x6f776e72", entries.clone());
     assert_eq!(read("0x6f776e72", &[]).0, Some(0));
@@ -19896,6 +19897,374 @@ fn a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one() {
     assert_eq!((code, &found["modules"]["policy"]["recordedAs"], kinds(&found)), (Some(2), &Value::Null, vec!["unknownCode"]), "{out}");
     // the policy of the build's deployments on the same account still reads whole
     assert_eq!(read("0x74657331", &[]).0, Some(0));
+}
+
+/// A root operation of `account` as its owner's key signs it, `ahead` nonces after the next one,
+/// with the calldata given: what no command of the CLI sends. For the test to deliver.
+fn root_op(chain: &Chain, account: &str, owner: &Key, ahead: u64, call_data: Bytes) -> PackedUserOperation {
+    let (sender, entry_point) = (account.parse::<Address>().unwrap(), chain.addr("entryPoint"));
+    let asked = [&alloy::primitives::keccak256("getNonce(address,uint192)")[..4], &(sender, U256::ZERO).abi_encode()].concat();
+    let nonce = U256::from_be_slice(&chain.call(&entry_point, asked)) + U256::from(ahead);
+    let op = owner_core::user_op::PackedUserOp {
+        sender,
+        nonce,
+        init_code: Bytes::new(),
+        call_data,
+        account_gas_limits: owner_core::kernel::pack_gas(3_000_000, 3_000_000),
+        pre_verification_gas: U256::from(100_000u64),
+        gas_fees: B256::ZERO,
+        paymaster_and_data: Bytes::new(),
+    };
+    let signed = signed_by(owner, &owner_core::user_op::user_op_hash(&op, entry_point.parse().unwrap(), 31337));
+    PackedUserOperation {
+        sender,
+        nonce,
+        initCode: Bytes::new(),
+        callData: op.call_data,
+        accountGasLimits: op.account_gas_limits,
+        preVerificationGas: op.pre_verification_gas,
+        gasFees: B256::ZERO,
+        paymasterAndData: Bytes::new(),
+        signature: [signed.r, signed.s].concat().into(),
+    }
+}
+
+/// These operations handed to the EntryPoint in one transaction: its receipt. By
+/// `handleAggregatedOps`, which validates and announces as `handleOps` does: the ERC-7562 check
+/// of this run's traces reads one operation a `handleOps`.
+fn in_one_bundle(chain: &Chain, ops: Vec<PackedUserOperation>) -> Value {
+    chain.send_from(FACILITATOR, Some(&chain.addr("entryPoint")), aggregated(ops))
+}
+
+/// The input of [`in_one_bundle`]'s transaction.
+fn aggregated(ops: Vec<PackedUserOperation>) -> Vec<u8> {
+    let groups = vec![UserOpsPerAggregator { userOps: ops, aggregator: Address::ZERO, signature: Bytes::new() }];
+    handleAggregatedOpsCall { opsPerAggregator: groups, beneficiary: FACILITATOR.parse().unwrap() }.abi_encode()
+}
+
+/// Whether each operation of a receipt succeeded, in their order.
+fn succeeded(receipt: &Value) -> Vec<bool> {
+    use alloy::sol_types::SolEvent;
+    let logs = receipt["logs"].as_array().unwrap().iter().filter(|l| l["topics"][0] == json!(UserOperationEvent::SIGNATURE_HASH));
+    logs.map(|l| U256::from_str_radix(&l["data"].as_str().unwrap()[66..130], 16).unwrap() == U256::from(1)).collect()
+}
+
+/// A permission's id as Kernel's calls take it.
+fn permission_id(id: &str) -> owner_core::kernel::PermissionId {
+    owner_core::kernel::PermissionId::from_slice(&hex::decode(&id[2..]).unwrap())
+}
+
+/// The data of a permission with the chain's current policy and signer, for `agent`'s key: the
+/// demo counter's `increment` and the tokens given, each with its one payee and its signing domain.
+fn raw_mandate(chain: &Chain, agent: &Key, tokens: &[(Address, Address, B256)], until: u64) -> Bytes {
+    use owner_core::kernel;
+    let addr = |name: &str| -> Address { chain.addr(name).parse().unwrap() };
+    let mut targets = vec![(addr("demoCounter"), INCREMENT.parse().unwrap())];
+    if tokens.iter().any(|t| !t.2.is_zero()) {
+        targets.push((addr("agentPolicy"), X402_AUTHORIZE.parse().unwrap()));
+    }
+    let params = kernel::PolicyParams {
+        targets: targets.iter().map(|t| t.0).collect(),
+        selectors: targets.iter().map(|t| t.1).collect(),
+        max_value_per_op: 1000,
+        budget: 1_000_000_000_000_000_000,
+        valid_until: until,
+        tokens: tokens.iter().map(|(token, _, domain)| (*token, 1_000_000, 2_000_000, *domain)).collect(),
+        valid_after: 0,
+        payees: tokens.iter().map(|(token, payee, _)| (*token, vec![*payee])).collect(),
+    };
+    let key = hw_signer::PublicKey { x: hex::decode(&agent.x[2..]).unwrap().try_into().unwrap(), y: hex::decode(&agent.y[2..]).unwrap().try_into().unwrap() };
+    let gas = kernel::Gas { max_fee_per_gas: 100_000_000_000, paymasters: vec![] };
+    kernel::permission_data_gassed(
+        addr("agentPolicy"), &params, &kernel::Trading::default(), &[], None, None, &kernel::Totals::default(), Some(&gas), addr("p256Signer"), &key,
+    )
+}
+
+/// The account's own call that installs [`raw_mandate`] under `id`, at its nonce `ahead` of now.
+fn raw_install(chain: &Chain, account: &str, id: &str, data: Bytes, ahead: u32) -> Bytes {
+    let nonce = U256::from_be_slice(&chain.call(account, alloy::primitives::keccak256("currentNonce()")[..4].to_vec())).to::<u32>() + ahead;
+    owner_core::kernel::install_permission_calldata(permission_id(id), data, nonce)
+}
+
+/// The account's own call that takes the right to `execute` from the permission `id`.
+fn withdraw_execute(id: &str) -> Bytes {
+    let mut vid = [0u8; 32];
+    vid[..21].copy_from_slice(owner_core::kernel::permission_vid(permission_id(id)).as_slice());
+    let args = (B256::from(vid), B256::right_padding_from(&[0xe9, 0xae, 0x5c, 0x53]), false).abi_encode();
+    [&alloy::primitives::keccak256("grantAccess(bytes21,bytes4,bool)")[..4], &args].concat().into()
+}
+
+/// #779: an installation that did not run beside the one that did. An owner who wants a reader to
+/// miss part of a mandate puts the narrower one into the same transaction: in a second operation
+/// the account refuses, in a batch that goes on after a failed call, or in the input of a contract
+/// of their own that reads as the account's creation. The first is told apart and the mandate in
+/// force is read whole; the others are errors, and nothing is listed. A creation counts only by
+/// the factory of the build's deployments and only of this account, and an operation as one that
+/// succeeded only by the EntryPoint's own event.
+#[test]
+fn a_decoy_installation_hides_no_part_of_a_mandate() {
+    use owner_core::kernel;
+    let chain = chain_or_skip!("read-decoy");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let me: Address = account.parse().unwrap();
+    let entry_point = chain.addr("entryPoint");
+    let token = |n: u8| Address::with_last_byte(n);
+    let (seller, elsewhere) = (Address::with_last_byte(0xd1), Address::with_last_byte(0xd2));
+    let whole = [(token(0xa1), seller, B256::ZERO), (token(0xa2), elsewhere, B256::ZERO)];
+    let install = |id: &str, tokens: &[(Address, Address, B256)], ahead: u32| raw_install(&chain, &account, id, raw_mandate(&chain, &agent, tokens, until), ahead);
+    let grant = |id: &str| kernel::grant_execute_calldata(permission_id(id));
+    let own = |calls: Vec<Bytes>| kernel::execute_batch_calldata(calls.into_iter().map(|c| (me, U256::ZERO, c)).collect());
+    let read = |id: &str| permission_read(&chain, &chain.url, &account, id, &[]);
+
+    // ---- two operations in one transaction: the mandate, and then a narrower one the account refuses
+    const TWO: &str = "0x74776f31";
+    let real = root_op(&chain, &account, &owner, 0, own(vec![install(TWO, &whole, 0), grant(TWO)]));
+    let decoy = root_op(&chain, &account, &owner, 1, own(vec![install(TWO, &whole[..1], 0)]));
+    assert_eq!(succeeded(&in_one_bundle(&chain, vec![real, decoy])), [true, false]);
+    let (code, text, err) = read(TWO);
+    assert_eq!(code, Some(0), "{text}{err}");
+    for (token, payee, _) in whole {
+        assert!(text.contains(&format!("  ok payee           {token} -> {payee}\n")), "{token}:\n{text}");
+    }
+    // the same two the other way round: the first is refused, and what is read is what runs
+    const LATE: &str = "0x6c617465";
+    let refused = root_op(&chain, &account, &owner, 0, own(vec![install(LATE, &whole[..1], 7)]));
+    let real = root_op(&chain, &account, &owner, 1, own(vec![install(LATE, &whole, 0), grant(LATE)]));
+    assert_eq!(succeeded(&in_one_bundle(&chain, vec![refused, real])), [false, true]);
+    let (code, text, err) = read(LATE);
+    assert!(code == Some(0) && text.contains(&format!("{} -> {elsewhere}\n", token(0xa2))), "{text}{err}");
+
+    // ---- both ran: taken off and installed again in one transaction. Which one stands is not told apart
+    const TWICE: &str = "0x74776332";
+    let off = kernel::uninstall_permission_calldata(permission_id(TWICE));
+    let both = root_op(&chain, &account, &owner, 0, own(vec![install(TWICE, &whole[..1], 0), off, install(TWICE, &whole, 1)]));
+    assert_eq!(succeeded(&in_one_bundle(&chain, vec![both])), [true]);
+    let (code, text, err) = read(TWICE);
+    assert!(code == Some(1) && text.is_empty(), "{text}{err}");
+    assert!(err.contains("which installs it 2 time(s) by the policy's events and 2 time(s) in the calls it carries"), "{err}");
+
+    // ---- a batch that goes on after a call that failed (Kernel's `try` mode), the narrower one last
+    const TRIED: &str = "0x74727931";
+    let mut tried = own(vec![install(TRIED, &whole, 0), install(TRIED, &whole[..1], 0)]).to_vec();
+    tried[5] = 0x01;
+    assert_eq!(succeeded(&in_one_bundle(&chain, vec![root_op(&chain, &account, &owner, 0, tried.into())])), [true]);
+    let not_read = |id: &str, said: &str| {
+        let (code, text, err) = read(id);
+        assert!(code == Some(1) && text.is_empty() && err.contains(said), "{text}{err}");
+    };
+    const NOWHERE: &str = "its entries cannot be read from it";
+    not_read(TRIED, NOWHERE);
+    // and beside one that shows: the narrower first, in the open, and the one in force in such a batch
+    const HALF: &str = "0x74727932";
+    let shown = root_op(&chain, &account, &owner, 0, own(vec![install(HALF, &whole[..1], 0)]));
+    let mut tried = own(vec![kernel::uninstall_permission_calldata(permission_id(HALF)), install(HALF, &whole, 1)]).to_vec();
+    tried[5] = 0x01;
+    assert_eq!(succeeded(&in_one_bundle(&chain, vec![shown, root_op(&chain, &account, &owner, 1, tried.into())])), [true, true]);
+    not_read(HALF, "which installs it 2 time(s) by the policy's events and 1 time(s) in the calls it carries");
+
+    // ---- an operation that failed, and a contract of the owner's that says it did not: the
+    // EntryPoint's event is taken from the EntryPoint alone
+    const FORGED: &str = "0x666f7267";
+    // the topics and the data of a log as they come: CALLDATACOPY(0, 128, size - 128), LOG4
+    let forger = "0x7000000000000000000000000000000000000782";
+    chain.rpc("anvil_setCode", json!([forger, "0x608036038060805f376060356040356020355f35845fa400"]));
+    let decoy = root_op(&chain, &account, &owner, 1, own(vec![install(FORGED, &whole[..1], 0)]));
+    let hash = chain.call(&entry_point, getUserOpHashCall { op: decoy.clone() }.abi_encode());
+    let event = {
+        use alloy::sol_types::SolEvent;
+        let topics = [UserOperationEvent::SIGNATURE_HASH, B256::from_slice(&hash), me.into_word(), B256::ZERO];
+        [topics.concat(), (decoy.nonce, true, U256::ZERO, U256::ZERO).abi_encode()].concat()
+    };
+    let calls = vec![(me, U256::ZERO, install(FORGED, &whole, 0)), (forger.parse().unwrap(), U256::ZERO, event.into())];
+    let mut tried = kernel::execute_batch_calldata(calls).to_vec();
+    tried[5] = 0x01;
+    let sent = in_one_bundle(&chain, vec![root_op(&chain, &account, &owner, 0, tried.into()), decoy]);
+    assert_eq!(succeeded(&sent), [true, true, false], "the forged event, and then the EntryPoint's two: {sent}");
+    not_read(FORGED, NOWHERE);
+
+    // ---- the account's creation: by a plain call of the factory, it is read
+    const BORN: &str = "0x626f726e";
+    let (factory, validator) = (chain.addr("kernelFactory"), chain.addr("p256Validator").parse::<Address>().unwrap());
+    let key = hw_signer::PublicKey { x: hex::decode(&owner.x[2..]).unwrap().try_into().unwrap(), y: hex::decode(&owner.y[2..]).unwrap().try_into().unwrap() };
+    let init = kernel::init_data(validator, &key, permission_id(BORN), raw_mandate(&chain, &agent, &whole[..1], until));
+    let creates = |init: &Bytes, salt: u8| kernel::init_code(Address::ZERO, init, B256::with_last_byte(salt))[20..].to_vec();
+    let asked = [&alloy::primitives::keccak256("getAddress(bytes,bytes32)")[..4], &(init.clone(), B256::with_last_byte(1)).abi_encode_params()].concat();
+    let born = Address::from_slice(&chain.call(&factory, asked)[12..32]);
+    chain.send_from(FACILITATOR, Some(&factory), creates(&init, 1));
+    let account = born.to_string();
+    let read = |id: &str| permission_read(&chain, &chain.url, &account, id, &[]);
+    let (code, text, err) = read(BORN);
+    assert!(code == Some(0) && text.contains(&format!("{} -> {seller}\n", token(0xa1))) && !text.contains(&elsewhere.to_string()), "{text}{err}");
+
+    // ---- that mandate replaced by the wider one, by an operation that reaches the EntryPoint
+    // through another contract, in a transaction whose own input reads as a creation
+    let wider = || {
+        let install = raw_install(&chain, &account, BORN, raw_mandate(&chain, &agent, &whole, until), 1);
+        let calls = [kernel::uninstall_permission_calldata(permission_id(BORN)), install, grant(BORN)];
+        let calls = kernel::execute_batch_calldata(calls.into_iter().map(|c| (born, U256::ZERO, c)).collect());
+        aggregated(vec![root_op(&chain, &account, &owner, 0, calls)])
+    };
+    let not_read = |sent: &Value| {
+        assert_eq!(succeeded(sent), [true], "{sent}");
+        let (code, text, err) = read(BORN);
+        assert!(code == Some(1) && text.is_empty() && err.contains(NOWHERE), "{text}{err}");
+    };
+    // a contract of the owner's that hands the bundle on whatever it is called with:
+    // CODECOPY(0, 42, size), CALL(gas, the EntryPoint, 0, 0, size, 0, 0), and the bundle after 42 bytes of code
+    let poser = "0x7000000000000000000000000000000000000779";
+    let hands_on = |bundle: Vec<u8>| {
+        let size = format!("{:04x}", bundle.len());
+        chain.rpc("anvil_setCode", json!([poser, format!("0x61{size}61002a5f395f5f61{size}5f5f73{}5af1005b5b5b{}", &entry_point[2..], hex::encode(&bundle))]));
+    };
+    // called as a factory, and it says itself that the account is of its making
+    hands_on(wider());
+    let sent = chain.send_from(FACILITATOR, Some(poser), creates(&init, 1));
+    chain.rpc("anvil_setCode", json!([poser, format!("0x73{}5f5260205ff3", &account[2..])]));
+    not_read(&sent);
+    // called as a staker, with the genuine factory and the data this account was created with
+    hands_on(wider());
+    let staked = kernel::init_code_staked(Address::ZERO, factory.parse().unwrap(), &init, B256::with_last_byte(1))[20..].to_vec();
+    not_read(&chain.send_from(FACILITATOR, Some(poser), staked));
+    // the genuine factory, and another account: created with the narrower mandate for itself, and
+    // with a call that hands on the bundle of this one
+    let handed = kernel::execute_calldata(entry_point.parse().unwrap(), U256::ZERO, &wider());
+    let mut root = [0u8; 32];
+    root[..21].copy_from_slice(kernel::validator_id(validator).as_slice());
+    let config = vec![kernel::install_permission_calldata(permission_id(BORN), raw_mandate(&chain, &agent, &whole[..1], until), 1), handed];
+    let args = (B256::from(root), Address::ZERO, kernel::encode_pubkey(&key), Bytes::new(), config).abi_encode_params();
+    let other = Bytes::from([&alloy::primitives::keccak256("initialize(bytes21,address,bytes,bytes,bytes[])")[..4], &args].concat());
+    not_read(&chain.send_from(FACILITATOR, Some(&factory), creates(&other, 2)));
+}
+
+/// #779: a mandate the account no longer enforces, or that binds nobody. Kernel's record and the
+/// policy's stay as they were when the owner takes back the right to `execute` or moves the
+/// account's nonce on, and when the window is over; and an agent whose key is the account's root
+/// as well may sign anything. Each is said, and the read is not whole.
+#[test]
+fn a_mandate_that_has_ended_or_that_binds_nobody_is_said_to() {
+    use owner_core::kernel;
+    let chain = chain_or_skip!("read-ended");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let as_root = |call: Bytes| assert_eq!(succeeded(&in_one_bundle(&chain, vec![root_op(&chain, &account, &owner, 0, call)])), [true]);
+    let own = |calls: Vec<Bytes>| kernel::execute_batch_calldata(calls.into_iter().map(|c| (account.parse().unwrap(), U256::ZERO, c)).collect());
+    let read = |id: &str| permission_read(&chain, &chain.url, &account, id, &[]);
+    let kinds_of = |id: &str| {
+        let (code, out, err) = permission_read(&chain, &chain.url, &account, id, &["--json"]);
+        let found: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}{err}"));
+        (code, kinds(&found).iter().map(|k| k.to_string()).collect::<Vec<_>>())
+    };
+    const FIRST: &str = "0x74657331";
+    let whole = (Some(0), Vec::<String>::new());
+    let ended = (Some(2), vec!["notInForce".to_string()]);
+    assert_eq!(kinds_of(FIRST), whole);
+
+    // ---- the right to `execute` taken back, and given again
+    as_root(withdraw_execute(FIRST));
+    let (code, text, err) = read(FIRST);
+    assert!(code == Some(2) && text.contains(" NOT in force        no: ") && text.contains("has no right to the account's `execute`"), "{text}{err}");
+    assert_eq!(kinds_of(FIRST), ended);
+    as_root(kernel::grant_execute_calldata(permission_id(FIRST)));
+    assert_eq!(kinds_of(FIRST), whole);
+
+    // ---- the owner's own key under a permission: no mandate binds it
+    const OWN: &str = "0x6f776e31";
+    as_root(own(vec![raw_install(&chain, &account, OWN, raw_mandate(&chain, &owner, &[], until), 0), kernel::grant_execute_calldata(permission_id(OWN))]));
+    let (code, text, err) = read(OWN);
+    assert!(code == Some(2) && text.contains(" NOT account's root  the agent's own key\n") && text.contains("is the key of the account's root as well"), "{text}{err}");
+    assert_eq!(kinds_of(OWN), (Some(2), vec!["root".to_string()]));
+
+    // ---- a window that ends: whole to its last second, over after it
+    const SHORT: &str = "0x73686f72";
+    let end = chain.now() + 1000;
+    as_root(own(vec![raw_install(&chain, &account, SHORT, raw_mandate(&chain, &agent, &[], end), 0), kernel::grant_execute_calldata(permission_id(SHORT))]));
+    for (at, expected) in [(end, &whole), (end + 1, &ended)] {
+        chain.rpc("evm_setNextBlockTimestamp", json!([at]));
+        chain.rpc("evm_mine", json!([]));
+        assert_eq!(&kinds_of(SHORT), expected, "{at}");
+    }
+    assert!(read(SHORT).1.contains(" NOT in force        no: the window is over\n"));
+    assert_eq!(kinds_of(FIRST), whole);
+
+    // ---- the account's nonce moved past the permission's: Kernel refuses it, and its record stays
+    let nonce = U256::from_be_slice(&chain.call(&account, alloy::primitives::keccak256("currentNonce()")[..4].to_vec())) + U256::from(1);
+    as_root([&alloy::primitives::keccak256("invalidateNonce(uint32)")[..4], &nonce.abi_encode()].concat().into());
+    let (code, text, err) = read(FIRST);
+    assert!(code == Some(2) && text.contains("has ended the permission") && text.contains(&format!("takes nothing from before {nonce}.")), "{text}{err}");
+    assert_eq!(kinds_of(FIRST), ended);
+
+    // ---- the permission itself made the account's root
+    const TOP: &str = "0x746f7031";
+    let mut root = [0u8; 32];
+    root[..21].copy_from_slice(kernel::permission_vid(permission_id(TOP)).as_slice());
+    let to_root = (B256::from(root), Address::with_last_byte(1), Bytes::new(), Bytes::new()).abi_encode_params();
+    let to_root = Bytes::from([&alloy::primitives::keccak256("changeRootValidator(bytes21,address,bytes,bytes)")[..4], &to_root].concat());
+    as_root(own(vec![
+        raw_install(&chain, &account, TOP, raw_mandate(&chain, &agent, &[], until), 0),
+        kernel::grant_execute_calldata(permission_id(TOP)),
+        to_root,
+    ]));
+    let (code, text, err) = read(TOP);
+    assert!(code == Some(2) && text.contains("the permission is the account's root"), "{text}{err}");
+    assert_eq!(kinds_of(TOP), (Some(2), vec!["root".to_string()]));
+}
+
+/// #779: x402 payments are signed under the domain the mandate holds, so a worthless token listed
+/// with another's domain has the agent move that other token. The domain is held to the token's
+/// name, version and address, and never to the token's own `DOMAIN_SEPARATOR()`.
+#[test]
+fn a_token_with_another_tokens_signing_domain_is_not_confirmed() {
+    use owner_core::kernel;
+    let chain = chain_or_skip!("read-domain");
+    let (owner, agent) = (key(1), key(2));
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &chain.addr("demoCounter"), until)));
+    let init = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let token = || -> Address { chain.send_from(FACILITATOR, None, init.clone())["contractAddress"].as_str().unwrap().parse().unwrap() };
+    let (usd, junk) = (token(), token());
+    let domain = |of: Address| B256::from_slice(&chain.call(&of.to_string(), alloy::primitives::keccak256("DOMAIN_SEPARATOR()")[..4].to_vec()));
+    let seller = Address::with_last_byte(0xd1);
+    let named = |name: &'static str, version: &'static str| {
+        let asked = ["name()", "version()"].map(|f| hex::encode(&alloy::primitives::keccak256(f)[..4]));
+        node_with(&chain, move |request| {
+            let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+            let text = [name, version][asked.iter().position(|a| *a == data)?];
+            (request["method"] == "eth_call").then(|| json!({"result": Bytes::from(text.to_string().abi_encode()).to_string()}))
+        })
+    };
+    let mandate = |id: &str, token: Address, domain: B256| {
+        let call = raw_install(&chain, &account, id, raw_mandate(&chain, &agent, &[(token, seller, domain)], until), 0);
+        let calls = vec![call, kernel::grant_execute_calldata(permission_id(id))];
+        let calls = kernel::execute_batch_calldata(calls.into_iter().map(|c| (account.parse().unwrap(), U256::ZERO, c)).collect());
+        assert_eq!(succeeded(&in_one_bundle(&chain, vec![root_op(&chain, &account, &owner, 0, calls)])), [true]);
+    };
+    // the token's own domain, as its name and its version have it
+    const OWN: &str = "0x6f776e31";
+    mandate(OWN, usd, domain(usd));
+    let usdc = named("USDC", "2");
+    let (code, text, err) = permission_read(&chain, &usdc, &account, OWN, &[]);
+    assert!(code == Some(0) && text.contains(&format!("x402 on, its payments under the signing domain {}, the token's own\n", domain(usd))), "{text}{err}");
+    let found: Value = serde_json::from_str(&permission_read(&chain, &usdc, &account, OWN, &["--json"]).1).unwrap();
+    assert_eq!(found["x402Domains"], json!([{"token": usd.to_string(), "domain": domain(usd), "tokensOwn": true}]));
+    // the same where the token says other words, or none
+    for (node, said) in [(named("USDC", "1"), "name, version and address give another"), (chain.url.clone(), "does not say the name and the version")] {
+        let (code, text, err) = permission_read(&chain, &node, &account, OWN, &[]);
+        assert!(code == Some(2) && text.contains(said), "{text}{err}");
+    }
+
+    // a worthless token with the first one's domain
+    const JUNK: &str = "0x6a756e6b";
+    mandate(JUNK, junk, domain(usd));
+    let (code, text, err) = permission_read(&chain, &usdc, &account, JUNK, &[]);
+    assert!(code == Some(2) && text.contains(&format!("the signing domain {}, NOT the token's own\n", domain(usd))), "{text}{err}");
+    assert!(text.contains(&format!("  NOT token           {junk} ")) || text.contains(&format!(" NOT token           {junk} ")), "{text}");
+    let found: Value = serde_json::from_str(&permission_read(&chain, &usdc, &account, JUNK, &["--json"]).1).unwrap();
+    assert_eq!((kinds(&found), &found["x402Domains"][0]["tokensOwn"]), (vec!["notConfirmed"], &json!(false)), "{found}");
 }
 
 /// #671, a trading mandate after a rotation: its period, its token that goes
@@ -20045,6 +20414,16 @@ fn a_mandate_with_a_judge_a_guardian_and_a_pause_is_read_from_the_chain() {
     assert!(said.contains(&format!("  ok shape judge     {}", judge.to_lowercase())), "{text}");
     assert!(said.contains(": safeshapes, `safeshapes` in this build's deployments for chain 31337\n"), "{text}");
     assert!(said.contains("      guardian        none\n") && !text.contains("PAUSE") && !text.contains(" NOT "), "{text}");
+    // the policy has no view of a judge's pin, and the closing lines say so (#779)
+    assert!(text.contains("The policy has no view of the shape judges it holds"), "{text}");
+    // a policy from before pauses refuses the question: nothing is paused, and the mandate is read
+    let paused = hex::encode(&alloy::primitives::keccak256("paused(address,bytes32,address)")[..4]);
+    let before_pauses = node_with(&chain, move |request| {
+        let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+        (request["method"] == "eth_call" && data.starts_with(&paused)).then(|| json!({"error": {"code": 3, "message": "execution reverted", "data": "0x"}}))
+    });
+    let (code, older, err) = permission_read(&chain, &before_pauses, &account, "0x73616631", &[]);
+    assert_eq!((code, &older), (Some(0), &text), "{err}");
 
     // the owner pauses the judge and names a guardian
     chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge]);
@@ -20317,6 +20696,7 @@ fn the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_
     let selector = |signature: &str| hex::encode(&alloy::primitives::keccak256(signature)[..4]);
     let other = format!("0x{:0>64}", &FACILITATOR[2..].to_lowercase());
     let other_uri = Bytes::from("https://example.com/other.json".to_string().abi_encode()).to_string();
+    let drawing_uri = Bytes::from("a\nowner:\u{1b}[2J".to_string().abi_encode()).to_string();
     let lying = |signature: &str, answer: &str| {
         let (asked, answer) = (selector(signature), answer.to_string());
         node_with(&chain, move |request| {
@@ -20329,6 +20709,8 @@ fn the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_
         ("ownerOf(uint256)", &other, format!("owner:        {} (NOT this account)\n", FACILITATOR.parse::<Address>().unwrap())),
         ("getAgentWallet(uint256)", &other, format!("agent wallet: {} (NOT this account)\n", FACILITATOR.parse::<Address>().unwrap())),
         ("tokenURI(uint256)", &other_uri, "uri:          https://example.com/other.json\n".to_string()),
+        // a character a terminal acts on is shown as its code (#779)
+        ("tokenURI(uint256)", &drawing_uri, "uri:          a\\nowner:\\u{1b}[2J\n".to_string()),
     ] {
         let out = chain.output_through(&lying(signature, answer), &["identity", "register", "--agent", &cfg, "--registry", &registry]);
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -20360,6 +20742,19 @@ fn the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_
     }
     chain.rpc("anvil_setCode", json!([implementation, code]));
     assert!(chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry, "--dry-run"]).contains(READ));
+
+    // ---- the registry's own proxy and implementation at another address, over a storage of its
+    // own: another registry than the one this build read (#779)
+    let second = "0x7000000000000000000000000000000000000780";
+    chain.rpc("anvil_setCode", json!([second, chain.rpc("eth_getCode", json!([registry, "latest"]))]));
+    let fixture: Value =
+        serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/erc8004-code.json")).unwrap()).unwrap();
+    for (slot, value) in fixture["identityRegistry"]["storage"].as_object().unwrap() {
+        chain.rpc("anvil_setStorageAt", json!([second, slot, value]));
+    }
+    let dry = chain.ok(&["identity", "register", "--agent", &cfg, "--registry", second, "--dry-run"]);
+    let read_at = format!("code at another address than the registry this build has read, {}: it names", registry.parse::<Address>().unwrap());
+    assert!(dry.contains(&read_at) && !dry.contains(READ), "{dry}");
 }
 
 /// #695: a mandate is read by an agent's id in the identity registry. The
@@ -20584,6 +20979,23 @@ fn a_mandate_is_read_by_an_agents_id_and_only_from_a_file_that_names_its_wallet(
     let found: Value = serde_json::from_str(&json_text).unwrap();
     assert_eq!((code, kinds(&found)), (Some(2), vec!["registrationFile"]), "{json_text}");
     assert_eq!((&found["agent"]["uri"], &found["agent"]["file"]["carriedByUri"]), (&json!("https://agent.example/registration.json"), &json!(false)));
+    // a URI with characters a terminal acts on draws no line of its own (#779)
+    let drawn = "https://agent.example/\u{1b}[2J\n  ok file            one the URI carries";
+    set_uri(1, drawn);
+    let (code, text, _) = by_id(&chain.url, "1", &["--registration", path.to_str().unwrap()]);
+    assert!(code == Some(2) && !text.contains('\u{1b}') && !text.contains("\n  ok file ") && text.contains("agent.example/\\u{1b}[2J\\n  ok file"), "{text}");
+    assert!(!refused("1", &[]).contains('\u{1b}'));
+    set_uri(1, "https://agent.example/registration.json");
+
+    // ---- a contract that stands in front of the registry with code of its own and names the
+    // registry's implementation in its slot: it answers as it likes, here as the registry does
+    let posing = "0x7000000000000000000000000000000000000781";
+    chain.rpc("anvil_setCode", json!([posing, format!("0x363d3d373d3d363d3d73{}5af13d5f5f3e3d5ff3", &registry[2..])]));
+    let slot = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
+    chain.rpc("anvil_setStorageAt", json!([posing, slot, chain.rpc("eth_getStorageAt", json!([registry, slot, "latest"]))]));
+    let (code, text, err) = permission_read_of(&chain, &chain.url, &["--agent-id", "0", "--registry", posing, "--json"]);
+    let found: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}{err}"));
+    assert_eq!((code, kinds(&found), &found["agent"]["registryCodeRead"]), (Some(2), vec!["registryCode"], &json!(false)), "{text}");
     // the file given is held to the wallet as a carried one is
     let of_stranger = chain.dir.join("of-stranger.json");
     std::fs::write(&of_stranger, changed(&|d| d["services"][entry]["endpoint"] = json!(format!("eip155:31337:{stranger}")))).unwrap();

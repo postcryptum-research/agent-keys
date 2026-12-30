@@ -2304,11 +2304,71 @@ local-chain test failed each time, 13 breaks [V]:
 | the JSON's items are the sentences alone, with no kind | all three |
 | a policy the account passes over has its terms listed (the two checks of the flag, made one block) | `a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one` |
 
+The account's owner may be the one a reader is to be protected from, and can
+arrange a chain on which a true reading of each single entry gives a false
+picture (#779). Three local-chain tests are such owners:
+
+- `a_decoy_installation_hides_no_part_of_a_mandate` puts a narrower
+  installation of the same permission beside the one in force, in one
+  transaction: in a second operation that the account refuses, before it and
+  after it; in a batch that goes on after a failed call; in an operation that
+  failed and that a contract says succeeded, with the EntryPoint's event copied;
+  in the input of a contract that poses as the account's factory or as a staker;
+  and in the creation of another account by the genuine factory. The install in
+  force is read whole, or nothing is listed.
+- `a_mandate_that_has_ended_or_that_binds_nobody_is_said_to` ends a permission in
+  the three ways that leave its record standing, and gives the account's root to
+  the agent's key and to the permission itself.
+- `a_token_with_another_tokens_signing_domain_is_not_confirmed` lists a worthless
+  token under another token's signing domain.
+
+Each rule was broken once, alone, on 2026-12-30 (UTC), and a test failed each
+time, 35 breaks with those of the registry below [V]:
+
+| The rule, broken | The test that failed |
+|---|---|
+| an operation that failed counts as one that ran | the decoys |
+| the EntryPoint's event is taken from any contract | the decoys |
+| the last of several installations is taken | the decoys |
+| the policy's events are not counted | the decoys |
+| the installations in the calls are not counted | the decoys |
+| an operation's calls are read whether it succeeded or not | the decoys |
+| a batch in the mode that goes on after a failure is read | the decoys |
+| any contract is taken for the factory | the decoys |
+| any contract is taken for a staker of the factory | the decoys |
+| the creation of another account is taken for this one's | the decoys |
+| the account's own creation is not read | the decoys |
+| a permission ended by its nonce is in force | the ended mandate |
+| the nonce the account takes from counts as ended | the ended mandate |
+| a permission without `execute` is in force | the ended mandate |
+| a window that is over is not said | the ended mandate |
+| a window is over in its last second | the ended mandate |
+| a permission no longer in force has the kind of what the chain does not confirm | the ended mandate |
+| the root's key under a permission is not said | the ended mandate |
+| any key is said to be the root's | the ended mandate |
+| a permission that is the root is not said to be | the ended mandate |
+| the root has the kind of a flag | the ended mandate |
+| any signing domain is the token's own | the token's domain |
+| a domain is held to nothing where the token names itself | the token's domain |
+| a token's line does not carry the domain's gap | the token's domain |
+| the JSON says every domain is the token's own | the token's domain |
+| a token's gap has the kind of unknown code | the token's domain |
+| the token a foreign domain belongs to is not named | unit |
+| a policy from before pauses ends the read | the judge's (above) |
+| a judge's line is not said to rest on the install | the judge's (above) |
+| an earlier decoder is said to be in no deployments file | unit |
+| the registry's code at any address is the registry | the account's registration, the read by an agent's id |
+| the URI goes to the terminal as it is: the agent's lines | the read by an agent's id |
+| the URI goes to the terminal as it is: what is not established | the read by an agent's id |
+| the URI goes to the terminal as it is: no file given | the read by an agent's id |
+| the URI goes to the terminal as it is: a registration | the account's registration |
+
 ```sh
 cd mobile/owner-core && cargo test --test recorded && cargo test --features ffi,test-chains --test recorded
 cd signer
 cargo test -p agent-signer --features insecure-software-keys --bin agent-signer read::
-cargo test -p agent-signer --features insecure-software-keys --test anvil_cli a_mandate_is_read a_trading_mandate_is_read a_mandate_with_a_judge
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli a_mandate_is_read a_trading_mandate_is_read a_mandate_with_a_judge \
+  a_decoy_installation a_mandate_that_has_ended a_token_with_another
 ```
 
 **What it does not cover.** A venue's decoder that the build's deployments
@@ -2660,7 +2720,12 @@ to write, so these rules hold what is taken from it
 - The entry names the registry's wallet on the chain read. Any other entry
   is an error, and nothing of any mandate is printed.
 - The registry's code is named as the code this build read or as code it
-  has not read, and the second is listed as not established.
+  has not read, and the second is listed as not established. The first is
+  said only at the address the registry was read at (#779): a contract that
+  names the registry's implementation in its proxy slot and answers with code
+  of its own is another registry, and the test runs one.
+- The agent's URI is its holder's to write, and is printed with the characters
+  a terminal acts on as their codes (#779).
 - The policy the file names is compared with the one the account holds the
   permission under, and a difference is listed. The mandate shown is the
   chain's.

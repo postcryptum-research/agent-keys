@@ -263,9 +263,22 @@ first, and reads the mandate only where that code is known:
   install's terms are then not shown at all, since the account does not hold
   the agent's key to them. A flag on the permission itself, under which the
   account refuses it for operations or for signatures, is said too.
+- **Whether the permission is in force.** The account's owner can end a
+  permission and leave its record where it was: by moving the account's nonce
+  past it (`invalidateNonce`), or by taking back its right to `execute`. The
+  terms are then shown as what the permission held, with a `NOT in force`
+  line, and so where the mandate's window is over by the time of the chain's
+  last block. And where the agent's key is also the key of the account's
+  root, or the permission is itself the root, that is said: no mandate binds
+  the root `[V a_mandate_that_has_ended_or_that_binds_nobody_is_said_to]`.
 - **The mandate** is read as `permission show --installed` reads it (above):
   from the transaction that installed the permission, each entry read back
-  from the chain as it stands now. A line is `ok` when the chain confirms
+  from the chain as it stands now. The install is taken only from a call that
+  is known to have run: one of an operation that succeeded, or of the
+  account's creation by the factory of the build's deployments. A transaction
+  that carries a second one beside it is an error, since an owner could put a
+  narrower mandate next to the one in force for a reader to find
+  `[V a_decoy_installation_hides_no_part_of_a_mandate]`. A line is `ok` when the chain confirms
   the install's entry, and `NOT` when it does not. The agent's key is the
   one the signer holds, compared with the one the install gave it. A signer
   module the build's deployments do not record is not asked for a key,
@@ -277,6 +290,17 @@ first, and reads the mandate only where that code is known:
   request for every 200 blocks since the install; where the node serves the
   chain's earlier state, the command without `--from-block` reads one
   block's logs. A node that has pruned the install's block serves neither.
+- **The token an x402 payment moves.** The policy signs a payment under the
+  signing domain the mandate holds for the token, so it is the domain that
+  decides which token moves. The command holds it to the one the build has for
+  the token, or to the one the token's `name()`, `version()` and address give,
+  and marks the token's line `NOT` where neither is it: a worthless token
+  listed with USDC's domain would let the agent spend USDC under the limits
+  shown for the other
+  `[V a_token_with_another_tokens_signing_domain_is_not_confirmed]`.
+- **A shape judge's pin.** The policy has no view of the judges it holds, so
+  their lines rest on the install and on the code at their addresses now, and
+  the closing lines say so.
 - **What is not on chain.** A venue's terms (which tokens, at what price,
   to whom, how much) are in the owner's config, and the mandate pins them as
   a hash. The command names the decoder, the code hash the mandate pins for
@@ -302,7 +326,9 @@ then nothing is printed, since a mandate read in part would read as whole.
 number), `modules` (the account's implementation, the policy, the signer,
 each venue with its decoder, its pinned `codeHash` and the `configHash` of
 its terms, each shape judge; `recordedAs` is the key in the build's
-deployments, or `null`), `agentPublicKey`, `guardian`, `paused`,
+deployments, or `null`), `agentPublicKey`, `x402Domains` (each token with
+x402 on, the signing domain the mandate holds for it, and in `tokensOwn`
+whether that is the token's own), `guardian`, `paused`,
 `notEstablished` (below), with `--agent-id` an `agent` object (the registry,
 whether its code is the code read, the agent's id, its owner and wallet, the
 URI where it carries no file, the file's size and hash, and the permission
@@ -322,10 +348,12 @@ its `kind`, so that a script need not read the sentence:
 |---|---|
 | `offChain` | a venue's terms, which the chain holds as a hash |
 | `unknownCode` | the policy, the signer, a venue's decoder or a shape judge is not what the build's deployments record: another address, a withdrawn module, other code than recorded, than pinned, or than on chain now |
-| `notConfirmed` | an entry or a number of the install that the chain does not confirm now, the agent's key among them |
+| `notConfirmed` | an entry or a number of the install that the chain does not confirm now, the agent's key among them; or a signing domain that is not established to be its token's |
 | `flag` | a flag on the permission or on its policy's entry |
 | `noPolicy` | the permission holds no policy |
-| `registryCode` | with `--agent-id`: the identity registry runs code the build has not read, so the agent's wallet and URI are that code's word |
+| `notInForce` | the account takes no operation under the permission: its owner ended it or took back its right to `execute`, or its window is over |
+| `root` | the agent's key is the account's root key too, or the permission is the account's root: no mandate binds it |
+| `registryCode` | with `--agent-id`: the identity registry runs code the build has not read, or stands at another address than the one it was read at, so the agent's wallet and URI are that code's word |
 | `registrationFile` | with `--agent-id`: the agent's registration file came from the caller (`--registration`), and the chain holds its URI and no hash of it |
 
 A script that has a venue's terms from the owner and holds them to the

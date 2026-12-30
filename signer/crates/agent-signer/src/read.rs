@@ -35,17 +35,19 @@
 
 use std::fmt::Write as _;
 
+use alloy::eips::BlockNumberOrTag;
 use alloy::primitives::{b256, keccak256, Address, Bytes, B256, U256};
 use alloy::providers::{DynProvider, Provider};
-use alloy::sol_types::SolValue as _;
+use alloy::sol_types::{SolCall as _, SolValue as _};
 use anyhow::{bail, Context, Result};
 use owner_core::review::{Facts, MandateTerms};
 use serde_json::{json, Value};
 
-use crate::abi::{IAgentPolicyGuardian, IIdentityRegistry, IKernel, IP256SignerView};
+use crate::abi::{IAgentPolicyGuardian, IIdentityRegistry, IKernel, IP256SignerView, IP256ValidatorView, ITokenName};
 use crate::chain::{answer, install_note, key_text, pause_line, EntryKey, Installed, Reader, ID_TRANSFERS, TRANSFERS};
 use crate::identity;
 use crate::kernel::{self, PermissionId};
+use crate::x402::eip712_domain;
 
 /// The code hash of the proxy Kernel's factory creates an account as:
 /// Solady's ERC-1967 proxy, `LibClone.ERC1967_CODE_HASH` in the library the
@@ -84,6 +86,11 @@ pub enum Kind {
     Flag,
     /// A permission that holds no policy.
     NoPolicy,
+    /// A permission the account no longer takes operations under: ended by its
+    /// nonce or by the end of its window, or without the right to `execute`.
+    NotInForce,
+    /// The agent's key is the account's root key as well.
+    Root,
     /// The identity registry an agent was looked up in runs code this build
     /// has not read: the wallet and the URI are that code's word.
     RegistryCode,
@@ -100,6 +107,8 @@ impl Kind {
             Kind::NotConfirmed => "notConfirmed",
             Kind::Flag => "flag",
             Kind::NoPolicy => "noPolicy",
+            Kind::NotInForce => "notInForce",
+            Kind::Root => "root",
             Kind::RegistryCode => "registryCode",
             Kind::RegistrationFile => "registrationFile",
         }
@@ -241,11 +250,15 @@ fn policy_gap(facts: &Facts, policy: Address, code: B256) -> Option<String> {
 /// Why a module a mandate pins by code hash (a venue's decoder, a shape
 /// judge) is not one to rely on; `None` where the build's deployments record
 /// it with the code the mandate pins, and the chain holds that code now.
-fn pinned_gap(what: &str, module: Address, recorded: Option<B256>, pinned: B256, now: B256, withdrawn: Option<&String>) -> Option<String> {
+fn pinned_gap(chain_id: u64, what: &str, module: Address, recorded: Option<B256>, pinned: B256, now: B256, withdrawn: Option<&String>) -> Option<String> {
     match (withdrawn, recorded) {
         (Some(reason), _) => Some(format!("the {what} {module} is withdrawn ({reason})")),
         (None, None) => {
-            Some(format!("what the {what} {module} (code hash {pinned} pinned) reads is not known here: this build's deployments record no such {what}"))
+            let whose = match owner_core::facts::recorded_as(chain_id, module) {
+                Some(key) => format!("this build's deployments have it as `{key}`, and the build reads the current {what} alone"),
+                None => format!("this build's deployments record no such {what}"),
+            };
+            Some(format!("what the {what} {module} (code hash {pinned} pinned) reads is not known here: {whose}"))
         }
         (None, Some(recorded)) if recorded != pinned => {
             Some(format!("the mandate pins the {what} {module} with the code hash {pinned}, and this build recorded {recorded} for it"))
@@ -292,7 +305,7 @@ struct Lead {
 pub async fn read_agent(provider: &DynProvider, registry: Option<Address>, agent_id: u64, given: Option<(&str, &[u8])>, from_block: Option<u64>) -> Result<Read> {
     let chain_id = provider.get_chain_id().await?;
     let registry = identity::registry_on(chain_id, registry)?;
-    let (code, code_read) = identity::code_of(provider, chain_id, registry, identity::REGISTRY_CODE, identity::REGISTRY_NAME).await?;
+    let (code, code_read) = identity::code_of(provider, chain_id, registry, &identity::IDENTITY_REGISTRY).await?;
     let id = U256::from(agent_id);
     let reg = IIdentityRegistry::new(registry, provider.clone());
     let owner = reg.ownerOf(id).call().await.with_context(|| format!("the registry {registry} has no agent {agent_id}"))?;
@@ -333,12 +346,13 @@ pub async fn read_agent(provider: &DynProvider, registry: Option<Address>, agent
     let hash = keccak256(&file);
     let why = match (carried, given) {
         (false, Some((place, _))) => Some(format!(
-            "the agent's registration file was given ({place}): the registry holds its URI {uri} and no hash of the file, so that \
-             this is the file at that URI is the caller's word"
+            "the agent's registration file was given ({place}): the registry holds its URI {} and no hash of the file, so that \
+             this is the file at that URI is the caller's word",
+            uri.escape_debug()
         )),
         _ => None,
     };
-    let from = if carried { "carried by the agent's URI itself".to_string() } else { format!("given, for the URI {uri}") };
+    let from = if carried { "carried by the agent's URI itself".to_string() } else { format!("given, for the URI {}", uri.escape_debug()) };
     writeln!(out, "{}file            {} bytes, keccak256 {hash}, {from}", mark(&mut lead.missing, Kind::RegistrationFile, why), file.len())?;
     writeln!(out, "      names           the permission {} under the policy {}", entry.permission, entry.policy)?;
 
@@ -419,6 +433,28 @@ async fn read_led(provider: &DynProvider, account: Address, id: PermissionId, fr
         );
         writeln!(out, "{}permission flag {}", mark(&mut missing, Kind::Flag, Some(why)), pc.permissionFlag)?;
     }
+    // ended by its nonce (`invalidateNonce`) or by taking back the right to `execute`: Kernel's own
+    // record of the permission stays as it was, and so does the policy's
+    let kernel_view = IKernel::new(account, provider.clone());
+    let vid = kernel::permission_vid(id);
+    let (nonce, valid_from) = (kernel_view.validationConfig(vid).call().await?.nonce, kernel_view.validNonceFrom().call().await?);
+    let ended = if nonce < valid_from {
+        Some(format!(
+            "the account's owner has ended the permission: it was installed at the account's nonce {nonce}, and the account takes nothing \
+             from before {valid_from}. Kernel refuses every operation and every signature under it"
+        ))
+    } else if !kernel_view.isAllowedSelector(vid, IKernel::executeCall::SELECTOR.into()).call().await? {
+        Some(
+            "the permission has no right to the account's `execute`: Kernel refuses the agent's operations under it. A signature for \
+             what was registered before still counts"
+                .to_string(),
+        )
+    } else {
+        None
+    };
+    if ended.is_some() {
+        writeln!(out, "{}in force        no: what follows is what the permission held", mark(&mut missing, Kind::NotInForce, ended))?;
+    }
     let policy = match pc.policyData.as_slice() {
         [] => None,
         [one] => Some((Address::from_slice(&one[2..]), [one[0], one[1]])),
@@ -445,6 +481,25 @@ async fn read_led(provider: &DynProvider, account: Address, id: PermissionId, fr
         false => None,
     };
 
+    // the account's root is bound by no mandate
+    let root = kernel_view.rootValidator().call().await?;
+    let root_module = Address::from_slice(&root[1..]);
+    let why = if root == vid {
+        Some("the permission is the account's root: Kernel holds the root to no list of functions, so the agent's key can do more than the terms say".to_string())
+    } else if on_key.is_some()
+        && root == kernel::validator_id(root_module)
+        && owner_core::facts::recorded_as(chain_id, root_module).is_some_and(|key| key.starts_with("p256Validator"))
+    {
+        let held = IP256ValidatorView::new(root_module, provider.clone()).publicKeys(account).call().await?;
+        (on_key == Some(hw_signer::PublicKey { x: held.x.0, y: held.y.0 }))
+            .then(|| "the agent's key is the key of the account's root as well: with it any call of the account can be signed, whatever the terms say".to_string())
+    } else {
+        None
+    };
+    if why.is_some() {
+        writeln!(out, "{}account's root  the agent's own key", mark(&mut missing, Kind::Root, why))?;
+    }
+
     // Without a policy, or with one Kernel passes over (`ValidationManager`: a policy whose
     // flag says so is not asked), the install's terms are not what the account enforces: they
     // are not read, so that nothing below could be taken for a limit
@@ -453,7 +508,7 @@ async fn read_led(provider: &DynProvider, account: Address, id: PermissionId, fr
             let _ = writeln!(out, "      agent key       {}", key_text(key, "                      "));
         }
         out.push_str("The permission's terms are not read: whatever its install says, the account does not hold the agent's key to it.\n");
-        finish(out, missing, json!({ "chainId": chain_id, "account": account.to_string(), "permissionId": id, "policy": null }))
+        finish(out, missing, false, json!({ "chainId": chain_id, "account": account.to_string(), "permissionId": id, "policy": null }))
     };
     let Some((policy, policy_flag)) = policy else {
         let why = "the permission has no policy: the agent's key signs any call of the account".to_string();
@@ -481,14 +536,14 @@ async fn read_led(provider: &DynProvider, account: Address, id: PermissionId, fr
     }
 
     // ---- the last install, from the transaction that made it
-    let reader = Reader { provider: provider.clone(), account, entry_point };
+    let reader = Reader { provider: provider.clone(), chain_id, account, entry_point, factories: Vec::new() };
     let Some((found, hash, block, scanned)) = reader.find_install(id, from_block).await? else {
         bail!("the permission {id} is not installed on the account {account}");
     };
     if found != policy {
         bail!("the permission's policy changed while it was read ({policy}, then {found}): read it again");
     }
-    let data = reader.installed_data(id, hash, block).await?;
+    let data = reader.installed_data(id, policy, hash, block).await?;
     let Installed { terms, scanned, .. } = reader
         .read_install(id, policy, hash, block, scanned)
         .await
@@ -534,14 +589,23 @@ async fn read_led(provider: &DynProvider, account: Address, id: PermissionId, fr
         _ => "over the mandate's life".to_string(),
     };
     number("budget", format!("{} wei {per}: native value, and the gas of the operations the account pays for itself", terms.budget), budget, terms.budget)?;
+    let now = provider.get_block_by_number(BlockNumberOrTag::Latest).await?.context("the RPC has no latest block")?.header.timestamp;
+    if !until.is_zero() && until < U256::from(now) {
+        let why = format!("the mandate's window ended on {}: the policy refuses every operation under it", when(terms.valid_until));
+        writeln!(out, "{}in force        no: the window is over", mark(&mut missing, Kind::NotInForce, Some(why)))?;
+    }
 
     // ---- every entry of the install, read back
+    let mut domains = Vec::new();
     let mut venues = Vec::new();
     let mut judges = Vec::new();
     for entry in reader.entries(id, policy, &terms).await? {
         let mut why = (entry.held == Some(false)).then(|| format!("{} {}: in the install, and the chain does not confirm it now", entry.label, entry.what));
         // an entry the chain does not confirm is said as that, whatever its module's code is
-        let kind = if why.is_some() { Kind::NotConfirmed } else { Kind::UnknownCode };
+        let kind = match (&why, &entry.key) {
+            (None, EntryKey::Venue(_) | EntryKey::ShapeJudge(_)) => Kind::UnknownCode,
+            _ => Kind::NotConfirmed,
+        };
         let mut note = String::new();
         // what stays open after the line, whatever the line says
         let mut beyond = None;
@@ -551,12 +615,20 @@ async fn read_led(provider: &DynProvider, account: Address, id: PermissionId, fr
                 writeln!(out, "{}{:<16}{}", if *open { " OPEN " } else { "      " }, entry.label, entry.what)?;
                 continue;
             }
+            EntryKey::Token(token) => {
+                if let Some(domain) = terms.tokens.iter().find(|t| t.0 == *token).map(|t| t.3).filter(|domain| !domain.is_zero()) {
+                    let gap = domain_gap(provider, chain_id, &facts, *token, domain).await?;
+                    note = format!(", its payments under the signing domain {domain}, {}the token's own", if gap.is_some() { "NOT " } else { "" });
+                    domains.push(json!({ "token": token.to_string(), "domain": domain, "tokensOwn": gap.is_none() }));
+                    why = why.or(gap);
+                }
+            }
             EntryKey::Venue(decoder) => {
                 let (pinned, config) = terms.trading.iter().flat_map(|t| &t.1).find(|v| v.0 == *decoder).map(|v| (v.1, v.2)).unwrap_or_default();
                 let now = code_hash(provider, *decoder).await?;
                 let known = facts.venues.get(decoder);
                 note = format!(": {}{}", known.map(|v| format!("{}, ", v.name)).unwrap_or_default(), recorded_text(chain_id, *decoder));
-                why = why.or_else(|| pinned_gap("venue decoder", *decoder, known.map(|v| v.code_hash), pinned, now, facts.withdrawn.get(decoder)));
+                why = why.or_else(|| pinned_gap(chain_id, "venue decoder", *decoder, known.map(|v| v.code_hash), pinned, now, facts.withdrawn.get(decoder)));
                 venues.push(json!({ "decoder": decoder.to_string(), "codeHash": pinned, "configHash": config, "recordedAs": owner_core::facts::recorded_as(chain_id, *decoder) }));
                 // a venue's terms are in the owner's config: the chain has their hash
                 beyond = Some(format!(
@@ -569,7 +641,7 @@ async fn read_led(provider: &DynProvider, account: Address, id: PermissionId, fr
                 let now = code_hash(provider, *judge).await?;
                 let known = facts.shape_judges.get(judge);
                 note = format!(": {}{}", known.map(|j| format!("{}, ", j.name)).unwrap_or_default(), recorded_text(chain_id, *judge));
-                why = why.or_else(|| pinned_gap("shape judge", *judge, known.map(|j| j.code_hash), pinned, now, facts.withdrawn.get(judge)));
+                why = why.or_else(|| pinned_gap(chain_id, "shape judge", *judge, known.map(|j| j.code_hash), pinned, now, facts.withdrawn.get(judge)));
                 judges.push(json!({ "judge": judge.to_string(), "codeHash": pinned, "recordedAs": owner_core::facts::recorded_as(chain_id, *judge) }));
             }
             _ => {}
@@ -615,11 +687,50 @@ async fn read_led(provider: &DynProvider, account: Address, id: PermissionId, fr
             "shapeJudges": judges,
         },
         "agentPublicKey": on_key.map(|k| json!({ "x": format!("0x{}", hex::encode(k.x)), "y": format!("0x{}", hex::encode(k.y)) })),
+        "x402Domains": domains,
         "policy": config_form(&terms),
         "guardian": guardian.map(|g| g.to_string()),
         "paused": paused.iter().map(Address::to_string).collect::<Vec<_>>(),
     });
-    Ok(finish(out, missing, json))
+    Ok(finish(out, missing, !terms.shapes.is_empty(), json))
+}
+
+/// Why the signing domain `domain` a mandate holds for the x402 payments of
+/// `token` is not the token's own; `None` where it is: the one this build
+/// has for the token, or the one its name, its version and its own address
+/// give. The policy signs under the domain, so the domain and not the
+/// token's address decides which token a payment moves (#779). The token's
+/// `DOMAIN_SEPARATOR()` is not asked: it can answer with another's.
+async fn domain_gap(provider: &DynProvider, chain_id: u64, facts: &Facts, token: Address, domain: B256) -> Result<Option<String>> {
+    if facts.tokens.get(&token).is_some_and(|t| t.domain == domain) {
+        return Ok(None);
+    }
+    let view = ITokenName::new(token, provider.clone());
+    // an answer that is no text is no name
+    let text = |said: std::result::Result<String, alloy::contract::Error>| match said {
+        Err(alloy::contract::Error::AbiError(_)) => Ok(None),
+        said => answer(said),
+    };
+    let (name, version) = (text(view.name().call().await)?, text(view.version().call().await)?);
+    if let (Some(name), Some(version)) = (&name, &version) {
+        if eip712_domain(name, version, chain_id, token) == domain {
+            return Ok(None);
+        }
+    }
+    Ok(Some(foreign_domain(facts, token, domain, name.is_some() && version.is_some())))
+}
+
+/// What is said of a signing domain that is not established to be the token's.
+fn foreign_domain(facts: &Facts, token: Address, domain: B256, named: bool) -> String {
+    let whose = match facts.tokens.iter().find(|(_, t)| t.domain == domain) {
+        Some((other, t)) => format!("it is that of {} ({other})", t.symbol),
+        None if named => "the token's name, version and address give another".to_string(),
+        None => "the token does not say the name and the version its own is made of".to_string(),
+    };
+    format!(
+        "the signing domain {domain} the mandate holds for x402 payments in {token} is not established to be that token's: {whose}. \
+         A payment registered under this limit moves the token the domain belongs to"
+    )
 }
 
 /// A time of a mandate as its number and in UTC; 0 is "no bound".
@@ -631,8 +742,9 @@ fn when(time: u64) -> String {
 }
 
 /// The closing lines: what was not established, or that nothing was left
-/// open, and in either case whom the mandate does not bind.
-fn finish(mut text: String, not_established: Vec<(Kind, String)>, mut json: Value) -> Read {
+/// open; for a mandate with a shape judge, what its line rests on; and in
+/// any case whom the mandate does not bind.
+fn finish(mut text: String, not_established: Vec<(Kind, String)>, judged: bool, mut json: Value) -> Read {
     if not_established.is_empty() {
         text.push_str(
             "Every entry above is in the permission's last install, the chain confirms it now, and the account, the policy and the \
@@ -643,6 +755,9 @@ fn finish(mut text: String, not_established: Vec<(Kind, String)>, mut json: Valu
         for (_, why) in &not_established {
             text.push_str(&format!("  - {why}\n"));
         }
+    }
+    if judged {
+        text.push_str("The policy has no view of the shape judges it holds: their lines rest on the install and on the code at their addresses now.\n");
     }
     text.push_str(
         "This is what the agent's key may do under this permission. The account's owner can change or end it at any time, and the \
@@ -662,7 +777,7 @@ mod tests {
     use owner_core::review::MandateTerms;
     use serde_json::json;
 
-    use super::{config_form, pinned_gap, policy_gap, signer_gap};
+    use super::{config_form, foreign_domain, pinned_gap, policy_gap, signer_gap};
 
     const TOKEN: Address = address!("00000000000000000000000000000000000000a1");
     const OTHER: Address = address!("00000000000000000000000000000000000000a2");
@@ -775,6 +890,19 @@ mod tests {
         assert!(policy_gap(&owner_core::facts::for_chain(1), policy, recorded).is_some());
     }
 
+    /// #779: a signing domain that is not the token's own is said with the token it belongs to,
+    /// where the build knows that token.
+    #[test]
+    fn a_foreign_signing_domain_is_said_with_the_token_it_belongs_to() {
+        let facts = owner_core::facts::for_chain(84532);
+        let (usdc, known) = facts.tokens.iter().find(|(_, t)| t.symbol == "USDC").expect("the build knows USDC on Base Sepolia");
+        let said = foreign_domain(&facts, TOKEN, known.domain, true);
+        assert!(said.contains(&format!("x402 payments in {TOKEN} is not established to be that token's: it is that of USDC ({usdc})")), "{said}");
+        let other = b256!("00000000000000000000000000000000000000000000000000000000000000aa");
+        assert!(foreign_domain(&facts, TOKEN, other, true).contains("name, version and address give another"));
+        assert!(foreign_domain(&facts, TOKEN, other, false).contains("does not say the name and the version"));
+    }
+
     /// The signer likewise: this build's, another module, a withdrawn one.
     #[test]
     fn a_signer_is_relied_on_only_as_the_builds_own() {
@@ -796,25 +924,28 @@ mod tests {
     fn a_pinned_module_is_relied_on_only_with_the_code_recorded_pinned_and_on_chain() {
         let a = b256!("00000000000000000000000000000000000000000000000000000000000000aa");
         let b = b256!("00000000000000000000000000000000000000000000000000000000000000bb");
-        assert_eq!(pinned_gap("venue decoder", TOKEN, Some(a), a, a, None), None);
-        let gap = |recorded, pinned, now, withdrawn: Option<&String>| pinned_gap("venue decoder", TOKEN, recorded, pinned, now, withdrawn).expect("a gap");
+        assert_eq!(pinned_gap(1, "venue decoder", TOKEN, Some(a), a, a, None), None);
+        let gap = |recorded, pinned, now, withdrawn: Option<&String>| pinned_gap(1, "venue decoder", TOKEN, recorded, pinned, now, withdrawn).expect("a gap");
         assert!(gap(None, a, a, None).contains("this build's deployments record no such venue decoder"));
         assert!(gap(Some(b), a, a, None).contains(&format!("pins the venue decoder {TOKEN} with the code hash {a}, and this build recorded {b}")));
         assert!(gap(Some(a), a, b, None).contains(&format!("has the hash {b} now, and the mandate pins {a}")));
         let reason = "a finding".to_string();
         assert_eq!(gap(Some(a), a, a, Some(&reason)), format!("the venue decoder {TOKEN} is withdrawn (a finding)"));
+        // an earlier instance is named as the deployments file has it, and not said to be in none (#779)
+        let earlier = pinned_gap(11155111, "venue decoder", address!("085883DD35e12d32de2F4f9d8CeFBE663ffa7cB0"), None, a, a, None).expect("a gap");
+        assert!(earlier.contains("have it as `cowSwapDecoderV1`, and the build reads the current venue decoder alone") && !earlier.contains("record no such"), "{earlier}");
         // every venue decoder and shape judge of the build's deployments passes with its own hash
         let mut seen = 0;
         for chain in owner_core::facts::chains() {
             let facts = owner_core::facts::for_chain(chain);
             for (decoder, venue) in &facts.venues {
                 let hash = venue.code_hash;
-                assert_eq!(pinned_gap("venue decoder", *decoder, Some(hash), hash, hash, facts.withdrawn.get(decoder)), None, "{decoder} on {chain}");
+                assert_eq!(pinned_gap(chain, "venue decoder", *decoder, Some(hash), hash, hash, facts.withdrawn.get(decoder)), None, "{decoder} on {chain}");
                 seen += 1;
             }
             for (judge, known) in &facts.shape_judges {
                 let hash = known.code_hash;
-                assert_eq!(pinned_gap("shape judge", *judge, Some(hash), hash, hash, facts.withdrawn.get(judge)), None, "{judge} on {chain}");
+                assert_eq!(pinned_gap(chain, "shape judge", *judge, Some(hash), hash, hash, facts.withdrawn.get(judge)), None, "{judge} on {chain}");
                 seen += 1;
             }
         }

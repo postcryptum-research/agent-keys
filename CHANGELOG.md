@@ -83,6 +83,15 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   it again instead of charging another; an answer that was paid for is given out
   whatever is wrong around it; and `channel withdraw` says what it does not know
   of the vouchers given (#777).
+- `permission read` could be shown a mandate that is not the one in force (#779).
+  An installation is taken only from a call that is known to have run, and a
+  second one beside it is an error; a permission that has ended, a token under
+  another token's signing domain, and an agent's key that is the account's root
+  as well are said and counted as not established, two of them under new kinds
+  in the JSON (`notInForce`, `root`). With `--agent-id`, a registry at another
+  address than the one the build knows is no longer called the one it read, and
+  an agent's URI is printed with its control characters escaped, by `identity
+  register` too.
 
 ### Changed
 
