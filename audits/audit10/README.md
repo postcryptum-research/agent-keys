@@ -161,7 +161,8 @@ and grew by the weekly step of #769 in this range.
 ## After the reading: fixes in the range's files
 
 On 2026-12-30, after the report, four issues opened the same day were fixed
-in files of this range. None touches `contracts/`, and none widens what an
+in files of this range, and one more change of the CLI's product code
+followed them (#792). None touches `contracts/`, and none widens what an
 agent may do: each adds a refusal or makes a read exact. The reading had
 not raised them, and its verdict on the source at `0f903d8e` stands as
 written; they are named here so that the record says what the range's
@@ -173,22 +174,29 @@ files held when the release was cut.
 | #776 | #778 | `f62ebfca23f2de40e3e1d83cacb2112fea19318e` | `owner remove-vouchers` takes off every instance of the voucher module, withdrawn and superseded ones included; `add-vouchers` and `channel pay` ask the module itself whether it is installed on the account; the signer compared is the one the installed permission names on chain |
 | #777 | #782 | `60231195ecb473f528c0198baff1c979183a29c9` | `channel pay` charges one deposit a run, reads the channel's state at one block, refuses to go on where the node has not seen the registering transaction at that block, and reuses a deposit the seller did not take; `channel withdraw` holds the state lock; the state is written whole |
 | #785, two of its parts | #790 | `20515ba21be84091c66cbd956740d3191c585c56` | the phone session's answers, put on threads of their own by #756, are counted and capped at 200 (the loop's part is older than the range); a channels mandate that could never pay is refused before the owner signs, and the channels' state file is written by the function the config is written with |
+| the review of #792 | #792 | `4876a63fcb67246ca9c40451b2de6c16274eec93` | `permission spent` under a budget per period takes any JSON-RPC refusal of an old block by the node, and not error 4444 alone, as a block the node does not serve; a rate limit or a transport error still ends the search, and where the node does not reach back to the window the refusal carries the node's words (`first_block_at` in `review.rs`, a read the owner makes, no signing path) |
 
 The rest of #785, and the other issues of that day (#779, #780, #781, #783,
 #786), lie in files before or outside the range.
 
-The auditing side re-read the four at `e40c7903c970024cb7e8b8f6421e4b1b9fc60ceb`
-on 2026-12-30 (UTC), the four merges alone and no new reading of the range
+The auditing side re-read the five at `e40c7903c970024cb7e8b8f6421e4b1b9fc60ceb`
+and then at `4876a63fcb67246ca9c40451b2de6c16274eec93`, the end of the fixes'
+range, on 2026-12-30 (UTC), the merges alone and no new reading of the range
 `[V]`: none widens what an agent may do or weakens a refusal of the audited
 commit; each is a tightening, a correctness or a resilience fix. The one
 loosening by form, that a mandate for jobs or channels passes the check of
 the venue's terms at the install (`comes_with_none`), is a correction, since
 those venues carry their terms with each operation and not up front, and it
-comes with the refusal of a mandate that could never pay. `contracts/src`,
-`contracts/script`, `contracts/lib` and the Cargo lock files are byte for
-byte the same from `0f903d8e` to `e40c7903`, checked by both sides: the
+comes with the refusal of a mandate that could never pay. `contracts/`,
+`mobile/`, `signer/crates/hw-signer` and the Cargo lock files are byte for
+byte the same from `0f903d8e` to `4876a63f`, checked by both sides: the
 invariant the vouchers rest on is untouched, and no fix reached the chain's
-refusal.
+refusal. One pre-existing point the re-read of #792 noted, not a finding
+of this audit and not worsened by it: at a node whose first served block is
+the window's first block to the second, a refused block before it could
+carry the same second, which the check `first > time` cannot see; a
+possible under-count of one block at that boundary, filed for a later
+change.
 
 ## What was read, file by file
 
