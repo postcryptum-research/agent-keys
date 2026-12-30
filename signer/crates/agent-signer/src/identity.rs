@@ -35,12 +35,19 @@ const KNOWN_REGISTRY: (Address, [u64; 5]) =
 /// The code hash of `IdentityRegistryUpgradeable` 2.0.0, the implementation
 /// behind the registry's proxy that this build read (its verified source on
 /// Base Sepolia; `tests/fixtures/erc8004-code.json` holds the code).
-pub(crate) const REGISTRY_CODE: B256 = b256!("a5f9624ea85e45b3f4b8558581f03bfb3e6cefab278d7bf0500ec9bd065dc16f");
-pub(crate) const REGISTRY_NAME: &str = "IdentityRegistryUpgradeable 2.0.0";
+pub(crate) const IDENTITY_REGISTRY: ReadCode = ReadCode {
+    at: KNOWN_REGISTRY.0,
+    code: b256!("a5f9624ea85e45b3f4b8558581f03bfb3e6cefab278d7bf0500ec9bd065dc16f"),
+    name: "IdentityRegistryUpgradeable 2.0.0",
+};
 /// The reputation registry beside it: at one address on the same networks,
 /// and its code, `ReputationRegistryUpgradeable` 2.0.0, read the same way.
 const KNOWN_REPUTATION: Address = alloy::primitives::address!("8004B663056A597Dffe9eCcC1965A193B7388713");
-const REPUTATION_CODE: B256 = b256!("38602de97f1bd86f0a4729f7f3c0a78b1d27892e6eb581272cce5504a68fd00b");
+const REPUTATION_REGISTRY: ReadCode = ReadCode {
+    at: KNOWN_REPUTATION,
+    code: b256!("38602de97f1bd86f0a4729f7f3c0a78b1d27892e6eb581272cce5504a68fd00b"),
+    name: "ReputationRegistryUpgradeable 2.0.0",
+};
 /// The reputation registry's event of a feedback: its first topic is this
 /// signature's hash, then the agent's id and the address that spoke, and
 /// its data is the eight fields that are not indexed.
@@ -74,6 +81,14 @@ const REGISTRATION_TYPE: &str = "https://eips.ethereum.org/EIPS/eip-8004#registr
 /// own, beside the standard's.
 pub const MANDATE_SERVICE: &str = "agent-keys-mandate";
 
+/// A registry this build has read: where its proxy stands on every chain it
+/// was compared on, and the code behind it.
+pub(crate) struct ReadCode {
+    at: Address,
+    code: B256,
+    name: &'static str,
+}
+
 /// The registry a command works with, and what the chain says of its code.
 struct Registry {
     address: Address,
@@ -100,14 +115,17 @@ pub(crate) fn registry_on(chain_id: u64, given: Option<Address>) -> Result<Addre
 async fn registry(s: &Session, given: Option<Address>) -> Result<Registry> {
     let chain_id = s.dep.chain_id;
     let address = registry_on(chain_id, given)?;
-    let (what, _) = code_of(&s.provider, chain_id, address, REGISTRY_CODE, REGISTRY_NAME).await?;
+    let (what, _) = code_of(&s.provider, chain_id, address, &IDENTITY_REGISTRY).await?;
     Ok(Registry { address, line: format!("registry:     {address} on chain {chain_id}: {what}") })
 }
 
 /// What the chain says of the code that answers at `address`, and whether
-/// it is the code this build read: `name` where it is, and its hash where
-/// it is not. An error where the address has no code.
-pub(crate) async fn code_of(provider: &DynProvider, chain_id: u64, address: Address, read: B256, name: &str) -> Result<(String, bool)> {
+/// it is the registry this build read: its name where it is, and the code's
+/// hash where it is not. Another address is another registry, whatever its
+/// implementation slot names (#779): a contract of any code can write the
+/// genuine implementation there, and the genuine proxy can stand over a
+/// storage that was filled before. An error where the address has no code.
+pub(crate) async fn code_of(provider: &DynProvider, chain_id: u64, address: Address, read: &ReadCode) -> Result<(String, bool)> {
     let code = provider.get_code_at(address).await?;
     if code.is_empty() {
         bail!("no code at {address} on chain {chain_id}: there is no registry there");
@@ -115,10 +133,19 @@ pub(crate) async fn code_of(provider: &DynProvider, chain_id: u64, address: Addr
     // behind an ERC-1967 proxy the code that answers is the implementation's
     let behind = Address::from_word(B256::from(provider.get_storage_at(address, IMPLEMENTATION_SLOT.into()).await?));
     let (at, hash) = if behind.is_zero() { (address, keccak256(&code)) } else { (behind, keccak256(provider.get_code_at(behind).await?)) };
-    Ok(if hash == read {
-        (format!("{name}, the code this build read"), true)
-    } else {
+    Ok(if hash != read.code {
         (format!("code this build has NOT read (code hash {hash} at {at}): what it does with a call is not known here"), false)
+    } else if address != read.at {
+        (
+            format!(
+                "code at another address than the registry this build has read, {}: it names the implementation {}, and what its own \
+                 code does and what its storage was filled with is not known here",
+                read.at, read.name
+            ),
+            false,
+        )
+    } else {
+        (format!("{}, the code this build read", read.name), true)
     })
 }
 
@@ -175,7 +202,7 @@ pub async fn register(s: &Session, given: Option<Address>, uri: Option<&str>, dr
     );
     out.push_str(&format!("owner:        {owner}{}\n", this(owner, s.account)));
     out.push_str(&format!("agent wallet: {wallet}{}\n", this(wallet, s.account)));
-    out.push_str(&format!("uri:          {}\n", if stored.is_empty() { "(none yet: `identity uri` sets it)" } else { stored.as_str() }));
+    out.push_str(&format!("uri:          {}\n", if stored.is_empty() { "(none yet: `identity uri` sets it)".to_string() } else { stored.escape_debug().to_string() }));
     out.push_str(&format!("in a registration file: {}\n", registration_entry(s.dep.chain_id, reg.address, agent_id)));
     if owner != s.account || wallet != s.account || stored != uri.unwrap_or_default() {
         print!("{out}");
@@ -271,7 +298,8 @@ pub(crate) fn file_of(uri: &str, given: Option<&[u8]>) -> Result<(Vec<u8>, bool)
     }
     match given {
         Some(file) => Ok((file.to_vec(), false)),
-        None => bail!("the agent's URI is {uri}: this command fetches nothing. Fetch the file and give it with --registration <file>"),
+        // the token's holder wrote the URI: a character a terminal acts on is shown as its code
+        None => bail!("the agent's URI is {}: this command fetches nothing. Fetch the file and give it with --registration <file>", uri.escape_debug()),
     }
 }
 
@@ -574,7 +602,7 @@ pub async fn feedback(s: &Session, args: &FeedbackArgs) -> Result<String> {
         None if reg.address == KNOWN_REGISTRY.0 && KNOWN_REGISTRY.1.contains(&chain_id) => KNOWN_REPUTATION,
         None => bail!("this build knows no reputation registry beside the identity registry {} on chain {chain_id}: name it with --reputation", reg.address),
     };
-    let (what, _) = code_of(&s.provider, chain_id, reputation, REPUTATION_CODE, "ReputationRegistryUpgradeable 2.0.0").await?;
+    let (what, _) = code_of(&s.provider, chain_id, reputation, &REPUTATION_REGISTRY).await?;
     let reputation_line = format!("reputation:   {reputation} on chain {chain_id}: {what}");
     let rep = IReputationRegistry::new(reputation, s.provider.clone());
     let about = rep.getIdentityRegistry().call().await.with_context(|| format!("{reputation} does not answer `getIdentityRegistry`"))?;
@@ -733,7 +761,7 @@ mod tests {
         assert_eq!(registry["address"].as_str().unwrap().parse::<Address>().unwrap(), KNOWN_REGISTRY.0);
         assert_eq!(KNOWN_REGISTRY.0, REGISTRY);
         let code = hex::decode(registry["implementationCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
-        assert_eq!(keccak256(code), REGISTRY_CODE);
+        assert_eq!(keccak256(code), IDENTITY_REGISTRY.code);
         assert!(KNOWN_REGISTRY.1.contains(&fixture["_source"]["chainId"].as_u64().unwrap()));
         // the test networks of this repository's deployments, and no local chain or mainnet
         assert_eq!(KNOWN_REGISTRY.1, [84532, 11155111, 421614, 97, 5042002]);
@@ -751,8 +779,8 @@ mod tests {
         assert_eq!(registry["address"].as_str().unwrap().parse::<Address>().unwrap(), KNOWN_REPUTATION);
         assert_eq!(KNOWN_REPUTATION, address!("8004B663056A597Dffe9eCcC1965A193B7388713"));
         let code = hex::decode(registry["implementationCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
-        assert_eq!(keccak256(code), REPUTATION_CODE);
-        assert_ne!(REPUTATION_CODE, REGISTRY_CODE);
+        assert_eq!(keccak256(code), REPUTATION_REGISTRY.code);
+        assert_ne!(REPUTATION_REGISTRY.code, IDENTITY_REGISTRY.code);
         // its first slot is the identity registry it asks who an agent's owner is
         let slot0 = registry["storage"][format!("0x{}", "0".repeat(64))].as_str().unwrap();
         assert_eq!(Address::from_word(slot0.parse::<B256>().unwrap()), KNOWN_REGISTRY.0);
