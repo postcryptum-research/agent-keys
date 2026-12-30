@@ -17828,18 +17828,20 @@ fn a_waiting_deposit_is_sent_again_only_where_it_serves() {
         w.paid(&cfg, &["--deposit", "300"], &["paid in:        300"]);
         assert_eq!(w.held(id), (500 + (n - 1) * 300, 0));
     }
-    w.set(&|t| t.price = 100);
-    // (the first 100 wait still, and are the ones sent)
-    let late = left_waiting("100");
-    w.set(&|t| t.price = 300);
-    w.paid(&cfg, &["--deposit", "300"], &["5000 through this channel so far"]);
+    w.set(&|t| t.price = 400);
+    let late = left_waiting("400");
+    w.set(&|t| t.price = 450);
+    w.paid(&cfg, &["--deposit", "450"], &["5150 through this channel so far"]);
     w.chain.send_from(FACILITATOR, Some(&w.escrow), late.deposit.unwrap());
-    assert!(late.channel == id && w.held(id) == (5_100, 0) && w.spent(&cfg, 5_100));
-    // the 100 are there and no voucher can name them: a new channel, not a voucher the chain refuses
+    assert!(late.channel == id && w.held(id) == (5_550, 0) && w.spent(&cfg, 5_650));
+    // a voucher names the sixteen largest, which are 5,250: one more request, and then a new channel, not
+    // a voucher the chain refuses
     w.set(&|t| t.price = 100);
+    w.paid(&cfg, &[], &["5250 through this channel so far"]);
+    assert_eq!(w.last().channel, id);
     w.refused_pay(&cfg, &[], "has 0 left, and this request costs 100: name what to pay in with --deposit, 100 or more");
     w.paid(&cfg, &["--deposit", "100"], &["100 through this channel so far"]);
-    assert!(w.last().channel != id && w.spent(&cfg, 5_200));
+    assert!(w.last().channel != id && w.spent(&cfg, 5_750));
 }
 
 /// An answer to a paid request is given out whatever is wrong around it
