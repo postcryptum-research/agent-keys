@@ -5,6 +5,7 @@ mod chain;
 mod channel;
 mod hybrid;
 use owner_core::kernel;
+use owner_core::review::RENEWS;
 mod keyfile;
 mod attestation;
 mod der;
@@ -1410,7 +1411,7 @@ enum OwnerCmd {
         sponsored: bool,
     },
     /// Take that validator off again (owner operation): no voucher given
-    /// before is good after it.
+    /// before is good until it is back (`add-vouchers`).
     RemoveVouchers {
         #[command(flatten)]
         agent: AgentArgs,
@@ -3111,7 +3112,7 @@ async fn run() -> Result<()> {
                 let placed = s.order_sell(venue, sell, buy, sell_amount, buy_amount, valid_for, sponsored).await?;
                 eprintln!("order digest:   {}", placed.digest);
                 eprintln!("not sent to any order book: the order is live once one has it");
-                eprintln!("charged to the token's budget now, filled or not: an order's charge is not given back, it returns when the budget period turns");
+                eprintln!("charged to the token's budget now, filled or not: an order's charge is not given back, {RENEWS}");
                 println!("{}", placed.json());
             }
             OrderCmd::Swap { agent, venue, sell, buy, sell_amount, buy_amount, fee, sponsored } => {
@@ -3120,7 +3121,7 @@ async fn run() -> Result<()> {
                 let buy_amount = buy_amount.parse::<U256>().context("--buy-amount")?;
                 let swapped = s.order_swap(venue, sell, buy, sell_amount, buy_amount, fee, sponsored).await?;
                 eprintln!("swapped:        tx {} (block {})", swapped.tx, swapped.block);
-                eprintln!("charged to the token's budget: the amount sold; the charge returns when the budget period turns");
+                eprintln!("charged to the token's budget: the amount sold; {RENEWS}");
                 println!("{}", swapped.json());
             }
             OrderCmd::Call { agent, venue, data, allowances, sponsored, nonce } => {
@@ -3129,7 +3130,7 @@ async fn run() -> Result<()> {
                 let called = s.order_call(venue, data, &allowances, sponsored, nonce).await?;
                 eprintln!("called:         tx {} (block {})", called.tx, called.block);
                 if !called.charged.is_zero() {
-                    eprintln!("charged to the token's budget: {} of {}; the charge returns when the budget period turns", called.charged, called.token);
+                    eprintln!("charged to the token's budget: {} of {}; {RENEWS}", called.charged, called.token);
                 }
                 println!("{}", called.json());
             }
@@ -3255,7 +3256,7 @@ async fn run() -> Result<()> {
                     eprintln!("dry run:        nothing registered, signed or sent");
                 } else {
                     eprintln!("attested:       transfer {} (spec {}); mint it on the destination with `gateway mint`", done["transferId"], done["transferSpecHash"].as_str().unwrap_or_default());
-                    eprintln!("charged to the token's budget: the amount and the fee cap; the charge returns when the budget period turns");
+                    eprintln!("charged to the token's budget: the amount and the fee cap; {RENEWS}");
                 }
                 println!("{done}");
             }

@@ -30,6 +30,7 @@ use crate::abi::{IErc20Allowance, IErc20Symbol, IGatewayMinter, IGatewayWallet, 
 use crate::agent::{VenueEntry, VenueKind};
 use crate::chain::{Session, VenueOnChain};
 use crate::kernel;
+use owner_core::review::RENEWS;
 
 /// Circle's Gateway API on the test networks. It takes no key.
 pub const TESTNET_API: &str = "https://gateway-api-testnet.circle.com";
@@ -448,7 +449,7 @@ impl Session {
         eprintln!("registered:     tx {} (block {}): {charged} of {} charged to the budget", inc.tx, inc.block, intent.source_token);
         out["registeredIn"] = json!(inc.tx.to_string());
         let booked = format!(
-            "the transfer is registered (tx {}) and {charged} of {} is charged to the budget until the period turns",
+            "the transfer is registered (tx {}) and {charged} of {} is charged to the budget ({RENEWS})",
             inc.tx, intent.source_token
         );
         if let Some(magic) = self.refused_by_account(digest, &signature).await? {
@@ -562,7 +563,7 @@ impl Session {
         }
         let head = self.provider.get_block_number().await?;
         if height < U256::from(head) {
-            bail!("the attestation expired at block {height} of this chain, which is at {head}: Circle's balance stays the account's, and the account's charge stays until the period turns");
+            bail!("the attestation expired at block {height} of this chain, which is at {head}: Circle's balance stays the account's, and the account's charge stays: {RENEWS}");
         }
         if m.isTransferSpecHashUsed(hash).call().await.context("reading the minter's record of the spec")? {
             bail!("the spec {hash} is minted already");
