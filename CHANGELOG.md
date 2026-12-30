@@ -63,6 +63,17 @@ Beside the audit:
   whose answers carry nothing of a request in their headers and which no
   proxy stands before.
 
+Of an automated review of everything since `v0.1.0-pre.5`:
+
+- `owner app`: four things the review of an operation showed or signed (#774).
+  A handover of the account's root to a contract that checks no owner's key is
+  refused; signed, it left the owner unable to act or to revoke the agent. An
+  unknown token under the signing domain of a token the build knows is refused:
+  the agent's x402 payments would have moved the known one, which the screen did
+  not name. A domain the build cannot place is in bold and warned of. The names
+  in an order's document stand in quotes, marked as unverified. And what becomes
+  of a venue's charge is said of a lifetime total too, which counts it for good.
+
 ### Changed
 
 - `agent-signer`: a command line the CLI does not take (a mistyped flag, a

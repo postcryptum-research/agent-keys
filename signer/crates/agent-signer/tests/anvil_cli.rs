@@ -18860,7 +18860,7 @@ fn a_cow_venues_document_reaches_the_owner_and_the_printed_order() {
     assert_eq!(sent["laptop"]["appData"], json!([APP_DATA_WITH_FEE]), "{sent}");
     // and showed what it says, having found it by the hash the mandate's venue pins
     assert_eq!(row(&shown, "Order data"), [format!("Order data: appData {APP_DATA_WITH_FEE_HASH}, the hash of the document that came with this request and says what follows")], "{shown}");
-    assert_eq!(row(&shown, "Application"), ["Application: agent-keys"], "{shown}");
+    assert_eq!(row(&shown, "Application"), [r#"Application: "agent-keys" (from the document, unverified)"#], "{shown}");
     assert_eq!(row(&shown, "Partner fee"), [format!("! Partner fee: {FEE_SAID}")], "{shown}");
     assert_eq!(row(&shown, "Calls around an order"), ["Calls around an order: none"], "{shown}");
     assert!(shown.contains("Trading on: CoW Swap (decoder") && shown.contains("verified in this build"), "{shown}");
@@ -18879,7 +18879,7 @@ fn a_cow_venues_document_reaches_the_owner_and_the_printed_order() {
     let order_data = |said: &str| -> Vec<String> { said.lines().map(str::trim).filter(|l| l.starts_with("order data")).map(str::to_string).collect() };
     assert_eq!(
         order_data(&checked),
-        [format!("order data      appData {APP_DATA_WITH_FEE_HASH}: application agent-keys; partner fee: {FEE_SAID}; calls around an order: none")],
+        [format!("order data      appData {APP_DATA_WITH_FEE_HASH}: application \"agent-keys\" (from the document, unverified); partner fee: {FEE_SAID}; calls around an order: none")],
         "{checked}"
     );
 

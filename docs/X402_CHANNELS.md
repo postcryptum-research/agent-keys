@@ -112,7 +112,7 @@ escrow or its collector: a deposit is an authorization of its own (EIP-3009).
 |---|---|
 | Channels at | the escrow, with the decoder this build knows by address and code |
 | **May pay** (bold, one for each seller) | the address, and that channels can pay it up to the token's whole budget |
-| A deposit is charged | its amount, when the agent registers it, and by when it is taken; the charge returns when budgets renew, and not when the money comes back |
+| A deposit is charged | its amount, when the agent registers it, and by when it is taken; the charge is not given back, also when the money comes back: a budget is whole again when it renews, and a total counts it for good |
 | Each request | is paid by a signature that charges nothing: together they are worth no more than the deposits charged |
 | **When this mandate ends** (bold) | or is revoked or paused, or its key is replaced: sellers can claim nothing more |
 | Money in channels | who holds it, and the longest wait for what no seller claimed |
@@ -164,7 +164,8 @@ under a mandate installed anew.
 vouchers already given still allow (`--amount` names another sum), and the same
 command after the channel's delay brings it. While it waits, the seller can
 still claim what it holds vouchers for. With the mandate gone, the owner does the
-same with `--as-owner`.
+same with `--as-owner`; an owner whose key is on a phone sees there how much is
+asked back, and from the channel with which seller.
 
 **The tokens come back and the budget does not.** Only the payer itself may
 finish a withdrawal, so the policy cannot make that call and measure what

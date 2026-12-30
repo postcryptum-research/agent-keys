@@ -145,7 +145,7 @@ fn a_mandate_for_jobs_is_shown_with_everyone_it_pays_or_trusts() {
     line(format!("! Judges the work: {}: a job opened under this mandate is paid on its word, or the money comes back", JUDGE.to_checksum(None)));
     line("A job ends: at most 7 days after it is opened; the money of a job nobody judged comes back after its end, when anyone asks the escrow for it".into());
     line(format!(
-        "A job is charged: its price in {} — USDC (verified in this build), when the agent pays it into the escrow; the charge is not given back, also when the money comes back, it returns when budgets renew",
+        "A job is charged: its price in {} — USDC (verified in this build), when the agent pays it into the escrow; the charge is not given back, also when the money comes back: a budget is whole again when it renews, and a total counts it for good",
         USD.to_checksum(None)
     ));
     line("What is asked: the agent writes what a job asks for, and nothing here reads it: a provider above can be paid for a job that asks for nothing".into());
@@ -185,7 +185,7 @@ fn a_refund_the_policy_measures_is_said_to_return() {
     assert!(matches!(r.verdict, Verdict::SignWithWarnings(_)), "{:?}", r.verdict);
     assert!(t.contains("venueReclaim (0x9278fcc9)"), "{t}");
     assert!(
-        t.contains("when the agent pays it into the escrow; when a job nobody judged has ended and the agent asks for its money, what comes back can be spent again; any other charge is not given back, it returns when budgets renew"),
+        t.contains("when the agent pays it into the escrow; when a job nobody judged has ended and the agent asks for its money, what comes back can be spent again; any other charge is not given back: a budget is whole again when it renews, and a total counts it for good"),
         "{t}"
     );
     assert!(with(WRITER).text().contains("the charge is not given back, also when the money comes back"));
