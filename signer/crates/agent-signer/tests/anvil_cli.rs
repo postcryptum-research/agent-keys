@@ -17332,7 +17332,7 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     let snapshot = chain.rpc("evm_snapshot", json!([]));
     let args = [vec!["--agent".to_string(), cfg.clone()], open(provider, evaluator, "360", "a report")[2..].to_vec()].concat();
     let out = chain.output_through(&node_a_block_behind(&chain), &["job", "open"].into_iter().chain(args.iter().map(String::as_str)).collect::<Vec<_>>());
-    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(r#""job": "2""#), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(r#""job":"2""#), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
     refused(&["job", "show", "0"], "has no job 0");
 
