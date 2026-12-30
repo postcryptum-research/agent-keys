@@ -16135,9 +16135,11 @@ fn node_with(chain: &Chain, other: impl Fn(&Value) -> Option<Value> + Send + 'st
 
 /// A node that stands a block behind for a while after an operation is in a block, as another
 /// machine behind one address does (#783). From the first receipt it gives after a transaction
-/// was sent through it, the first request of each kind (another receipt, each function asked) is answered as of the block before: no
-/// receipt, an unknown block, or for the latest state the one before. The second is answered as
-/// the chain answers.
+/// was sent through it, the first request of each kind (each function asked) is answered as of the
+/// block before: an unknown block, or for the latest state the one before. The second is answered
+/// as the chain answers. A receipt is withheld twice: the transaction is in a block before its hash
+/// is given, so the wait for it always has the receipt at its first question and asks again; the
+/// second one withheld is for the question after that.
 fn node_a_block_behind(chain: &Chain) -> String {
     let upstream = chain.url.clone();
     let seen: std::sync::Mutex<Option<std::collections::HashSet<String>>> = Default::default();
@@ -16147,7 +16149,13 @@ fn node_a_block_behind(chain: &Chain) -> String {
         let mut seen = seen.lock().unwrap();
         let method = request["method"].as_str().unwrap_or_default();
         let Some(kinds) = seen.as_mut() else {
-            sent.fetch_or(method == "eth_sendRawTransaction", Ordering::SeqCst);
+            if method == "eth_sendRawTransaction" {
+                sent.store(true, Ordering::SeqCst);
+                let answer = ask(request);
+                let receipt = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_getTransactionReceipt", "params": [answer["result"]]});
+                assert!((0..100).any(|_| !ask(&receipt)["result"].is_null() || { std::thread::sleep(std::time::Duration::from_millis(50)); false }), "{answer}");
+                return Some(json!({"result": answer["result"]}));
+            }
             if method == "eth_getTransactionReceipt" && sent.load(Ordering::SeqCst) {
                 let answer = ask(request);
                 if !answer["result"].is_null() {
@@ -16159,7 +16167,8 @@ fn node_a_block_behind(chain: &Chain) -> String {
         };
         let call = &request["params"][0];
         let kind = match method {
-            "eth_getTransactionReceipt" => method.to_string(),
+            "eth_getTransactionReceipt" if !kinds.contains(method) => method.to_string(),
+            "eth_getTransactionReceipt" => "a receipt after that".to_string(),
             "eth_call" => call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().chars().take(10).collect(),
             _ => return None,
         };
