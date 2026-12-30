@@ -746,9 +746,14 @@ pub fn execute_batch_calldata(calls: Vec<(Address, U256, Bytes)>) -> Bytes {
 }
 
 /// The calls inside `execute` calldata built by [`execute_calldata`] /
-/// [`execute_batch_calldata`]; `None` for anything else.
+/// [`execute_batch_calldata`]; `None` for anything else, a batch that goes on
+/// after a call that failed among it (`EXECTYPE_TRY`): what such a batch
+/// names need not have happened (#779).
 pub fn decode_execute(call_data: &[u8]) -> Option<Vec<(Address, U256, Bytes)>> {
     let exec = IKernel::executeCall::abi_decode(call_data).ok()?;
+    if exec.execMode.0[1..] != [0u8; 31] {
+        return None;
+    }
     match exec.execMode.0[0] {
         0x00 => {
             let raw = exec.executionCalldata;
@@ -1351,6 +1356,10 @@ mod tests {
         let calls = vec![(A, U256::ZERO, Bytes::from(vec![9])), (B, U256::from(1), Bytes::new())];
         assert_eq!(decode_execute(&execute_batch_calldata(calls.clone())), Some(calls));
         assert_eq!(decode_execute(&[0xde, 0xad]), None);
+        // the same batch in the mode that goes on after a failed call: what it names need not have happened
+        let mut tried = execute_batch_calldata(vec![(A, U256::ZERO, Bytes::new())]).to_vec();
+        tried[5] = 0x01;
+        assert_eq!(decode_execute(&tried), None);
     }
 
     #[test]

@@ -437,7 +437,7 @@ fn the_document_behind_the_hash_is_shown_with_its_fee() {
     let t = r.text();
     assert_eq!(r.verdict, Verdict::SignWithWarnings(vec![format!("the orders at CoW Swap pay a partner fee: {FEE_SAID}")]), "{t}");
     assert!(t.contains(&format!("Order data: appData {pinned}, the hash of the document that came with this request and says what follows")), "{t}");
-    assert!(t.contains("Application: agent-keys"), "{t}");
+    assert!(t.contains("Application: \"agent-keys\" (from the document, unverified)"), "{t}");
     assert!(t.contains(&format!("! Partner fee: {FEE_SAID}")), "{t}");
     assert!(t.contains("A fee is taken: from what an order gets above its own lowest price, never from that price"), "{t}");
     assert!(t.contains("Calls around an order: none"), "{t}");
@@ -448,7 +448,7 @@ fn the_document_behind_the_hash_is_shown_with_its_fee() {
     let r = open(app_data::hash(PLAIN), &[PLAIN]);
     let t = r.text();
     assert_eq!(r.verdict, Verdict::Sign, "{t}");
-    assert!(t.contains("Application: agent-keys") && t.contains("Partner fee: none") && t.contains("Calls around an order: none"), "{t}");
+    assert!(t.contains("Application: \"agent-keys\" (from the document, unverified)") && t.contains("Partner fee: none") && t.contains("Calls around an order: none"), "{t}");
     assert!(!t.contains("A fee is taken"), "{t}");
 }
 
@@ -630,4 +630,22 @@ fn the_documents_travel_in_the_laptops_hints() {
     let back = SignRequest::parse(&with.to_bytes(), NOW, 0).unwrap();
     assert_eq!(back.laptop.app_data, vec![WITH_FEE.to_string(), PLAIN.to_string()]);
     assert_eq!(SignRequest::parse(&plain.to_bytes(), NOW, 0).unwrap().laptop.app_data, Vec::<String>::new());
+}
+
+/// A document is the laptop's, and so are the names in it: they stand in
+/// quotes and are marked as unverified, so that none reads as a name this
+/// build vouches for, and one longer than any label is counted, not shown.
+#[test]
+fn a_documents_names_are_never_the_builds_own() {
+    let shown = |code: &str, environment: Option<&str>| {
+        let environment = environment.map(|e| format!(r#""environment":"{e}","#)).unwrap_or_default();
+        let document = format!(r#"{{"appCode":"{code}",{environment}"metadata":{{}},"version":"1.16.0"}}"#);
+        let t = open(app_data::hash(&document), &[&document]).text();
+        t.lines().find(|l| l.trim().starts_with("Application: ")).unwrap_or_else(|| panic!("{t}")).trim().to_string()
+    };
+    assert_eq!(shown("CoW Swap", Some("verified in this build")), r#"Application: "CoW Swap", environment "verified in this build" (from the document, unverified)"#);
+    let (longest, longer) = ("a".repeat(32), "a".repeat(33));
+    assert_eq!(shown(&longest, None), format!(r#"Application: "{longest}" (from the document, unverified)"#));
+    assert_eq!(shown(&longer, Some(&longer)), "Application: a name of 33 characters, not shown, environment a name of 33 characters, not shown (from the document, unverified)");
+    assert_eq!(shown("", None), "Application: a name of 0 characters, not shown (from the document, unverified)");
 }

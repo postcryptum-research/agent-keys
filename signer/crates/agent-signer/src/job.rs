@@ -20,20 +20,21 @@
 //! account or anybody else asks for brings back the tokens alone.
 
 use alloy::primitives::{Address, Bytes, B256, U256};
-use alloy::providers::Provider;
 use alloy::sol_types::{SolCall, SolEvent};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
 use crate::abi::{IAgentPolicyRefunds, IErc20Allowance, IJobEscrow, IJobEscrowDecoder, IVenueDecoder};
 use crate::agent::{Payees, VenueEntry, VenueKind};
-use crate::chain::{allowance_legs, Included, Session, VenueOnChain};
+use crate::chain::{allowance_legs, answer, Included, Session, VenueOnChain};
 use crate::kernel;
 use crate::order::not_made;
 
 /// The escrow opens a job only where it ends later than this from the block
 /// it is opened in (`JobEscrowDecoder.SHORTEST_LIFE`).
 const SHORTEST_LIFE_SECS: u64 = 300;
+/// The time an operation is given to land in a block, beside that.
+const LANDS_WITHIN_SECS: u64 = 60;
 /// A job's states, as the escrow numbers them.
 const STATES: [&str; 6] = ["open", "funded", "submitted", "completed", "rejected", "expired"];
 const OPEN: u8 = 0;
@@ -122,7 +123,7 @@ impl Session {
     }
 
     /// Whether `policy.allow` has this function of this contract.
-    fn allows(&self, target: Address, function: [u8; 4]) -> bool {
+    pub(crate) fn allows(&self, target: Address, function: [u8; 4]) -> bool {
         let named = |selector: &str| hex::decode(selector.trim_start_matches("0x")).is_ok_and(|s| s == function);
         self.cfg.policy.allow.iter().any(|a| a.target == target && named(&a.selector))
     }
@@ -134,11 +135,7 @@ impl Session {
 
     /// The first event of its kind that `place` emitted in an operation's transaction and that is `ours`.
     pub(crate) async fn said_at<E: SolEvent>(&self, place: Address, inc: &Included, ours: impl Fn(&E) -> bool) -> Result<Option<E>> {
-        let receipt = self
-            .provider
-            .get_transaction_receipt(inc.tx)
-            .await?
-            .with_context(|| format!("the operation is in the transaction {} and the RPC has no receipt of it", inc.tx))?;
+        let receipt = self.receipt_of(inc.tx).await?;
         Ok(receipt
             .inner
             .logs()
@@ -163,9 +160,10 @@ impl Session {
         if a.evaluator == a.provider || a.evaluator == self.account {
             bail!("{} would judge its own job: the evaluator is neither the provider nor this account. Nothing was sent", a.evaluator);
         }
-        if u64::from(a.valid_for) <= SHORTEST_LIFE_SECS || a.valid_for > v.max_life {
+        let shortest = SHORTEST_LIFE_SECS.saturating_add(LANDS_WITHIN_SECS);
+        if u64::from(a.valid_for) < shortest || a.valid_for > v.max_life {
             bail!(
-                "--valid-for {} s: the escrow opens a job that ends more than {SHORTEST_LIFE_SECS} s ahead, and under this mandate a job may run at most {} s (`maxLife`). Nothing was sent",
+                "--valid-for {} s: the escrow opens a job that ends more than {SHORTEST_LIFE_SECS} s after the block it is opened in, so {shortest} s is the least here, and under this mandate a job may run at most {} s (`maxLife`). Nothing was sent",
                 a.valid_for,
                 v.max_life
             );
@@ -202,20 +200,29 @@ impl Session {
         }))
     }
 
-    /// The escrow's token, where this mandate can pay a job in it: a token it
-    /// limits, without a payee list, that the agent may approve.
-    async fn job_token(&self, v: &VenueEntry) -> Result<Address> {
+    /// The token a venue of jobs or of channels is paid in, where this mandate
+    /// can pay in it: a token it limits, without a payee list.
+    pub(crate) async fn token_paid_in(&self, v: &VenueEntry) -> Result<Address> {
+        // the channels' decoder answers the same `token()`
         let token = IJobEscrowDecoder::new(v.decoder, self.provider.clone())
             .token()
             .call()
             .await
             .with_context(|| format!("reading token() of the venue decoder {}", v.decoder))?;
+        let what = if v.kind == VenueKind::Jobs { "jobs" } else { "channels" };
         let Some(entry) = self.cfg.policy.tokens.iter().find(|t| t.token == token) else {
-            bail!("jobs at this escrow are paid in {token}, and the mandate sets no limit for it (`policy.tokens`), so it can fund none: the owner adds it and rotates");
+            bail!("{what} at this escrow are paid in {token}, and the mandate sets no limit for it (`policy.tokens`), so it can fund none: the owner adds it and rotates");
         };
         if matches!(entry.payees, Some(Payees::Only(_))) {
-            bail!("jobs at this escrow are paid in {token}, which this mandate pays to a list alone (`payees`), and a venue takes no such token: the owner gives jobs a permission of their own, with \"payees\": \"none\"");
+            bail!("{what} at this escrow are paid in {token}, which this mandate pays to a list alone (`payees`), and a venue takes no such token: the owner gives {what} a permission of their own, with \"payees\": \"none\"");
         }
+        Ok(token)
+    }
+
+    /// The escrow's token, where this mandate can pay a job in it
+    /// ([`Session::token_paid_in`]) and the agent may approve it.
+    pub(crate) async fn job_token(&self, v: &VenueEntry) -> Result<Address> {
+        let token = self.token_paid_in(v).await?;
         if !self.allows(token, APPROVE) {
             bail!("a job is funded through an allowance the agent gives for one operation, and `policy.allow` has no entry {{\"target\": \"{token}\", \"selector\": \"0x{}\"}}: the owner adds it and rotates", hex::encode(APPROVE));
         }
@@ -320,13 +327,15 @@ impl Session {
             .call()
             .await
             .with_context(|| format!("asking the venue decoder {} how a job is refunded", v.decoder))?;
-        let charged = IAgentPolicyRefunds::new(policy, self.provider.clone())
-            .venuePaid(self.account, permission, on.place, asked.token, asked.name)
-            .call()
-            .await
-            .context("reading what the mandate paid for the job")?
-            .sum;
-        let kept = if charged == 0 {
+        // a policy from before refunds (#674) keeps no such record and returns nothing to a budget
+        let paid = answer(
+            IAgentPolicyRefunds::new(policy, self.provider.clone()).venuePaid(self.account, permission, on.place, asked.token, asked.name).call().await,
+        )
+        .context("reading what the mandate paid for the job")?;
+        let charged = paid.as_ref().map(|paid| paid.sum).unwrap_or_default();
+        let kept = if paid.is_none() {
+            Some("the policy this mandate is installed on is from before refunds and keeps no record of what a job was paid")
+        } else if charged == 0 {
             Some("this mandate paid nothing for the job")
         } else if !self.allows(policy, VENUE_RECLAIM) {
             Some(NO_RECLAIM)

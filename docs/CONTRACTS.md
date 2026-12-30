@@ -2479,7 +2479,7 @@ return the whole budget to the client.
   `test_job_aRefundOfLessThanWasApproved`). It can be spent again, on another
   job too. A refund the account asked for itself, one somebody else asked for
   first and one that came with an evaluator's rejection return the tokens, and
-  their charge stays until the period turns
+  their charge stays: in the budget until its period turns, in a total for good
   (`test_job_aRefundIsTokensAndNotBudget`,
   `test_job_aRefundThePolicyDidNotAskForStaysCharged`).
 - **The escrow can change.** It is an upgradeable proxy, and its admin can
@@ -2569,7 +2569,8 @@ path.
   budget before (`test_channel_aVoucherIsHeldToTheCharge`).
 - **What came back stays spent.** Only the payer may finish a withdrawal, so the
   policy cannot make that call and measure it. A withdrawal, a seller's refund
-  and a deposit never taken return no charge until the period turns
+  and a deposit never taken return no charge: the budget is whole again when its
+  period turns, and a total counts the deposit for good
   (`test_channel_theAgentWithdraws`,
   `test_channel_theRecordOfADepositIsNotGivenBack`).
 - **A revoke stops the vouchers already given**, which is the owner's protection

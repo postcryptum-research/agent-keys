@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 
 use crate::abi::{IAgentPolicyX402, IEip3009Token, IErc1271, IKernel, X402Events};
 use crate::agent::{open_signer, Role};
-use crate::chain::{ask_again, Session, ASK_AGAIN, ASK_EVERY};
+use crate::chain::{answer, ask_again, Session, ASK_AGAIN, ASK_EVERY};
 use crate::kernel;
 use crate::offer_receipt::{self, Offer, Receipt};
 
@@ -72,6 +72,10 @@ pub struct Authorization {
     pub nonce: B256,
 }
 
+/// The options and the signed offers of one `402` this client reads: each
+/// option is compared with each offer, in no request's timeout (#781).
+const MAX_LISTED: usize = 64;
+
 /// The request `x402 fetch` and `pay_x402` send, the same way twice: first to
 /// learn the price, then with the payment (#488).
 pub struct Request {
@@ -99,10 +103,33 @@ impl Request {
                 _ => bail!("the method {m:?} is not one of GET, POST, PUT, PATCH and DELETE; nothing was fetched"),
             },
         };
+        // the HTTP client sends them with the first request and leaves them out of the URL that answered,
+        // where the payment goes: charged, and refused. The refusal does not repeat them
+        if reqwest::Url::parse(url).is_ok_and(|u| !u.username().is_empty() || u.password().is_some()) {
+            bail!("the URL carries a user or a password, which the paid request would not: name it without them; nothing was fetched");
+        }
         if let Some(body) = &body {
             serde_json::from_str::<Value>(body).context("the body is sent as application/json and must be JSON; nothing was fetched")?;
         }
         Ok(Self { url: url.to_string(), method, body })
+    }
+
+    /// The client of the first request, which follows redirects. One other than
+    /// a GET stops at a 301, 302 or 303: a client sends such a one on as a GET
+    /// without its body, and the price would be that GET's (#781).
+    pub fn client(&self, timeout: std::time::Duration) -> Result<reqwest::Client> {
+        let get = self.method == reqwest::Method::GET;
+        let follow = reqwest::redirect::Policy::custom(move |to| match to.status().as_u16() {
+            301..=303 if !get => to.stop(),
+            _ => reqwest::redirect::Policy::default().redirect(to),
+        });
+        reqwest::Client::builder().timeout(timeout).redirect(follow).build().context("building the HTTP client")
+    }
+
+    /// Whether the URL that answered is another than the one asked. A
+    /// fragment is no part of a request.
+    fn redirected(&self, answered: &reqwest::Url) -> bool {
+        redirected(&self.url, answered.as_str())
     }
 
     /// The request to `url`: the one named, or, for the paid one, the one that asked the price.
@@ -113,6 +140,17 @@ impl Request {
             None => asked,
         }
     }
+}
+
+/// Whether `answered` is another URL than `asked`, a fragment aside.
+fn redirected(asked: &str, answered: &str) -> bool {
+    let bare = |url: &str| {
+        reqwest::Url::parse(url).map(|mut u| {
+            u.set_fragment(None);
+            u
+        })
+    };
+    !matches!((bare(asked), bare(answered)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// What an option the account can pay asks: the token, the payee, the amount.
@@ -167,7 +205,7 @@ impl Quote {
             let beside = if self.offered { "; a payment offer came beside the answer, which is never paid" } else { "" };
             return vec![format!("{:<16}{asked} answered {}: no price is asked{beside}", "quote:", self.status)];
         };
-        let at = if reqwest::Url::parse(&self.url).ok().is_some_and(|u| u.as_str() == answered) { String::new() } else { format!(" at {answered}, where it redirected") };
+        let at = if !redirected(&self.url, answered) { String::new() } else { format!(" at {answered}, where it redirected") };
         let mut out = vec![format!("{:<16}{asked} answered 402{at}: {} payment option(s)", "quote:", self.options.len())];
         for (i, o) in self.options.iter().enumerate() {
             let label = format!("option {i}:");
@@ -267,6 +305,9 @@ pub struct Paid {
     /// who signed it. Statements of the seller's: neither moves anything.
     pub signed_offer: Option<Offer>,
     pub receipt: Option<Receipt>,
+    /// Why this payment's line is not in the record, where one was asked for
+    /// and could not be written (#781).
+    pub not_recorded: Option<String>,
 }
 
 impl Paid {
@@ -382,6 +423,9 @@ pub enum Kept {
     Settled,
     /// The chain's time has not passed its `validBefore`: it may yet settle.
     NotExpired,
+    /// The token does not say whether it was used, and the policy, which asks
+    /// it the same, returns nothing.
+    Silent,
 }
 
 /// What a reclaim returned to the budget, and what it found and left (#405).
@@ -393,6 +437,11 @@ pub struct Reclaim {
     pub blocks: (u64, u64),
     /// The latest block's time: the contract judges expiry by it.
     pub chain_time: u64,
+    /// The transactions of the account's failed operations whose calls could
+    /// not be read, and why the search for such operations ended early, where
+    /// it did: what one of them registered is booked, and is not found here.
+    pub unread: Vec<B256>,
+    pub cut_short: Option<String>,
 }
 
 pub(crate) fn now() -> u64 {
@@ -521,6 +570,25 @@ pub(crate) fn said(sent: &Value) -> String {
     }
 }
 
+/// A server's JSON on a line that a program reads back as JSON: the same
+/// value, with every character a terminal or a reader of lines would act on
+/// as its JSON escape. JSON itself escapes only those below 0x20 (#781).
+pub fn json_line(sent: &Value) -> String {
+    let mut line = String::new();
+    for c in sent.to_string().chars() {
+        // printed as itself by `escape_debug`, which escapes what is not to be printed; a quote and a
+        // backslash are JSON's own here
+        if c == '"' || c == '\\' || c == '\'' || c.escape_debug().eq([c]) {
+            line.push(c);
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                line.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    line
+}
+
 /// The EIP-712 domain separator of `name`, `version`, `chain_id` and
 /// `verifying_contract`, as EIP-3009 tokens define it.
 pub(crate) fn eip712_domain(name: &str, version: &str, chain_id: u64, verifying_contract: Address) -> B256 {
@@ -536,7 +604,8 @@ pub(crate) fn eip712_domain(name: &str, version: &str, chain_id: u64, verifying_
 
 /// The file a payment's record is appended to (`--record`), opened before
 /// anything is registered: created where it is not there, for its owner
-/// alone, since it lists what someone bought and from whom.
+/// alone, since it lists what someone bought and from whom. A last line that
+/// was not written whole is ended first, so that the next one stands alone.
 pub(crate) fn open_record(path: &Path) -> Result<(std::fs::File, PathBuf)> {
     let mut options = std::fs::OpenOptions::new();
     options.append(true).create(true);
@@ -545,7 +614,24 @@ pub(crate) fn open_record(path: &Path) -> Result<(std::fs::File, PathBuf)> {
     let file = options
         .open(path)
         .with_context(|| format!("the record {} cannot be opened to append to; nothing was registered or signed", path.display()))?;
+    if cut_line(path) {
+        (&file).write_all(b"\n").with_context(|| format!("the record {} cannot be written to; nothing was registered or signed", path.display()))?;
+    }
     Ok((file, path.to_path_buf()))
+}
+
+/// Whether the file at `path` ends inside a line. What is no regular file, or
+/// cannot be read, is not judged.
+fn cut_line(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let last = || -> std::io::Result<u8> {
+        let mut file = std::fs::File::open(path)?;
+        file.seek(SeekFrom::End(-1))?;
+        let mut last = [0u8];
+        file.read_exact(&mut last)?;
+        Ok(last[0])
+    };
+    path.is_file() && last().is_ok_and(|byte| byte != b'\n')
 }
 
 /// x402's `payment-identifier` extension, as a server's `extensions` names it.
@@ -582,7 +668,7 @@ pub(crate) fn answered_extensions(required: &Value) -> (Option<Value>, Option<St
     let id = fresh_payment_id();
     let Some(answered) = with_payment_id(extensions, &id) else { return (Some(extensions.clone()), None) };
     if let Some(theirs) = extensions.pointer("/payment-identifier/info/id") {
-        eprintln!("x402:           the server's payment-identifier came with an id of its own ({theirs}): this payment carries the client's");
+        eprintln!("x402:           the server's payment-identifier came with an id of its own ({}): this payment carries the client's", said(theirs));
     }
     eprintln!("payment id:     {id}");
     (Some(answered), Some(id))
@@ -614,8 +700,16 @@ impl Session {
         if first.status().as_u16() != 402 {
             let status = first.status().as_u16();
             let offered = first.headers().contains_key("PAYMENT-REQUIRED");
+            if request.method != reqwest::Method::GET && matches!(status, 301..=303) {
+                let to = first.headers().get(reqwest::header::LOCATION).map_or("no Location".to_string(), |l| format!("{:?}", String::from_utf8_lossy(l.as_bytes())));
+                eprintln!("redirected:     {status} to {to}, not followed: a {} would go on as a GET without its body", request.method);
+            }
             let (body, body_cut) = body(first, body_cap).await.with_context(|| asked.clone())?;
             return Ok(Asked::Answer { status, body, body_cut, offered });
+        }
+        // a payment goes to the server that asked its price: said before anything of the answer is judged
+        if request.redirected(&answered) {
+            eprintln!("x402:           the price was asked at {answered}, where {} redirected: the payment goes there", request.url);
         }
         // v2 carries the requirements in a header; v1 servers in the body.
         let required = match header_json(&first, "PAYMENT-REQUIRED")? {
@@ -630,6 +724,14 @@ impl Session {
         }
         let network = format!("eip155:{}", self.dep.chain_id);
         let accepts = required.get("accepts").and_then(Value::as_array).context("402 without `accepts`")?;
+        let offers = offer_receipt::offers(&required);
+        if accepts.len() > MAX_LISTED || offers.len() > MAX_LISTED {
+            bail!(
+                "the 402 lists {} options and {} signed offers, and this client reads at most {MAX_LISTED} of each; nothing was registered or signed",
+                accepts.len(),
+                offers.len()
+            );
+        }
         // each option's terms, or why the account cannot pay it within the caller's limits
         let payees = self.cfg.payees()?;
         // each token's cap per operation, as the config gives it (C2)
@@ -651,20 +753,13 @@ impl Session {
             })
             .collect();
         // The seller's signed offers (x402's `offer-receipt`, #665): each option's own, found by
-        // its signed terms. An option whose own offer has ended is passed over: the server may
-        // refuse a payment of it, and the amount would stay booked for nothing
-        let offers = offer_receipt::offers(&required);
-        let signed: Vec<Option<Offer>> = accepts.iter().map(|a| offer_receipt::offer_for(offers, a, answered.as_str())).collect();
+        // its signed terms. An option whose own offer has ended is passed over
         let at = now();
+        let signed: Vec<Option<Offer>> = accepts.iter().map(|a| offer_receipt::offer_for(offers, a, answered.as_str(), at)).collect();
         let judged: Vec<Result<Terms, String>> = judged
             .into_iter()
             .zip(&signed)
-            .map(|(terms, offer)| match offer {
-                Some(o) if terms.is_ok() && o.ended(at) => {
-                    Err(format!("its signed offer ended at {} ({} s ago)", o.valid_until, at.saturating_sub(o.valid_until)))
-                }
-                _ => terms,
-            })
+            .map(|(terms, offer)| terms.and_then(|t| offer.as_ref().and_then(|o| o.over(at)).map_or(Ok(t), Err)))
             .collect();
         Ok(Asked::Price { answered, required, judged, signed })
     }
@@ -729,13 +824,10 @@ impl Session {
         let (answered, required, judged, signed) = match self.x402_ask(http, body_cap, request, within).await? {
             // an offer beside an answer that is not a 402 is named, never paid (C5)
             Asked::Answer { status, body, body_cut, offered } => {
-                return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, option: None, registered: None, at_token: None, offered, payment_id: None, signed_offer: None, receipt: None });
+                return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, option: None, registered: None, at_token: None, offered, payment_id: None, signed_offer: None, receipt: None, not_recorded: None });
             }
             Asked::Price { answered, required, judged, signed } => (answered, required, judged, signed),
         };
-        if reqwest::Url::parse(&request.url).ok().as_ref() != Some(&answered) {
-            eprintln!("x402:           the price was asked at {answered}, where {} redirected: the payment goes there", request.url);
-        }
         let accepts = required.get("accepts").and_then(Value::as_array).context("402 without `accepts`")?;
         let offers = offer_receipt::offers(&required);
         let chosen = match option {
@@ -794,7 +886,8 @@ impl Session {
         }
         if timeout < MIN_LIFETIME_SECS {
             eprintln!(
-                "x402:           the option's maxTimeoutSeconds is {allowed}: the authorization lives {MIN_LIFETIME_SECS} s, the least this CLI signs, since its registration goes first"
+                "x402:           the option's maxTimeoutSeconds is {}: the authorization lives {MIN_LIFETIME_SECS} s, the least this CLI signs, since its registration goes first",
+                said(&allowed)
             );
         }
         // The token and the policy go by the chain's clock, a facilitator by its own: where this
@@ -817,7 +910,7 @@ impl Session {
         };
         eprintln!("x402:           pay {value} of {token} to {to}, valid until {}", auth.valid_before);
 
-        // the record is opened before anything is registered: no payment is made where its record cannot be written (#665)
+        // the record is opened before anything is registered: no payment is made where its record cannot be opened (#665)
         let mut record = record.map(open_record).transpose()?;
 
         // 1. register — the mandate judges it like any other operation
@@ -851,22 +944,20 @@ impl Session {
             "registration": {"tx": inc.tx.to_string(), "block": inc.block},
             "signedOffer": signed_offer.as_ref().map(Offer::json),
         });
-        let outcome = self.x402_pay(request, paid_http, body_cap, &answered, &required, &accepted, chosen, auth, inc, signed_offer).await;
-        match &outcome {
-            Ok(paid) => {
-                line["status"] = json!(paid.status);
-                line["settlement"] = json!(paid.settlement);
-                line["usedAtToken"] = json!(paid.at_token);
-                line["paymentId"] = json!(paid.payment_id);
-                line["receipt"] = json!(paid.receipt.as_ref().map(Receipt::json));
-            }
+        let mut outcome = self.x402_pay(request, paid_http, body_cap, &answered, &required, &accepted, chosen, auth, inc, signed_offer, &mut line).await;
+        if let Err(e) = &outcome {
             // the error's text can name the node's URL, and a record's lines are handed on (#680)
-            Err(e) => line["error"] = json!(crate::chain::redact(&self.secrets, &format!("{e:#}"))),
+            line["error"] = json!(crate::chain::redact(&self.secrets, &format!("{e:#}")));
         }
         if let Some((file, path)) = &mut record {
             // one write of the whole line, so that two commands appending to one file do not mix theirs
             if let Err(e) = file.write_all(format!("{line}\n").as_bytes()) {
-                eprintln!("record:         {} could not be written ({e}); its line: {line}", path.display());
+                eprintln!("record:         {} could not be written ({e}); its line: {}", path.display(), json_line(&line));
+                let why = format!("the record could not be written ({e}): this payment has no line there");
+                outcome = match outcome {
+                    Ok(paid) => Ok(Paid { not_recorded: Some(why), ..paid }),
+                    Err(failed) => Err(failed.context(why)),
+                };
             }
         }
         outcome
@@ -875,7 +966,8 @@ impl Session {
     /// The rest of a payment once its authorization is registered: sign,
     /// send the request again with the payment, read the answer and ask the
     /// token. Apart from `x402_fetch` so that the record gets its line
-    /// whether this ends in a payment or in an error.
+    /// whether this ends in a payment or in an error: each field of `line` is
+    /// filled as it becomes known (#781).
     #[allow(clippy::too_many_arguments)]
     async fn x402_pay(
         &self,
@@ -889,6 +981,7 @@ impl Session {
         auth: Authorization,
         inc: crate::chain::Included,
         signed_offer: Option<Offer>,
+        line: &mut Value,
     ) -> Result<Paid> {
         let asked = format!("{} {answered}", request.method);
         let (to, value) = (auth.to, auth.value);
@@ -920,6 +1013,7 @@ impl Session {
         // what the server announced goes back as it came (x402 v2, section 5.1.2). One thing is
         // added, where the server asked for it: this payment's id in a `payment-identifier` (#667)
         let (extensions, payment_id) = answered_extensions(required);
+        line["paymentId"] = json!(payment_id);
         if let Some(extensions) = extensions {
             payload["extensions"] = extensions;
         }
@@ -935,16 +1029,18 @@ impl Session {
         // the same request again, its method and body as before: only the payment is added
         let resp = request.send(paid_http, answered.as_str()).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
         let status = resp.status().as_u16();
+        line["status"] = json!(status);
         if resp.status().is_redirection() {
             let to = resp.headers().get(reqwest::header::LOCATION).map(|l| l.to_str().unwrap_or("a Location that is not text"));
             eprintln!("redirected:     {status} to {}, not followed: the payment was sent to {answered} alone", to.unwrap_or("no Location"));
         }
         // a header that does not decode is no settlement: the error says what is registered (#417)
         let settlement = header_json(&resp, "PAYMENT-RESPONSE").with_context(paying)?;
+        line["settlement"] = json!(settlement);
         if status == 402 {
             // refused: the server says why in a fresh PAYMENT-REQUIRED
-            if let Some(why) = header_json(&resp, "PAYMENT-REQUIRED")?.as_ref().and_then(|v| v.get("error")) {
-                eprintln!("refused:        {why}");
+            if let Some(why) = header_json(&resp, "PAYMENT-REQUIRED").with_context(paying)?.as_ref().and_then(|v| v.get("error")) {
+                eprintln!("refused:        {}", json_line(why));
             }
         }
         let (body, body_cut) = body(resp, body_cap).await.with_context(paying)?;
@@ -965,6 +1061,7 @@ impl Session {
                 }
             }
         }
+        line["usedAtToken"] = json!(at_token);
         // the seller's signed receipt, where the settlement carries one (#665): read against this payment
         let network = format!("eip155:{}", self.dep.chain_id);
         let payment = offer_receipt::Payment { payee: auth.to, payer: self.account, network: &network, asked: answered.as_str(), offer: signed_offer.as_ref(), now: now() };
@@ -972,6 +1069,7 @@ impl Session {
         if let Some(receipt) = &receipt {
             eprintln!("receipt:        {}", receipt.line());
         }
+        line["receipt"] = json!(receipt.as_ref().map(Receipt::json));
         Ok(Paid {
             status,
             body,
@@ -985,6 +1083,7 @@ impl Session {
             payment_id,
             signed_offer,
             receipt,
+            not_recorded: None,
         })
     }
 
@@ -1081,8 +1180,14 @@ impl Session {
         }
         // and those no event announces: of the account's operations that failed in execution. Another
         // permission's has no record under this one, and is passed over below as its events are
-        let (unannounced, unread, _) =
-            if self.policy_announces_in_execution(policy).await? { self.x402_unannounced(policy, start, latest).await? } else { (vec![], vec![], None) };
+        // A search that ends early returns what the events show all the same, and is said (#781)
+        let (unannounced, unread, cut_short) = match self.policy_announces_in_execution(policy).await? {
+            true => match self.x402_unannounced(policy, start, latest).await {
+                Ok((found, unread, _)) => (found, unread, None),
+                Err(e) => (vec![], vec![], Some(crate::chain::redact(&self.secrets, &format!("{e:#}")))),
+            },
+            false => (vec![], vec![], None),
+        };
         if !unread.is_empty() {
             eprintln!("reclaim:        {}", crate::payments::unread_line(&unread));
         }
@@ -1111,13 +1216,16 @@ impl Session {
                 if out.len() < 32 || U256::from_be_slice(&out[..32]).is_zero() {
                     continue;
                 }
-                let settled = IEip3009Token::new(auth.token, self.provider.clone())
-                    .authorizationState(self.account, auth.nonce)
-                    .call()
-                    .await?;
-                if settled {
-                    kept.push((auth, Kept::Settled));
-                    continue;
+                match self.used_at_token(auth.token, auth.nonce).await? {
+                    Some(false) => {}
+                    Some(true) => {
+                        kept.push((auth, Kept::Settled));
+                        continue;
+                    }
+                    None => {
+                        kept.push((auth, Kept::Silent));
+                        continue;
+                    }
                 }
                 if auth.valid_before > U256::from(ts) {
                     kept.push((auth, Kept::NotExpired)); // still live: it may yet settle
@@ -1137,7 +1245,14 @@ impl Session {
                 done.push((auth, inc.tx));
             }
         }
-        Ok(Reclaim { done, kept, blocks: (start, latest), chain_time: ts })
+        Ok(Reclaim { done, kept, blocks: (start, latest), chain_time: ts, unread, cut_short })
+    }
+
+    /// Whether `token` shows the account's authorization `nonce` as used, or
+    /// cancelled; `None` where it has no answer to that question.
+    pub(crate) async fn used_at_token(&self, token: Address, nonce: B256) -> Result<Option<bool>> {
+        answer(IEip3009Token::new(token, self.provider.clone()).authorizationState(self.account, nonce).call().await)
+            .with_context(|| format!("asking the token {token} whether the authorization {nonce} was used"))
     }
 }
 
@@ -1256,6 +1371,11 @@ mod tests {
         }
         assert_eq!(said(&json!("a \"b\"")), r#""a \"b\"""#);
         assert_eq!((said(&json!(2)), said(&json!(true)), said(&json!(1.5))), ("2".to_string(), "true".to_string(), "1.5".to_string()));
+        // on a line a program reads as JSON: the same value, and nothing on it that ends or turns a line (#781)
+        let odd = json!({"why": "a \"b\" \\ 'c' \u{2028}\u{202e}\u{9b}\u{7f}\u{1f}\u{feff} \u{e9}\u{4e2d}\u{1f600}\u{e0001}"});
+        let line = json_line(&odd);
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), odd, "{line}");
+        assert_eq!(line, r#"{"why":"a \"b\" \\ 'c' \u2028\u202e\u009b\u007f\u001f\ufeff é中😀\udb40\udc01"}"#);
     }
 
     /// The account pays the `exact` scheme and no other: an option that differs from a payable one
@@ -1398,7 +1518,7 @@ mod tests {
             offered: false,
             payment_id: None,
             signed_offer: None,
-            receipt: None,
+            receipt: None, not_recorded: None,
         }
     }
 

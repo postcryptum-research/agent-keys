@@ -71,6 +71,10 @@ const MAX_WRONG_TOKENS: u32 = 20;
 /// them, so they get their own, larger cap: a host on the network cannot
 /// close the session by sending twenty of them.
 const MAX_UNAUTHENTICATED: u32 = 200;
+/// Answers being written at one time, each on a thread of its own. The server
+/// writes an answer when the ones before it on its connection are read, so a
+/// client that asks and never reads would leave threads without end (#785).
+const MAX_ANSWERING: usize = 200;
 /// A sign response is well under 4 KiB (§3.3); an enrollment answer carries
 /// an attestation chain of a few certificates, so the cap is 64 KiB.
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
@@ -510,7 +514,12 @@ fn lan_session<T>(
     // one thread and nothing else, and the phone is served meanwhile (#178).
     let (read, bodies) = std::sync::mpsc::channel::<Answer>();
     let mut reading = 0u32;
+    // each answer being written holds one of these
+    let answering = std::sync::Arc::new(());
     loop {
+        if std::sync::Arc::strong_count(&answering) > MAX_ANSWERING {
+            return Err(SessionError::Backend("too many requests whose answers nobody reads; session closed".into()));
+        }
         let Some(left) = remaining() else {
             return Err(SessionError::Backend(match opts.phone_host {
                 Some(_) => no_answer_over_a_link(opts.timeout, host, local),
@@ -528,7 +537,7 @@ fn lan_session<T>(
                     continue;
                 };
                 if !eq_ct(req.url().as_bytes(), path.as_bytes()) {
-                    respond_apart(req, tiny_http::Response::empty(404));
+                    respond_apart(req, tiny_http::Response::empty(404), &answering);
                     strike(&mut strikes)?;
                     continue;
                 }
@@ -536,7 +545,7 @@ fn lan_session<T>(
                     tiny_http::Method::Get => {
                         let r = tiny_http::Response::from_data(request.to_vec())
                             .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").expect("header"));
-                        respond_apart(req, r);
+                        respond_apart(req, r, &answering);
                     }
                     tiny_http::Method::Post => {
                         // an answer still being read has not shown this session's secret: it is
@@ -552,7 +561,7 @@ fn lan_session<T>(
                         read_body(req, mac, read.clone());
                     }
                     _ => {
-                        respond_apart(req, tiny_http::Response::empty(405));
+                        respond_apart(req, tiny_http::Response::empty(405), &answering);
                     }
                 }
                 continue;
@@ -561,7 +570,7 @@ fn lan_session<T>(
         let body = match body {
             Ok(b) => b,
             Err(why) => {
-                respond_apart(req, tiny_http::Response::from_string(why).with_status_code(400));
+                respond_apart(req, tiny_http::Response::from_string(why).with_status_code(400), &answering);
                 strike(&mut strikes)?;
                 continue;
             }
@@ -569,7 +578,7 @@ fn lan_session<T>(
         // not from the device that scanned the QR: whatever it says, it is not the phone's answer
         if !mac.is_some_and(|m| verify_answer_mac(&secret, &body, &m)) {
             eprintln!("an answer without this session's secret was ignored (not the phone that scanned the QR); still waiting for the phone");
-            let _ = req.respond(tiny_http::Response::from_string("no valid MAC for this session").with_status_code(401));
+            respond_apart(req, tiny_http::Response::from_string("no valid MAC for this session").with_status_code(401), &answering);
             unauthenticated = unauthenticated.saturating_add(1);
             if unauthenticated >= MAX_UNAUTHENTICATED {
                 return Err(SessionError::Backend("too many answers without this session's secret; session closed".into()));
@@ -594,7 +603,7 @@ fn lan_session<T>(
             }
             Err(Rejection::Wait(e)) => {
                 eprintln!("an answer was rejected ({e}); still waiting for the phone");
-                let _ = req.respond(tiny_http::Response::from_string(e.to_string()).with_status_code(400));
+                respond_apart(req, tiny_http::Response::from_string(e.to_string()).with_status_code(400), &answering);
                 strike(&mut strikes)?;
             }
             Err(Rejection::End(why)) => {
@@ -640,14 +649,18 @@ fn read_body(mut req: tiny_http::Request, mac: Option<String>, done: std::sync::
     });
 }
 
-/// Answers a request whose body was not read whole, on a thread of its own:
-/// when the request is dropped, the HTTP server reads what is left of the body
-/// it announced, so a client that sends none of it would hold the session's
-/// loop, and the phone with it, until it closed the connection. The thread
-/// ends when that client does, or the CLI.
-fn respond_apart<R: Read + Send + 'static>(req: tiny_http::Request, response: tiny_http::Response<R>) {
+/// Answers a request after which the session goes on, on a thread of its own.
+/// The HTTP server writes an answer when the earlier ones on the connection
+/// are read, and reads what is left of a body the request announced: a client
+/// that reads nothing, or sends none of that body, would hold the session's
+/// loop, and the phone with it, until it closed the connection (#785). The
+/// thread ends when that client does, or the CLI, and holds one of
+/// `answering` until then, which the loop counts against `MAX_ANSWERING`.
+fn respond_apart<R: Read + Send + 'static>(req: tiny_http::Request, response: tiny_http::Response<R>, answering: &std::sync::Arc<()>) {
+    let one = answering.clone();
     std::thread::spawn(move || {
         let _ = req.respond(response);
+        drop(one);
     });
 }
 

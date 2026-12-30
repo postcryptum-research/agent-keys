@@ -72,6 +72,12 @@ and 50 in a period of 30 days:
 Installing the mandate gives the escrow no allowance, unlike the other venues.
 No job would be paid from it, and whoever administers the escrow could take it.
 
+A mandate under which no job could be paid is refused at `permission add` and
+`rotate`, with the entry that is missing: the limit of the escrow's token, that
+token without a payee list, `approve` on it, or `orderRegister` (`0x27ddae76`)
+on the policy (#785) `[V anvil_cli:
+jobs_paid_through_an_escrow_under_a_mandate]`.
+
 ## What the owner approves on the phone
 
 The phone reads the config the mandate pins, by the decoder's own rules, and
@@ -83,7 +89,7 @@ shows it. For the mandate above, the rows of this venue are:
 | **Judges the work** (bold, one for each evaluator) | the address; a job opened under this mandate is paid on its word, or the money comes back |
 | What is asked | the agent writes what a job asks for, and nothing reads it |
 | A job ends | at most 7 days after it is opened |
-| A job is charged | its price, when it is paid into the escrow; what comes back when the agent asks for it can be spent again, and any other charge returns when budgets renew. Without `venueReclaim` in the mandate: not given back, also when the money comes back |
+| A job is charged | its price, when it is paid into the escrow; what comes back when the agent asks for it can be spent again, and any other charge is not given back: a budget is whole again when it renews, and a total counts it for good. Without `venueReclaim` in the mandate: not given back, also when the money comes back |
 | Earlier jobs | one opened before can be paid under this mandate until it ends |
 | Your allowance | none is needed, and none should be left to the escrow |
 | **Money in escrow** (bold) | the escrow holds it, and its administrator can replace its rules; a revoke or a pause stops the next job, not one already paid in |
@@ -120,7 +126,8 @@ agent-signer job refund --agent agent.json 1
 ```
 
 `job open` prints the job's number. The description is stored at the escrow for
-anyone to read, so nothing private belongs in it.
+anyone to read, so nothing private belongs in it. `--valid-for` is 360 seconds or
+more: the escrow wants more than 300 left in the block the operation lands in.
 
 **The price is the provider's to set, and to change until the job is paid.**
 The escrow's `fund` names no amount: it takes whatever stands there. So
@@ -148,7 +155,8 @@ happens to the budget:
 So an agent that wants its budget back asks soon after the job's end. Anyone can
 ask first, and all it costs the account is that part of the budget: the tokens
 are its own either way. `job refund` falls back to the plain call, and says why,
-where the mandate does not allow `venueReclaim` or did not pay the job.
+where the mandate does not allow `venueReclaim`, did not pay the job, or is
+installed on a policy from before refunds.
 
 The policy believes no word of the escrow's here. It returns at most what it
 recorded for that job, and at most what arrived

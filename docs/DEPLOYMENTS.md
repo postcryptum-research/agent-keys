@@ -543,6 +543,13 @@ The CLI and the owner apps read the mark, and from then on:
   continues a mandate's counts from it.
 - **The owner's rotation off it goes through.** It is the remedy:
   `permission rotate` with a config for a current module.
+- **A validator of vouchers is taken off.** It is the account's and no
+  mandate's ([`X402_CHANNELS.md`](X402_CHANNELS.md)), so a rotation leaves
+  it where it is, and an account that has it answers for vouchers through
+  it. The remedy is `owner remove-vouchers`, which takes off the marked
+  instance and every other one of the file; each command says so for as
+  long as the account has it
+  ([#776](https://github.com/postcryptum-research/agent-keys/issues/776)).
 
 How a mark is kept right [V `mobile/owner-core/tests/withdrawn.rs`,
 `contracts/test/DeployScript.t.sol`, `contracts/test/DeploymentsRecord.t.sol`]:

@@ -1292,7 +1292,7 @@ on the code of Kernel deployed there.
 | `test_channel_whatTheSignatureSays`, `..._noVoucherIsGoodOnEveryChain` | each field of the signature changed; a hash that is no voucher; another escrow; every shorter form; Kernel's form for every chain, with the key's own signature of it |
 | `test_channel_aRevokeStopsVouchersAndTheOwnerWithdraws`, `..._aPauseStopsVouchersAlreadyGiven`, `..._aVoucherLivesInTheMandatesWindow`, `..._anInvalidatedPermissionVouchesForNothing`, `..._aPermissionOfAnotherSignerOrPolicy`, `..._theDecodersCodeIsPinned` | what ends a voucher already given |
 | `test_channel_theAgentWithdraws`, `..._theSellerRefunds`, `..._theRecordOfADepositIsNotGivenBack`, `..._aDepositNeverBroughtIn`, `..._depositsOfTwoPeriods` | what comes back, and that no charge does before the period turns |
-| `test_vouchers_*` (3) | the module lets no operation through, the owner takes it out, and what its constructor refuses |
+| `test_vouchers_*` (4) | the module lets no operation through, and as root none of the owner's; the owner takes it out, and what its constructor refuses |
 
 ```sh
 cd contracts
@@ -1743,12 +1743,40 @@ says, asks the account about each voucher, brings deposits in and claims on chai
   that was never taken is sent again and charged once; what nobody claimed comes
   back in two steps, by the agent or by the owner;
 - **the ends**: a revoked and a newly installed mandate, a second permission, the
-  validator taken off and put back, the state file lost or damaged, and a channel
-  paid into sixteen times;
+  validator taken off and put back, and ended by `invalidateNonce`, the state file
+  lost or damaged, and a channel paid into sixteen times;
 - **what the command refuses before anything is registered**: a seller, a token, a
   network, a domain, a delay or a transfer method that is not the mandate's, a
   price above the limit, a deposit below the server's least, above the balance or
-  above the cap.
+  above the cap, a permission of another signer than the validator speaks for
+  whatever the deployments file names today, and a validator that no longer answers.
+
+`the_validator_of_vouchers_comes_off_whatever_the_file_says_of_it` follows the
+validator through its life on an account: withdrawn in the file, superseded by a
+later instance, both on the account at once, ended by `invalidateNonce` and
+installed again. `owner remove-vouchers` takes off every instance, and each command
+says that the account has a withdrawn one for as long as it has it, and not after.
+
+What goes wrong around a payment (#777) has tests of its own, each on a chain and
+with a seller of its own:
+
+- `a_run_of_channel_pay_charges_one_deposit_at_most`: a seller that refuses the
+  first attempt and names its own count, so that the deposit just registered is
+  not enough, or takes until that deposit has ended;
+- `a_node_that_is_behind_charges_no_deposit_twice` and
+  `a_node_that_stays_behind_ends_a_payment_uncharged`: a node that has not seen a
+  deposit's registration, for a few answers and for good, and a deposit that is
+  taken between two reads;
+- `a_request_is_paid_from_the_channel_it_costs_least_in` and
+  `a_waiting_deposit_is_sent_again_only_where_it_serves`: two channels with one
+  seller, a seller whose least has risen, and a seventeenth deposit brought in
+  late;
+- `a_paid_answer_is_given_out_whatever_is_wrong_around_it`: headers that do not
+  decode, a refusal in the body, a state file that cannot be written, a node that
+  fails, a redirect, an option whose own offer has ended;
+- `a_withdrawal_knows_what_it_does_not_know`: a state file older than the chain,
+  another `--amount` than the one that waits, and a payment made while the
+  withdrawal is sent.
 
 With `CHANNEL_CODE` naming a folder with the escrow's and the collector's code from
 Base Sepolia (the test's comment has the command that reads it), the same test runs
@@ -1758,7 +1786,12 @@ on that code. CI runs the stand-ins.
 each fails this test or a unit test beside the code. Three more that no test
 missed were found to repeat another rule and were taken out. The phone's review
 of the venue was broken in 17 places the same day, and each fails a test of
-`mobile/owner-core/tests/channels.rs`.
+`mobile/owner-core/tests/channels.rs`. The two tests of the validator fail on the
+code before #776, and on each of its nine rules broken alone. The tests of #777
+fail on the code before it, and each of its 34 rules broken alone fails one of
+them or a unit test [V 2026-12-30]. No test holds that both signatures are made
+before the deposit is charged: a key that fails between two signatures is not
+something the local chain can show.
 
 **The phone's review of the same venue.** `mobile/owner-core/tests/channels.rs`
 holds the rows, the refusals and the module's installation and removal, and
@@ -1959,6 +1992,108 @@ time [V]:
 | a named call carries no warning | the same two |
 | a permit of the largest number is shown as a number, not "unlimited" | `a_direct_permit_is_named_with_its_holder` |
 
+### A removal that cannot read what it leaves behind (#780)
+
+`permission revoke` and `permission rotate` take a venue's allowance back, or
+refuse to leave it standing. That rests on reads, and a read that fails is no
+answer: the operation ends there with nothing sent. `trading_orders_under_a_mandate`
+puts a node in front of the chain that fails one question at a time (which venue the
+installed mandate has, what allowance is left, what the decoder says of the config),
+revokes with a config that names neither the venue's terms nor its token, and gives
+the decoder terms it no longer takes: they stop what installs them, and the mandate
+is still read and removed. `jobs_paid_through_an_escrow_under_a_mandate` holds the
+last for another decoder. What is taken out of a printed text as a key is held by a
+unit test beside `redact` in `chain.rs`: a URL with a line break or a space around it,
+one the HTTP client writes anew, an empty one, and a test network's id, which is no
+key.
+
+Each rule was broken once, alone, on 2026-12-30 (UTC), and a test failed each time,
+14 breaks [V]: a failed read of a venue, or of an allowance, counts as none; the
+installed mandate's tokens are not looked at; an allowance is said to be left where
+none is; refused terms stop every command, are installed, or are not said; a node
+that does not answer is a refusal of the terms; a URL's surroundings are kept; a URL
+is taken out only as the environment gives it, or only as the client prints it; an
+empty URL is taken out of every text; a test network's id is taken for a key, and
+any number for a network's id.
+
+### x402 with odd sellers and unreliable nodes (#781)
+
+Two local-chain tests hold what `x402 fetch`, `quote`, `reclaim` and `payments`
+do where the other side does not behave:
+
+- `x402_an_odd_answer_charges_nothing_and_a_failed_payment_keeps_what_was_known`:
+  sellers that list 65 options or 65 signed offers, that put an ended offer beside
+  the one in force or one nobody signed, that redirect a POST (301, 302, 303 and
+  307), that write line separators and marks of writing direction into every text
+  they send, that hang up on the paid request, and that cut its answer short. The
+  record of payments starts with a line cut inside a character, and once is a full
+  disk (`/dev/full`, on Linux).
+- `x402_a_node_or_a_token_that_does_not_answer_hides_no_payment_and_stops_no_reclaim`:
+  a node without one transaction, one that refuses the search for failed
+  operations, one that is behind its own logs, one that fails; a token that does
+  not say whether an authorization was used, or gives no signing domain; and a
+  permission that was removed.
+
+`an_operation_the_native_budget_does_not_cover_is_refused_with_its_figures` holds
+an operation priced again for a bundler, and
+`a_config_that_can_no_longer_be_installed_finds_the_account_it_made` a config that
+is good for reading and removing alone. Each rule was broken once, alone, on
+2026-12-30 (UTC), and a test failed each time, 43 breaks [V]:
+
+| The rule, broken | The test that failed |
+|---|---|
+| a long list of options, or of signed offers, is compared; 64 are refused | the odd answers |
+| a URL with a user or a password is asked | the odd answers |
+| a POST goes on as a GET; a GET stops at a redirect; a POST stops at a 307 | the odd answers |
+| what was not followed is not said; a fragment is a redirect | the odd answers |
+| an ended offer is taken before the current one | the odd answers, unit |
+| an offer nobody signed is taken before a true one | unit |
+| an offer nobody signed rules its option out | the odd answers, unit |
+| a refusal's reason, a settlement, the server's id or its `maxTimeoutSeconds` is printed as it came | the odd answers |
+| a character past 16 bits is written as one escape | unit |
+| a cut line is not ended; a cut character refuses the record | the odd answers |
+| a record that could not be written is not said to the model | the odd answers |
+| a failed payment's id, status or settlement is not kept | the odd answers |
+| a receipt of another payment is this one's in the CSV | unit |
+| a transaction the node does not serve, or a refused search, ends the command | the unreliable nodes |
+| a refused search is not said; the tool leaves it out, or the operations not read | the unreliable nodes |
+| a silent token ends the list and the reclaim; its payment is reclaimed; the error does not name it | the unreliable nodes |
+| a silent token is not noted | the unreliable nodes, unit |
+| a node behind its logs is asked once | the unreliable nodes |
+| a contradiction of the token's event is not noted | unit |
+| a missing signing domain ends the list | the unreliable nodes |
+| a missing signing domain is not noted | the unreliable nodes, unit |
+| a removed permission ends the list, or is a budget of nothing | the unreliable nodes |
+| an operation priced again is not judged again; the first signature is not named | the native budget |
+| an account that is there is refused; one is made of a mandate nobody can install | the config |
+
+### A host that reads no answer, and an edit during a rotation (#785)
+
+`a_host_that_reads_no_answer_holds_up_neither_the_session_nor_the_phone` opens one
+connection to a phone session, asks for the request 190 times, posts an answer after
+that and reads nothing back: once an answer without the session's secret, once one
+with it that is rejected. The session ends on its own timeout both times, and beside
+such a host it still takes the phone's answer. With 500 requests that nobody reads it
+ends before its time and says why.
+
+`a_rotation_writes_the_config_over_no_edit_and_in_one_piece` saves another text over
+the config when the rotation is sent, through a node that does it on
+`eth_sendRawTransaction`: the edit stays, the rotation is on chain, and the error names
+the payee to add. A file that cannot be written beside the config leaves the config
+whole. Where nothing is in the way it is written, through a link too, with its mode.
+
+A mandate for jobs or channels that could never pay is refused at the install, and a
+rotation of a jobs mandate asks for no earlier config, in the two venues' own tests.
+
+Each rule was broken once, alone, on 2026-12-30 (UTC), and a test failed each time, 19
+breaks [V]: the `401` or the `400` is written in the session's loop; the answers nobody reads are not limited,
+are not counted, or a few of them end the session; an edit is written over; the config
+is written in place, loses its mode, or replaces a link to it; a mandate that can never
+pay is installed, a job's `approve`, the registration's entry or a payee list is not
+looked at, or one of the two venues is left out; the earlier terms are asked for all the
+same; the venue's kind is taken from the deployments file alone, or from the new config
+alone; and an allowance the owner gave the escrow is not looked for.
+
 ### A budget period of one second (#568)
 
 The policy cuts an operation's window to its period's first and last
@@ -2035,7 +2170,7 @@ shows what that document says, and these rules hold what it shows
   number for the laptop and both apps): a longer one is refused where it is
   built, before a review or a QR code.
 
-The tests are `mobile/owner-core/tests/app_data.rs` (15, with the hashes
+The tests are `mobile/owner-core/tests/app_data.rs` (16, with the hashes
 CoW's library gives five documents and the one CoW's order book on Sepolia
 returned a sixth for), three unit tests in `agent-signer/src/agent.rs`, and
 three local-chain tests: two of `order app-data`, one of them against a
@@ -2109,6 +2244,48 @@ on 2026-12-27 (UTC), and a test failed each time [V]:
 | the laptop's cap on a request is another number than the apps' | core, local chain |
 
 The reader also has a fuzz target, `app_data`, in the table below.
+
+### What the owner is shown before a signature (#774)
+
+Five rules of the phone's review, each against a laptop that is no longer the
+owner's:
+
+- **Control goes to what can hold it.** A handover of the root to a contract the
+  build knows and that checks no owner's key is refused. The validator of
+  vouchers refuses every operation, so with it as root the owner acts no more and
+  the agent goes on (`test_vouchers_asRootTheOwnerActsNoMore`, on Kernel).
+- **The signing domain decides which token is paid.** A token the build does not
+  know is refused under the domain of one it does. A domain it cannot place is in
+  bold and warned of.
+- **A name from a document is not the build's.** It stands in quotes, marked as
+  unverified, at most 32 characters.
+- **The owner's withdrawal from a payment channel is read,** for a channel of
+  this account's, at the escrow of a venue the build knows.
+- **What becomes of a charge that is not given back** is said of a budget and of
+  a total.
+
+The tests are in `mobile/owner-core/tests/`: `channels.rs`, `signing_domain.rs`,
+`app_data.rs`, `jobs.rs`. Each failed on
+`a5433a53633301d895e3edf2c6bc4a1cc1d304b8`. Each rule was then broken once,
+alone, on 2026-12-30 (UTC), and a test failed each time [V]:
+
+| The rule, broken | The tests that failed |
+|---|---|
+| a known contract that checks no key is taken as root | `control_is_not_handed_to_a_module_that_holds_no_key` |
+| a recovery validator is refused as root | the same |
+| a contract the build does not know is refused as root, not shown in bold | the same |
+| an unknown token under a known token's domain is shown | `an_unknown_token_under_another_tokens_domain_is_refused_with_that_tokens_name` |
+| only the first known token's domain is compared | the same |
+| a domain the build cannot place is not in bold | `a_domain_the_build_cannot_place_is_a_warning` |
+| such a domain is not warned of | the same |
+| a document's name stands without quotes | `a_documents_names_are_never_the_builds_own`, `the_document_behind_the_hash_is_shown_with_its_fee` |
+| a document's name is not marked as unverified | `a_documents_names_are_never_the_builds_own` |
+| a document's name is shown whatever its length | the same |
+| a withdrawal from another account's channel is shown | `the_owner_takes_back_what_is_in_a_channel` |
+| a withdrawal that sends value is shown | the same |
+| a withdrawal with bytes beside its own is shown | the same |
+| the two calls are read at any address | the same |
+| the owner is not told what the seller may still claim | the same |
 
 ### A mandate read from the chain without its config (#671)
 
@@ -2229,11 +2406,71 @@ local-chain test failed each time, 13 breaks [V]:
 | the JSON's items are the sentences alone, with no kind | all three |
 | a policy the account passes over has its terms listed (the two checks of the flag, made one block) | `a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one` |
 
+The account's owner may be the one a reader is to be protected from, and can
+arrange a chain on which a true reading of each single entry gives a false
+picture (#779). Three local-chain tests are such owners:
+
+- `a_decoy_installation_hides_no_part_of_a_mandate` puts a narrower
+  installation of the same permission beside the one in force, in one
+  transaction: in a second operation that the account refuses, before it and
+  after it; in a batch that goes on after a failed call; in an operation that
+  failed and that a contract says succeeded, with the EntryPoint's event copied;
+  in the input of a contract that poses as the account's factory or as a staker;
+  and in the creation of another account by the genuine factory. The install in
+  force is read whole, or nothing is listed.
+- `a_mandate_that_has_ended_or_that_binds_nobody_is_said_to` ends a permission in
+  the three ways that leave its record standing, and gives the account's root to
+  the agent's key and to the permission itself.
+- `a_token_with_another_tokens_signing_domain_is_not_confirmed` lists a worthless
+  token under another token's signing domain.
+
+Each rule was broken once, alone, on 2026-12-30 (UTC), and a test failed each
+time, 35 breaks with those of the registry below [V]:
+
+| The rule, broken | The test that failed |
+|---|---|
+| an operation that failed counts as one that ran | the decoys |
+| the EntryPoint's event is taken from any contract | the decoys |
+| the last of several installations is taken | the decoys |
+| the policy's events are not counted | the decoys |
+| the installations in the calls are not counted | the decoys |
+| an operation's calls are read whether it succeeded or not | the decoys |
+| a batch in the mode that goes on after a failure is read | the decoys |
+| any contract is taken for the factory | the decoys |
+| any contract is taken for a staker of the factory | the decoys |
+| the creation of another account is taken for this one's | the decoys |
+| the account's own creation is not read | the decoys |
+| a permission ended by its nonce is in force | the ended mandate |
+| the nonce the account takes from counts as ended | the ended mandate |
+| a permission without `execute` is in force | the ended mandate |
+| a window that is over is not said | the ended mandate |
+| a window is over in its last second | the ended mandate |
+| a permission no longer in force has the kind of what the chain does not confirm | the ended mandate |
+| the root's key under a permission is not said | the ended mandate |
+| any key is said to be the root's | the ended mandate |
+| a permission that is the root is not said to be | the ended mandate |
+| the root has the kind of a flag | the ended mandate |
+| any signing domain is the token's own | the token's domain |
+| a domain is held to nothing where the token names itself | the token's domain |
+| a token's line does not carry the domain's gap | the token's domain |
+| the JSON says every domain is the token's own | the token's domain |
+| a token's gap has the kind of unknown code | the token's domain |
+| the token a foreign domain belongs to is not named | unit |
+| a policy from before pauses ends the read | the judge's (above) |
+| a judge's line is not said to rest on the install | the judge's (above) |
+| an earlier decoder is said to be in no deployments file | unit |
+| the registry's code at any address is the registry | the account's registration, the read by an agent's id |
+| the URI goes to the terminal as it is: the agent's lines | the read by an agent's id |
+| the URI goes to the terminal as it is: what is not established | the read by an agent's id |
+| the URI goes to the terminal as it is: no file given | the read by an agent's id |
+| the URI goes to the terminal as it is: a registration | the account's registration |
+
 ```sh
 cd mobile/owner-core && cargo test --test recorded && cargo test --features ffi,test-chains --test recorded
 cd signer
 cargo test -p agent-signer --features insecure-software-keys --bin agent-signer read::
-cargo test -p agent-signer --features insecure-software-keys --test anvil_cli a_mandate_is_read a_trading_mandate_is_read a_mandate_with_a_judge
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli a_mandate_is_read a_trading_mandate_is_read a_mandate_with_a_judge \
+  a_decoy_installation a_mandate_that_has_ended a_token_with_another
 ```
 
 **What it does not cover.** A venue's decoder that the build's deployments
@@ -2374,11 +2611,35 @@ scripts/erc8004-fixture.py <RPC URL>     # the fixture against a chain; --write 
 **What it does not cover.** No registration and no binding was made on a
 real network: both are the owner's steps. The agent's id is taken from the
 registry's event for this account, and a transaction with several
-registrations, as a bundler's bundle can be, is not among the tests. The
-owner app's review of the registry's calls was not run. The commands were
+registrations, as a bundler's bundle can be, is not among the tests. An
+owner's key on a phone is refused for these calls, so the owner app's review
+of them is not among the tests either. The commands were
 not fuzzed: their inputs are the owner's own command line, and the one
 thing read from outside, the registry's answers, is compared field by field
 in the tests above.
+
+**A step that succeeded is not reported as failed (#783).** An RPC is often many
+machines behind one address, and the one asked next may be a block behind the one that
+had the transaction. In `the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_mandate`,
+`the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof` and
+`jobs_paid_through_an_escrow_under_a_mandate` a node stands a block behind once an
+operation is in: the first request of each kind after that is answered as of the block
+before, and a receipt once more, since the wait for the transaction asks for it too. The registration, the feedback and the job are named all the same, and where the
+node never catches up the error says what was done and in which transaction. The same
+tests hold a file that is there already, a registry whose code this build has not read,
+the policy an account's permission is really installed with, a nonce that was used and a
+job too short to land; unit tests hold JSON that gives a name twice.
+
+Each rule was broken once, alone, on 2026-12-30 (UTC), and a test failed each time, 30
+breaks [V]: a receipt, or a view at the operation's block, is asked for once; the owner,
+the wallet, the URI or the feedback is read at the latest block; an error after the
+registration does not name it; a registration or a new URI waits for a phone; an unread
+registry is said only after the operation, or a read one twice; the file names the
+deployments' policy or an id in another form; a feedback's file is written over; a payment
+not found is said to be further back alone; a name given twice is taken, in each of the
+four places a file is read, in an inner object or in a list; a used nonce is said to be a
+job not opened; a job ends too soon to land, or the shortest that lands is refused; and a
+policy from before refunds is not said to be one.
 
 ### Feedback in the ERC-8004 reputation registry (#672)
 
@@ -2585,7 +2846,12 @@ to write, so these rules hold what is taken from it
 - The entry names the registry's wallet on the chain read. Any other entry
   is an error, and nothing of any mandate is printed.
 - The registry's code is named as the code this build read or as code it
-  has not read, and the second is listed as not established.
+  has not read, and the second is listed as not established. The first is
+  said only at the address the registry was read at (#779): a contract that
+  names the registry's implementation in its proxy slot and answers with code
+  of its own is another registry, and the test runs one.
+- The agent's URI is its holder's to write, and is printed with the characters
+  a terminal acts on as their codes (#779).
 - The policy the file names is compared with the one the account holds the
   permission under, and a difference is listed. The mandate shown is the
   chain's.

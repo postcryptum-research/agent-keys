@@ -45,7 +45,7 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 
 use crate::abi::{Eip3009Events, IAgentPolicyX402, IEip3009Token, IEntryPoint, X402Events};
-use crate::chain::{handed_operations, Session};
+use crate::chain::{answer, ask_again, handed_operations, Session, ASK_AGAIN, ASK_EVERY};
 use crate::kernel::{self, PermissionId};
 use crate::x402::{scan_in_chunks, Authorization, RECLAIM_WINDOW};
 
@@ -92,7 +92,8 @@ type At = (u64, u64);
 /// event for that operation stands.
 struct Registered {
     auth: Authorization,
-    digest: B256,
+    /// None where its token gives no signing domain.
+    digest: Option<B256>,
     at: At,
     tx: B256,
     permission: Option<PermissionId>,
@@ -205,10 +206,13 @@ struct Fate {
 /// names or under one that is not known, that stands before it and is not yet
 /// reclaimed: the same terms registered again after a reclaim are
 /// another registration, with its own fate. The token's state decides
-/// whether a nonce is used; its event only names the transaction. An event
+/// whether a nonce is used; its event only names the transaction. A token
+/// that has no answer (`None`), and an event the state contradicts, are said
+/// in the note, since the state is not known then (#781). A digest that is
+/// not known matches no reclaim. An event
 /// that booked nothing (`Registered::booked`) has nothing to expire, and no
 /// reclaim is its own.
-fn fates(regs: &[Registered], reclaims: &[Reclaimed], used: &HashMap<(Address, B256), bool>, marks: &HashMap<(Address, B256), Mark>, chain_time: u64) -> Vec<Fate> {
+fn fates(regs: &[Registered], reclaims: &[Reclaimed], used: &HashMap<(Address, B256), Option<bool>>, marks: &HashMap<(Address, B256), Mark>, chain_time: u64) -> Vec<Fate> {
     let mut reclaimed: Vec<Option<B256>> = vec![None; regs.len()];
     let mut open: HashMap<(B256, Option<PermissionId>), usize> = HashMap::new();
     let mut give_back = |open: &mut HashMap<_, _>, back: &Reclaimed| {
@@ -224,8 +228,8 @@ fn fates(regs: &[Registered], reclaims: &[Reclaimed], used: &HashMap<(Address, B
             give_back(&mut open, back);
         }
         // a reclaim returns what was booked
-        if reg.booked {
-            open.insert((reg.digest, reg.permission), i);
+        if let Some(digest) = reg.digest.filter(|_| reg.booked) {
+            open.insert((digest, reg.permission), i);
         }
     }
     for back in later {
@@ -247,7 +251,8 @@ fn fates(regs: &[Registered], reclaims: &[Reclaimed], used: &HashMap<(Address, B
             if let Some(tx) = back {
                 return Fate { state: State::Reclaimed, tx: Some(tx), note: None };
             }
-            if used.get(&key) != Some(&true) {
+            let said = used.get(&key).copied().flatten();
+            if said != Some(true) {
                 let state = if !reg.booked {
                     State::NotBooked
                 // as the policy's reclaim judges it: still live while the chain's time is before `validBefore`
@@ -256,7 +261,14 @@ fn fates(regs: &[Registered], reclaims: &[Reclaimed], used: &HashMap<(Address, B
                 } else {
                     State::Expired
                 };
-                return Fate { state, tx: None, note: None };
+                let unknown = [
+                    (said.is_none() && reg.booked).then_some("the token does not say whether it was used"),
+                    (said.is_some() && marks.contains_key(&key))
+                        .then_some("the node has the token's event of its use, or cancellation, and answers that it is not used: ask it again, or another"),
+                    (reg.digest.is_none() && reg.booked).then_some("the token does not give its signing domain: a reclaim of it is not found here"),
+                ];
+                let unknown: Vec<&str> = unknown.into_iter().flatten().collect();
+                return Fate { state, tx: None, note: (!unknown.is_empty()).then(|| unknown.join("; ")) };
             }
             let shared = sharing.get(&key).copied().unwrap_or(0);
             let shared = (shared > 1)
@@ -385,9 +397,13 @@ impl Payment {
         self.record.as_ref()?.get(field)?.as_str()
     }
 
-    /// Who signed the receipt, as the record's line says.
-    fn receipt(&self) -> Option<&str> {
-        self.record.as_ref()?.get("receipt")?.get("check")?.as_str()
+    /// Who signed the receipt, as the record's line says, and where that line
+    /// says that it is of another payment.
+    fn receipt(&self) -> Option<String> {
+        let receipt = self.record.as_ref()?.get("receipt")?;
+        let check = receipt.get("check")?.as_str()?;
+        let of_another = receipt.get("ofThisPayment").and_then(Value::as_bool) == Some(false);
+        Some(if of_another { format!("{check} (not of this payment)") } else { check.to_string() })
     }
 
     /// One line of text. The URL comes from the record, which holds what a
@@ -460,7 +476,7 @@ impl Payment {
             self.state_tx.map(|tx| tx.to_string()).unwrap_or_default(),
             self.recorded("url").unwrap_or_default().to_string(),
             self.recorded("paymentId").unwrap_or_default().to_string(),
-            self.receipt().unwrap_or_default().to_string(),
+            self.receipt().unwrap_or_default(),
             self.note.clone().unwrap_or_default(),
         ]
         .iter()
@@ -488,7 +504,8 @@ pub fn sums(rows: &[Payment]) -> Result<BTreeMap<(Address, State), (u64, U256)>>
 pub(crate) fn unread_line(unread: &[B256]) -> String {
     format!(
         "{} operation(s) of the account that failed in execution could not be read from a call of the EntryPoint (`handleOps`, \
-         `handleAggregatedOps`), or their calldata is not an `execute` this reads: a registration one of them made is booked and not found here. \
+         `handleAggregatedOps`), or their calldata is not an `execute` this reads, or the node does not serve their transaction: a \
+         registration one of them made is booked and not found here. \
          Their transactions: {}",
         unread.len(),
         unread.iter().map(|tx| tx.to_string()).collect::<Vec<_>>().join(", ")
@@ -573,17 +590,33 @@ impl Payments {
 }
 
 impl Session {
+    /// The digest `auth` was signed under, which names it in the policy's
+    /// events. A token of an earlier mandate is no longer in the config: its
+    /// domain is the token's own answer, kept in `domains`. `None` where the
+    /// token gives none.
+    async fn x402_digest(&self, domains: &mut HashMap<Address, Option<B256>>, auth: &Authorization) -> Result<Option<B256>> {
+        let domain = match domains.get(&auth.token) {
+            Some(domain) => *domain,
+            None => {
+                let given = answer(IEip3009Token::new(auth.token, self.provider.clone()).DOMAIN_SEPARATOR().call().await)
+                    .with_context(|| format!("asking the token {} for its signing domain", auth.token))?;
+                domains.insert(auth.token, given);
+                given
+            }
+        };
+        Ok(domain.map(|domain| {
+            kernel::transfer_with_authorization_digest(domain, self.account, auth.to, auth.value, auth.valid_after, auth.valid_before, auth.nonce)
+        }))
+    }
+
     /// The calls of the operation that hashes to `hash`, from the transaction
     /// `tx` that handed it to the EntryPoint, as `permission review` reads one
-    /// (#492). None where they cannot be read there. `carried` keeps what each
-    /// transaction handed over.
+    /// (#492). None where they cannot be read there, or where the node does not
+    /// serve the transaction. `carried` keeps what each transaction handed over.
     async fn calls_of(&self, carried: &mut Carried, tx: B256, hash: B256) -> Result<Option<Vec<(Address, U256, Bytes)>>> {
         if let std::collections::hash_map::Entry::Vacant(slot) = carried.entry(tx) {
-            let sent = self
-                .provider
-                .get_transaction_by_hash(tx)
-                .await?
-                .with_context(|| format!("the RPC has an operation's event and not its transaction {tx}"))?;
+            // a transaction the node does not serve is not kept: it is counted with those not read (#781)
+            let Some(sent) = self.provider.get_transaction_by_hash(tx).await? else { return Ok(None) };
             slot.insert(handed_operations(sent.to(), sent.input(), self.dep.entry_point));
         }
         Ok(carried
@@ -644,19 +677,31 @@ impl Session {
         Ok((found, unread, chunk))
     }
 
-    /// The account's x402 registrations at the installed policy since
+    /// The account's x402 registrations at the installed policy (after a
+    /// revocation at the one the deployments file names, #781) since
     /// `from_block` (default: the last `RECLAIM_WINDOW` blocks), each with
     /// its state. With `record`, each joined with its line there.
     pub async fn x402_payments(&self, from_block: Option<u64>, record: Option<&Path>) -> Result<Payments> {
         // a record that cannot be read is said before the chain is asked
         let mut lines = match record {
             Some(path) => {
-                let text = std::fs::read_to_string(path).with_context(|| format!("the record {} cannot be read", path.display()))?;
-                Some(record_lines(&text, self.account, self.dep.chain_id))
+                // a line cut inside a character costs that line alone (#781)
+                let text = std::fs::read(path).with_context(|| format!("the record {} cannot be read", path.display()))?;
+                Some(record_lines(&String::from_utf8_lossy(&text), self.account, self.dep.chain_id))
             }
             None => None,
         };
-        let policy = self.installed_policy().await?;
+        let policy = match self.policy_if_installed(self.cfg.permission_id()?).await? {
+            Some(policy) => policy,
+            None => {
+                eprintln!(
+                    "payments:       the permission {} is not installed on the account: looking at the policy {} of the deployments file",
+                    self.cfg.permission_id()?,
+                    self.dep.agent_policy
+                );
+                self.dep.agent_policy
+            }
+        };
         let in_execution = self.policy_announces_in_execution(policy).await?;
         // one block gives both the last block looked at and the time expiry is judged by
         let head = self.provider.get_block_by_number(alloy::eips::BlockNumberOrTag::Latest).await?.context("no latest block")?.header;
@@ -680,7 +725,7 @@ impl Session {
         })
         .await?;
         narrowed(chunk);
-        let mut domains = self.token_domains.clone();
+        let mut domains: HashMap<Address, Option<B256>> = self.token_domains.iter().map(|(token, domain)| (*token, Some(*domain))).collect();
         let (mut regs, mut reclaims) = (Vec::new(), Vec::new());
         for log in &logs {
             // the node's answer is held to the question asked: this policy, this account
@@ -697,21 +742,7 @@ impl Session {
                     valid_before: ev.validBefore,
                     nonce: ev.nonce,
                 };
-                // a token of an earlier mandate is no longer in the config: its domain is the token's own answer
-                let domain = match domains.get(&auth.token) {
-                    Some(domain) => *domain,
-                    None => {
-                        let domain = IEip3009Token::new(auth.token, self.provider.clone())
-                            .DOMAIN_SEPARATOR()
-                            .call()
-                            .await
-                            .with_context(|| format!("the token {} of a registration in tx {tx} does not give its signing domain", auth.token))?;
-                        domains.insert(auth.token, domain);
-                        domain
-                    }
-                };
-                let digest =
-                    kernel::transfer_with_authorization_digest(domain, self.account, auth.to, auth.value, auth.valid_after, auth.valid_before, auth.nonce);
+                let digest = self.x402_digest(&mut domains, &auth).await?;
                 regs.push(Registered { auth, digest, at: (block, index), tx, permission: None, unannounced: false, booked: !in_execution });
             } else if let Ok(ev) = X402Events::X402Reclaimed::decode_log(&log.inner) {
                 let [a, b, c, d, ..] = ev.id.0;
@@ -723,19 +754,7 @@ impl Session {
         let (unannounced, unread, chunk) = if in_execution { self.x402_unannounced(policy, start, latest).await? } else { (vec![], vec![], None) };
         narrowed(chunk);
         for Unannounced { auth, at, tx, permission } in unannounced {
-            let domain = match domains.get(&auth.token) {
-                Some(domain) => *domain,
-                None => {
-                    let domain = IEip3009Token::new(auth.token, self.provider.clone())
-                        .DOMAIN_SEPARATOR()
-                        .call()
-                        .await
-                        .with_context(|| format!("the token {} of a registration in tx {tx} does not give its signing domain", auth.token))?;
-                    domains.insert(auth.token, domain);
-                    domain
-                }
-            };
-            let digest = kernel::transfer_with_authorization_digest(domain, self.account, auth.to, auth.value, auth.valid_after, auth.valid_before, auth.nonce);
+            let digest = self.x402_digest(&mut domains, &auth).await?;
             regs.push(Registered { auth, digest, at, tx, permission: Some(permission), unannounced: true, booked: true });
         }
         regs.sort_by_key(|r| r.at);
@@ -784,7 +803,7 @@ impl Session {
         // 2. the tokens' own events for this account's nonces, from the first registration on,
         //    and each token's answer for each nonce
         let mut marks: HashMap<(Address, B256), Mark> = HashMap::new();
-        let mut used: HashMap<(Address, B256), bool> = HashMap::new();
+        let mut used: HashMap<(Address, B256), Option<bool>> = HashMap::new();
         if let Some(first) = regs.first() {
             let mut tokens: Vec<Address> = regs.iter().map(|r| r.auth.token).collect();
             tokens.sort();
@@ -818,7 +837,10 @@ impl Session {
             for reg in &regs {
                 let key = (reg.auth.token, reg.auth.nonce);
                 if let std::collections::hash_map::Entry::Vacant(slot) = used.entry(key) {
-                    slot.insert(IEip3009Token::new(key.0, self.provider.clone()).authorizationState(self.account, key.1).call().await?);
+                    // a node behind its own logs is given time to catch up (#781)
+                    let marked = marks.contains_key(&key);
+                    let said = ask_again(|| self.used_at_token(key.0, key.1), |said| !(marked && matches!(said, Ok(Some(false)))), ASK_AGAIN, ASK_EVERY);
+                    slot.insert(said.await?);
                 }
             }
         }
@@ -895,7 +917,7 @@ mod tests {
     fn reg(nonce: u8, digest: u8, block: u64, valid_before: u64) -> Registered {
         Registered {
             auth: auth(TOKEN, nonce, valid_before),
-            digest: h(digest),
+            digest: Some(h(digest)),
             at: (block, 0),
             tx: B256::with_last_byte(u8::try_from(block).unwrap()),
             permission: Some(FIRST),
@@ -913,8 +935,8 @@ mod tests {
         Reclaimed { digest: h(digest), permission: FIRST, at: (block, 0), tx: B256::with_last_byte(u8::try_from(block).unwrap()) }
     }
 
-    fn says(pairs: &[(u8, bool)]) -> HashMap<(Address, B256), bool> {
-        pairs.iter().map(|(nonce, used)| ((TOKEN, h(*nonce)), *used)).collect()
+    fn says(pairs: &[(u8, bool)]) -> HashMap<(Address, B256), Option<bool>> {
+        pairs.iter().map(|(nonce, used)| ((TOKEN, h(*nonce)), Some(*used))).collect()
     }
 
     fn fate(state: State, tx: Option<B256>) -> Fate {
@@ -935,13 +957,26 @@ mod tests {
         assert_eq!(got[2].state, State::Settled);
         assert_eq!(got[2].tx, None);
         assert!(got[2].note.as_deref().unwrap().starts_with("the token named no transaction for it"), "{:?}", got[2].note);
-        // an event without the token's own word moves nothing: the state is the token's answer
-        assert_eq!(got[3], fate(State::Booked, None));
+        // an event without the token's own word moves nothing: the state is the token's answer, and
+        // the reader is told that the two disagree (#781)
+        assert_eq!((got[3].state, got[3].tx), (State::Booked, None));
+        assert!(got[3].note.as_deref().unwrap().starts_with("the node has the token's event of its use"), "{:?}", got[3].note);
         // the end is the policy's: live while the chain's time is before `validBefore`, expired at it
         assert_eq!(got[4], fate(State::Expired, None));
         assert_eq!(got[5], fate(State::Expired, None));
-        // a token that was not asked is not taken for one that said yes
-        assert_eq!(fates(&[reg(7, 17, 10, NOW + 60)], &[], &HashMap::new(), &marks, NOW), [fate(State::Booked, None)]);
+        // a token that was not asked, or that has no answer, is not taken for one that said yes, and
+        // the reader is told that it is not known; one registered for nothing needs no such word
+        let unknown = Fate { note: Some("the token does not say whether it was used".into()), ..fate(State::Booked, None) };
+        assert_eq!(fates(&[reg(7, 17, 10, NOW + 60)], &[], &HashMap::new(), &marks, NOW), [unknown]);
+        let silent = HashMap::from([((TOKEN, h(7)), None), ((TOKEN, h(8)), None)]);
+        let got = fates(&[reg(7, 17, 10, NOW - 1), unowned(8, 18, 11, NOW - 1)], &[], &silent, &marks, NOW);
+        assert_eq!((got[0].state, got[0].note.as_deref()), (State::Expired, Some("the token does not say whether it was used")));
+        assert_eq!(got[1], fate(State::NotBooked, None));
+        // without its token's signing domain a registration's digest is not known: no reclaim is found for it
+        let unnamed = Registered { digest: None, ..reg(9, 19, 10, NOW - 1) };
+        let got = fates(&[unnamed], &[back(19, 20)], &says(&[(9, false)]), &HashMap::new(), NOW);
+        assert_eq!((got[0].state, got[0].tx), (State::Expired, None));
+        assert!(got[0].note.as_deref().unwrap().starts_with("the token does not give its signing domain"), "{:?}", got[0].note);
         // another token's event for the same nonce is not this token's
         let elsewhere: HashMap<_, _> = [((OTHER_TOKEN, h(3)), Mark::Used(paid))].into();
         assert_eq!(fates(&[reg(3, 13, 12, NOW + 60)], &[], &used, &elsewhere, NOW)[0].tx, None);
@@ -1132,6 +1167,12 @@ mod tests {
         assert_eq!(rows[1][at("permission")], "0x61676e74");
         assert_eq!(rows[1][at("paymentId")], "pay_0123456789abcdef0123456789abcdef");
         assert_eq!(rows[1][at("receipt")], "another key");
+        // a receipt of another payment says so in its field, whoever signed it (#781)
+        for (of, field) in [(json!(true), "payee"), (json!(false), "payee (not of this payment)"), (Value::Null, "payee")] {
+            let mut paid = payment(TOKEN, U256::from(1u64), State::Settled);
+            paid.record = Some(json!({"receipt": {"check": "payee", "ofThisPayment": of}}));
+            assert_eq!(csv_fields(&format!("{}\n", paid.csv_row()))[0][at("receipt")], field);
+        }
         assert_eq!(rows[1][at("note")], "a note, with a comma");
         assert_eq!(rows[1][at("registeredBlock")], "7");
         assert_eq!(rows[2][at("state")], "not booked");
@@ -1430,7 +1471,7 @@ mod tests {
     fn a_registration_no_event_announces_has_the_fate_of_one_that_was_booked() {
         let unannounced = |nonce: u8, digest: u8, block: u64, valid_before: u64| Registered { unannounced: true, ..reg(nonce, digest, block, valid_before) };
         let regs = [unannounced(1, 0xd1, 3, NOW + 1), unannounced(2, 0xd2, 4, NOW), unannounced(3, 0xd3, 5, 1), unannounced(4, 0xd4, 6, NOW + 1)];
-        let fates = fates(&regs, &[back(0xd3, 8)], &says(&[(4, true)]), &HashMap::new(), NOW);
+        let fates = fates(&regs, &[back(0xd3, 8)], &says(&[(1, false), (2, false), (4, true)]), &HashMap::new(), NOW);
         assert_eq!(fates[0], fate(State::Booked, None));
         assert_eq!(fates[1], fate(State::Expired, None));
         assert_eq!(fates[2], fate(State::Reclaimed, Some(B256::with_last_byte(8))));
