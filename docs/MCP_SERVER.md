@@ -137,7 +137,9 @@ on the owner's device (house rule 5).
   carries the request's URL, and an RPC or bundler URL can carry a key, while a tool's result goes to the
   model's provider. The server removes from every tool's text each URL of the env (the RPC's, the
   bundler's) and each part of its user, password, path and query of six characters or more, so a key put
-  in such a URL must be at least six characters long to be taken out. The parts
+  in such a URL must be at least six characters long to be taken out. Both as the env gives the URL and as
+  the HTTP client prints it, which drops a line break at its end and writes some characters as their codes
+  (#780); a test network's id in a URL (`421614`) is no key and stays. The parts
   matter where the whole URL is not in the text: a provider's error that names the key it refuses
   ("invalid key ...") carries the key alone. A test makes the RPC fail both ways and checks that the
   returned error holds no part of the URL's secret. The `error` text of a line of `--x402-record` is

@@ -7654,17 +7654,59 @@ fn trading_orders_under_a_mandate() {
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(!out.status.success() && err.contains("--old-config"), "{err}");
     assert_eq!(allowance(), U256::from(100_000_000u64));
-    // A revocation is never held up: it is the owner's move when the agent's machine is
-    // lost. With a config that names no token it removes the permission, leaves the
-    // allowance and says so, naming the spender to clear.
+    // A read that fails is no answer (#780): a node that is over its limit for the one question
+    // which venue is pinned, or how much of the token is left to its spender, ends the revocation
+    // with nothing sent. Taken for "none", it left the allowance without a word.
+    let busy = |asked: String| {
+        node_with(&chain, move |request| {
+            let call = &request["params"][0];
+            let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_lowercase();
+            (request["method"] == "eth_call" && data.starts_with(&asked)).then(|| json!({"error": {"code": -32005, "message": "over the limit of requests"}}))
+        })
+    };
+    let selector = |signature: &str| hex::encode(&alloy::primitives::keccak256(signature)[..4]);
+    let word = |a: &str| hex::encode(a.parse::<Address>().unwrap().into_word());
+    let pinned = format!("{}{}{:0<64}{}", selector("venue(address,bytes32,address)"), word(&account), "74726431", word(&decoder));
+    let left = format!("{}{}", selector("allowance(address,address)"), word(&account));
+    for asked in [pinned, left] {
+        let out = chain.output_through(&busy(asked.clone()), &["permission", "revoke", "--agent", &plain, "--id", "0x74726431"]);
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(!out.status.success() && err.contains("over the limit of requests"), "{asked}: {err}");
+        assert_eq!(allowance(), U256::from(100_000_000u64));
+    }
+    // A revocation is not held up by a config without the terms: it is the owner's move when the
+    // agent's machine is lost. The installed mandate names every token it limits, so the
+    // allowance is taken back with a config that names neither the venue nor the token.
     let snapshot = chain.rpc("evm_snapshot", json!([]));
     let out = chain.cli(&["permission", "revoke", "--agent", &plain, "--id", "0x74726431"]);
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(out.status.success(), "{err}");
-    assert!(err.contains("is left standing") && err.to_lowercase().contains(&settlement.to_lowercase()), "{err}");
-    assert_eq!(allowance(), U256::from(100_000_000u64));
+    let (said, spender) = (err.to_lowercase(), settlement.to_lowercase());
+    assert!(said.contains(&format!("checked for an allowance to its spender {spender}: {}. every token", usd.to_lowercase())), "{err}");
+    assert!(!err.contains("left standing") && allowance().is_zero(), "{err}");
     chain.fails(&["demo", "--agent", &cfg]);
     assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+    // The terms no longer hold at the decoder (a job escrow's admin can bring that about): said on
+    // every command and refused where they would be installed. The mandate still comes off (#780).
+    let refuses = selector("checkConfig(bytes)");
+    let changed = node_with(&chain, move |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+        (request["method"] == "eth_call" && data.starts_with(&refuses)).then(|| json!({"error": {"code": 3, "message": "execution reverted", "data": "0x"}}))
+    });
+    let out = chain.output_through(&changed, &["permission", "rotate", "--agent", &cfg, "--old-id", "0x74726431"]);
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success() && err.contains("Error: the venue decoder") && err.contains("refuses this config's terms for it (`checkConfig`)"), "{err}");
+    assert_eq!(allowance(), U256::from(100_000_000u64));
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let out = chain.output_through(&changed, &["permission", "revoke", "--agent", &cfg, "--id", "0x74726431"]);
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success() && err.contains("venue:          the venue decoder") && allowance().is_zero(), "{err}");
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+    // and a node that does not answer that question is no refusal of the terms
+    let out = chain.output_through(&busy(selector("checkConfig(bytes)")), &["permission", "revoke", "--agent", &cfg, "--id", "0x74726431"]);
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success() && err.contains("asking the venue decoder") && !err.contains("refuses this config's terms"), "{err}");
     // With a config that names the token, though not the venue's terms, it reads the
     // allowance on the chain and takes it back in the same operation.
     let names_the_token = chain.config(
@@ -16690,6 +16732,20 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     chain.advance(3_601);
     let shown = done(&["job", "show", "2"]);
     assert_eq!((shown["state"].clone(), shown["ended"].clone(), shown["refundable"].clone()), (json!("funded"), json!(true), json!(true)));
+    // the escrow's admin changed its token since: the decoder refuses the terms, no new job is
+    // opened under them, and the price of this one still comes back (#780)
+    let refuses = hex::encode(&alloy::primitives::keccak256("checkConfig(bytes)")[..4]);
+    let changed = node_with(&chain, move |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+        (request["method"] == "eth_call" && data.starts_with(&refuses)).then(|| json!({"error": {"code": 3, "message": "execution reverted", "data": "0x"}}))
+    });
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let before = balance(acct);
+    let out = chain.output_through(&changed, &["job", "refund", "2", "--agent", &cfg]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && said.contains("venue:          the venue decoder") && balance(acct) > before, "{said}");
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
     let back = done(&["job", "refund", "2"]);
     assert_eq!((back["returned"].clone(), back["uncharged"].clone(), back["why"].clone()), (json!("4000000"), json!("4000000"), Value::Null));
     assert_eq!((balance(acct), balance(escrow_a)), (U256::from(HELD - 3_000_000), U256::ZERO));

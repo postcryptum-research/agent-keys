@@ -83,6 +83,17 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   it again instead of charging another; an answer that was paid for is given out
   whatever is wrong around it; and `channel withdraw` says what it does not know
   of the vouchers given (#777).
+- `permission revoke` and `permission rotate` no longer take a read that failed
+  for "no allowance": they end there with nothing sent (#780). A revocation with
+  a config that names neither a venue's terms nor its token takes the allowance
+  back all the same, by the tokens of the installed mandate, and terms that a
+  venue's decoder no longer takes stop what installs them and not the removal.
+  In `0.1.0-pre.5` each of the three could leave an allowance, or the mandate,
+  standing.
+- `agent-signer`: the key in an RPC's or a bundler's URL is taken out of an error
+  as the HTTP client prints the URL too (#780). In `0.1.0-pre.5` a line break at
+  the end of the variable was enough for the key to stay readable in the answer
+  of a tool of the MCP server.
 
 ### Changed
 
