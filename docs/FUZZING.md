@@ -2597,7 +2597,7 @@ had the transaction. In `the_account_registers_itself_in_the_identity_registry_a
 `the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof` and
 `jobs_paid_through_an_escrow_under_a_mandate` a node stands a block behind once an
 operation is in: the first request of each kind after that is answered as of the block
-before. The registration, the feedback and the job are named all the same, and where the
+before, and a receipt once more, since the wait for the transaction asks for it too. The registration, the feedback and the job are named all the same, and where the
 node never catches up the error says what was done and in which transaction. The same
 tests hold a file that is there already, a registry whose code this build has not read,
 the policy an account's permission is really installed with, a nonce that was used and a
