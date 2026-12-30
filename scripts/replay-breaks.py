@@ -14,9 +14,10 @@ Required here:
   there from the model's.
 Each break's line also says whether the rules the test states itself, without
 the model, fail too; the breaks they miss are named in BY_THE_MODEL_ONLY.
-A break that the corpus does not reach is named in OUTSIDE with the reason, so
-that a break added to scripts/kontrol-break.py is either caught by the replay or
-named here. A copy that does not build is a failure, not a break caught.
+A break that the corpus does not reach is named in OUTSIDE with the reason, and
+one of another contract than the policy begins with one of NOT_THE_POLICY, so that a
+break added to scripts/kontrol-break.py is either caught by the replay or named
+here. A copy that does not build is a failure, not a break caught.
 """
 import os
 import shutil
@@ -49,6 +50,8 @@ OUTSIDE = {
     "pre-verification-gas-not-counted": "the gas an operation pays for is its call gas limit alone, at 1 wei",
     "gas-not-priced": "every operation pays 1 wei per gas",
 }
+# The breaks of contracts that are not the policy: a P-256 module (P256Validator.sol and its kin) books nothing.
+NOT_THE_POLICY = ("p256-", "signer-", "timelock-")
 # The breaks that only the model's answers notice: the rules the test states
 # itself hold a carry to raising no count, and these lower one.
 BY_THE_MODEL_ONLY = {
@@ -119,7 +122,7 @@ def main():
     unknown = sorted(set(OUTSIDE) - set(listed))
     if unknown:
         sys.exit(f"named as outside the corpus, and not a break: {', '.join(unknown)}")
-    breaks = [b for b in listed if b not in OUTSIDE] + list(NOT_PROVED)
+    breaks = [b for b in listed if b not in OUTSIDE and not b.startswith(NOT_THE_POLICY)] + list(NOT_PROVED)
 
     with tempfile.TemporaryDirectory() as tmp:
         # the policy as it is; its build is the start of every copy's

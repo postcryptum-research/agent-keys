@@ -3320,13 +3320,15 @@ What it does not state. Why the Safe failed: under a prover the gas is symbolic 
 **Under Halmos alone.** The three proofs and the two breaks are in `scripts/halmos.py` and so on every pull request. Kontrol was tried on them by hand with the workflow's image, the project being the policy, its libraries and this harness: it passes the three in 18 min 34 s with two workers (2 min 1 s to build, under 4 GB), and it passes `check_safe_faithful_value` with `safe-tx-gas-not-held` applied as well, where Halmos fails it. Six probes with concrete words say why: under Kontrol's gas model `gasleft()` is below 3000, so the Safe's own `require(gasleft() >= max(safeTxGas * 64 / 63, safeTxGas + 2500) + 500)` (GS010) reverts every Safe transaction, a plain transfer the Safe can pay among them, and only the failed branch of each proof is reached, which holds with or without the judge's hold `[V 2026-12-27, the review of #683: the six probes; the cause inferred from the two on gasleft(), not read from the nodes]`. The three witnesses of `SafeFaithfulWitness.t.sol`, each asserting that no accepted transaction of its shape executes, pass under Kontrol as well (17 min 35 s with two workers), the same statement seen directly `[V 2026-12-27, the review of #683]`. A Kontrol pass therefore states nothing of the branch that matters, and `.github/workflows/kontrol.yml` leaves the proofs and their breaks out (`SAFE_HALMOS_ONLY_BREAKS`; the `bites` job refuses a break of this harness not named there). Halmos reaches the executed branch, and `SafeFaithfulWitness.t.sol` holds that it does: each witness must fail with an executed transaction. `kontrol prove --use-gas`, which tracks gas through the whole proof, was tried on the three witnesses: `setUp` does not complete in 30 minutes at 12 GB with two workers, the backend stopping before any witness is reached `[V 2026-12-27, the review of #683]`; more memory or one worker was not tried.
 
 **The same proofs under Halmos.** `scripts/halmos.py` runs the harnesses, unchanged, under Halmos 0.3.3, and `.github/workflows/halmos.yml` runs that on every pull request that touches `contracts/`. It requires what the Kontrol workflow requires, and each rule of its own is there for a way to pass without a proof:
-- **Every `check_` function of the five harnesses passes**, the names read from the files, so one that did not run is a failure.
+- **Every `check_` function of the eight harnesses passes**, the names read from the files, so one that did not run is a failure.
 - **Each break fails its proof with a counterexample** that Halmos calls valid. A timeout, an unknown instruction or a proof none of whose paths reach its end is a failure.
 - **No loop was cut at the bound.** Halmos unrolls loops to a bound (4 here) and says "PASS", with a warning, when that left paths unexplored. With a bound of 1 it says so of `check_allowance_mustBeWithdrawn` and `check_tokenBatch_twoLegs`, and the script refuses the run [V 2026-12-22].
 - **Both witnesses of `NativeFaceWitness.t.sol` fail**, with an accepted registration and a reclaim that went through (above), **and the three of `SafeFaithfulWitness.t.sol`**, each with a Safe transaction that executed.
 - **Both witnesses of `PayeeWitness.t.sol` find an accepted transfer**, with the recipient symbolic too, which Kontrol does not (above). So under Halmos `check_payee_listed` is about accepted transfers: of every recipient word, only the listed payee's address is accepted. With the bits above the address not checked (`payee-high-bits-ignored`) it fails, where under Kontrol it still passed [V 2026-12-22].
 
-With four at a time the whole script took 53 s for 23 proofs, 25 breaks and the witnesses [V 2026-12-22, on `793223fe0a8c3c765ff544229b51407240ec9678`], and takes 2 min 18 s for 33 proofs, 33 breaks and the four witnesses, 39 of 39 as they must be [V 2026-12-25, with the harness of the native face], 3 min 55 s for 39 proofs, 42 breaks and the witnesses, 48 of 48 [V 2026-12-26, with the proofs of gas and of a budget per day, #663], 4 min 14 s for 42 proofs, 43 breaks and the three witness files, 51 of 51 [V 2026-12-26, with the Safe harness], and 9 min 24 s with two at a time for 42 proofs, 44 breaks and the three witness files, 52 of 52 [V 2026-12-27, with the three gas words symbolic and the Safe's balance stated]. Kontrol, on the contracts of its parent branch, took 2 h 23 min for the job of the proofs and 11 to 52 min for each break ([run 50597300421](https://github.com/postcryptum-research/agent-keys/actions/runs/50597300421)). Halmos and what it needs, the solver z3 among it, are pinned by hash in `scripts/halmos-requirements.txt`. To run it: `python3 -m venv halmos-env`, `halmos-env/bin/pip install --require-hashes -r scripts/halmos-requirements.txt`, and `HALMOS=$PWD/halmos-env/bin/halmos scripts/halmos.py`.
+With four at a time the whole script took 53 s for 23 proofs, 25 breaks and the witnesses [V 2026-12-22, on `793223fe0a8c3c765ff544229b51407240ec9678`], and takes 2 min 18 s for 33 proofs, 33 breaks and the four witnesses, 39 of 39 as they must be [V 2026-12-25, with the harness of the native face], 3 min 55 s for 39 proofs, 42 breaks and the witnesses, 48 of 48 [V 2026-12-26, with the proofs of gas and of a budget per day, #663], 4 min 14 s for 42 proofs, 43 breaks and the three witness files, 51 of 51 [V 2026-12-26, with the Safe harness], and 9 min 24 s with two at a time for 42 proofs, 44 breaks and the three witness files, 52 of 52 [V 2026-12-27, with the three gas words symbolic and the Safe's balance stated], 5 min 20 s with four at a time for 53 proofs, 58 breaks and the three witness files, 67 of 67 [V 2026-12-29, with the validator's harness], and 6 min 20 s for 65 proofs, 71 breaks and the three, 81 of 81 [V 2026-12-29, with the signer's], and 6 min 17 s with six at a time for 83 proofs, 95 breaks and the three, 106 of 106 [V 2026-12-29, with the delayed recovery key's]. Kontrol, on the contracts of its parent branch, took 2 h 23 min for the job of the proofs and 11 to 52 min for each break ([run 50597300421](https://github.com/postcryptum-research/agent-keys/actions/runs/50597300421)). Halmos and what it needs, the solver z3 among it, are pinned by hash in `scripts/halmos-requirements.txt`. To run it: `python3 -m venv halmos-env`, `halmos-env/bin/pip install --require-hashes -r scripts/halmos-requirements.txt`, and `HALMOS=$PWD/halmos-env/bin/halmos scripts/halmos.py`.
+
+The script gives a query five minutes, where Halmos's own limit is 60 s: on a CI machine a query of `earlier-period-refunded` ran past the 60 s, and the run failed with nothing wrong in it [V 2026-12-29]. A timeout stays a failure, so the longer limit lets nothing pass. For a break or a witness Halmos stops at the first counterexample it calls valid (`--early-exit`): the solver never answers some of the queries after it, those on the curve's equation among them, and each would take its five minutes. A proof has every query answered. With both, 65 proofs, 71 breaks and the three witness files take 4 min 4 s with six at a time, 81 of 81 [V 2026-12-29].
 
 It stands beside Kontrol and does not replace it. Kontrol proves on KEVM, a formal semantics of the EVM. Halmos has a symbolic EVM of its own, a bound on every loop, and assumptions about `keccak256` (that two different inputs do not collide, among them), which is also how it relates a symbolic recipient to the listed one. A pull request learns from Halmos within minutes that a rule no longer holds; the stronger statement stays Kontrol's.
 
@@ -3340,3 +3342,133 @@ It stands beside Kontrol and does not replace it. Kontrol proves on KEVM, a form
 - **"A refusal books nothing", of the policy alone.** In every proof that statement is the harness reverting on a refusal, as the EntryPoint's `handleOps` does (`FailedOp`, "AA24 signature error"). The policy books leg by leg and returns its refusal without reverting (the [V] note above), so the undo is the EntryPoint's, not shown of the policy.
 - **Faithfulness beyond its model.** The faithfulness proofs replay the judged call through Kernel's `ExecLib` without Kernel's check of the caller, against a token that moves exactly the amount it is told (`Recorder`): a token that takes a fee or moves another amount is not modelled. They hold because the policy and the account decode with the same library at the same revision: `AgentPolicy.sol` imports `LibERC7579` from the Solady that Kernel pins, which Kernel's `ExecLib` decodes with, not from the repository's newer Solady. The two decode a well-formed batch alike and part on a malformed one: a batch whose length word lies past the end of its data is read by Kernel's copy from beyond, and refused by the newer one with `DecodingError()`. `contracts/test/DecoderPin.t.sol` fails if the policy's import is pointed at the newer copy [V 2026-12-01: with the import repointed in a copy of the policy, `test_policyDecodesWithTheAccountsCopy` fails with `DecodingError()`], and holds that its batch still tells the two copies apart.
 - **Faithfulness inside a Safe.** The faithfulness proofs of `BudgetProof.t.sol` execute the account's single and batch paths; the differential tests were long the only evidence for a Safe's, and that evidence missed #190: a Safe transaction with a nonzero `safeTxGas` does not revert when its inner call fails, so a call the policy judged could go unmade, a withdrawal of an allowance among them. The fuzzing and this harness built Safe transactions with `safeTxGas` and `baseGas` at 0 and varied only `gasPrice`. The policy refuses both words other than 0 since #191. Since #193 the differential in `PolicyFuzz.t.sol` draws each of the three words other than 0 now and then (1, or any word) and requires the refusal, not only that the source and the recorded instance agree. This harness still builds them at 0 and does not run a Safe's execution. `SafeFaithfulProof.t.sol` does (above, "Faithfulness inside a Safe"): a value, a token transfer and a MultiSend through a real Safe, with the three gas words symbolic and the Safe's own balance stated, under Halmos (Kontrol reaches no Safe transaction that executes, above). A unit test runs one shape through the EntryPoint as well: `test_safe_aFailingInnerCallFailsTheOperation` (`AgentPermission.t.sol`) sends #190's operation with all three words at 0 through the EntryPoint, Kernel's batch, a Safe and the token. Validation accepts it, the withdrawal reverts at execution, the Safe reverts with it, and the operation's execution fails: no allowance stands and the Safe's nonce does not move. With the rule on `safeTxGas` removed and the withdrawal given a `safeTxGas` of 1, that test fails [V 2026-11-25]. What stays unproven there is a Safe of another revision than the pinned one, and a refund in a gas token or to a named receiver: the gas token and the refund receiver are 0 in every proof (with `gasPrice` held to 0 the Safe reads neither).
+
+## Beyond fuzzing: a proof of the P-256 modules
+
+### The validator
+
+`P256Validator` holds one key for each account and judges that account's signatures: the owner's key where it is the root validator, which can do anything the account can. It is small enough to be stated whole ([#663](https://github.com/postcryptum-research/agent-keys/issues/663), item C). `contracts/test/P256ValidatorProof.t.sol` does, on the bytecode that is deployed, and Kontrol and Halmos prove it.
+
+**The precompile is trusted, not proven.** Which signatures are valid is the chain's to say (EIP-7951, RIP-7212). A stand-in at the precompile's address answers yes to one question alone, five words the statement gives it, and no to anything else. So "accepted exactly when the precompile accepts this hash and signature under the installed key" is a statement about the question the validator asks: a word swapped, another account's key or another hash is another question, and is answered no. In the statements about what is refused before the question, the stand-in says yes to everything, so that nothing but the validator's own check refuses.
+
+| Proof | What holds, for any words |
+|---|---|
+| `check_install` | a key is taken exactly when its x is not 0 and it is on the curve; then both words are stored as given, and otherwise nothing is |
+| `check_install_knownPoints` | refused: the curve's point with x = 0, which the module would read as "no key" (#577), and points of the curve with x or y written past the field's prime, which the precompile would never accept |
+| `check_install_length` | install data that is not 64 bytes is refused, at 0, 32, 63, 65 and 96 bytes |
+| `check_install_once` | an account with a key cannot install another over it, whatever the words; the first key stays |
+| `check_uninstall` | a removal clears both words, and another key can then be installed: the rotation |
+| `check_uninstall_withoutKey` | refused where there is no key |
+| `check_validate` | an operation is accepted (0) exactly when s is in the lower half of the order and the precompile accepts the operation's hash and the signature under the stored key; otherwise it is refused (1), without a revert; the key stays as it was |
+| `check_erc1271` | the same of an ERC-1271 request, whoever asks |
+| `check_signature_length` | a signature that is not 64 bytes is refused, at 0, 32, 63, 65 and 96 bytes, by both entries |
+| `check_noKey` | an account without a key accepts nothing, before one was installed and after it was removed |
+| `check_isolation` | an operation is judged under the key of the account that calls and never of the account it names; another account's install and removal leave the key alone |
+
+`check_uninstall`, `check_validate` and `check_erc1271` write the key to storage and are of any two words with x not 0. A prover finds no point of the curve by itself, so of an installed key with no value given it could show nothing; any words are more than any key.
+
+**Each rule broken alone** (`scripts/kontrol-break.py`, in `P256Validator.sol` and `P256Point.sol`):
+
+| Break | Proof that must fail |
+|---|---|
+| `p256-key-written-over`: an install does not ask whether there is a key | `check_install_once` |
+| `p256-install-longer-data`: install data of more than 64 bytes taken | `check_install_length` |
+| `p256-key-off-the-curve`: the point not checked | `check_install` |
+| `p256-key-with-x-zero`: x = 0 taken where the point is on the curve | `check_install_knownPoints` |
+| `p256-x-past-the-prime`, `p256-y-past-the-prime`: that coordinate not held below the prime | `check_install_knownPoints` |
+| `p256-y-left-behind`: a removal clears x alone | `check_uninstall` |
+| `p256-removed-without-key`: a removal does not ask whether there is a key | `check_uninstall_withoutKey` |
+| `p256-longer-signature`: a signature of more than 64 bytes taken | `check_signature_length` |
+| `p256-no-key-asked-about`: the precompile asked about an account without a key | `check_noKey` |
+| `p256-high-s-accepted`: the malleable form of a signature accepted | `check_validate` |
+| `p256-r-and-s-swapped`: the precompile asked with r and s exchanged | `check_erc1271` |
+| `p256-key-of-the-account-named`: an operation judged under the key of the account it names | `check_isolation` |
+
+### The signer
+
+`P256Signer` holds the agent's key: one for each permission of each account, and a count of the account's permissions that use it, which is what `isInitialized` answers from. `contracts/test/P256SignerProof.t.sol` states it whole, with the same stand-in. Ids are any words.
+
+| Proof | What holds, for any words and any id |
+|---|---|
+| `check_install` | a key is taken exactly when its x is not 0 and it is on the curve; then both words are stored under the permission and it is counted, and otherwise nothing changes |
+| `check_install_knownPoints`, `check_install_length` | refused as by the validator; the lengths are 0, 31, 32, 95, 97 and 128 bytes, the id's 32 among them |
+| `check_install_once` | a permission with a key cannot get another over it, whatever the words; the first key and the count stay |
+| `check_uninstall` | a removal clears both words and takes one off the count, at any count but 0 (a stored key was counted); another key can then be installed under the id |
+| `check_uninstall_withoutKey` | refused where the permission has no key, whatever the account's count, which stays |
+| `check_twoPermissions` | two permissions of an account have each their key and are counted each; the removal of one leaves the other's, and the count goes back to 0 with the second |
+| `check_operation`, `check_erc1271` | accepted exactly when s is in the lower half of the order and the precompile accepts the hash and the signature under the permission's stored key; otherwise refused without a revert |
+| `check_signature_length`, `check_noKey` | as for the validator |
+| `check_isolation` | a signature is judged under the key of the permission named and of the account that calls: refused under another permission's key and under another account's of the same id, whatever account the operation names |
+
+| Break | Proof that must fail |
+|---|---|
+| `signer-key-written-over`, `signer-install-longer-data`, `signer-key-off-the-curve`, `signer-key-with-x-zero`, `signer-y-left-behind`, `signer-removed-without-key`, `signer-longer-signature`, `signer-no-key-asked-about`, `signer-high-s-accepted`, `signer-r-and-s-swapped`, `signer-key-of-the-account-named` | the signer's proof of the same rule as the validator's break of that name (`check_operation` for the malleable form) |
+| `signer-not-counted`: an install sets the count to 1 | `check_twoPermissions` |
+| `signer-not-uncounted`: a removal leaves the count | `check_uninstall` |
+
+**The assumption.** That two ids, or two accounts, are two places in storage rests on the provers' assumption that the hash has no collisions. A key has two words, at a hash and at the place after it, so with two permissions side by side the prover must know as well that one hash is not another plus 1. Halmos takes a storage location apart into its keys and its offset, which has that built in `[V: `SolidityStorage.decode` of its `sevm.py`]`. Kontrol has no such rule, so under it `check_twoPermissions` and `check_isolation`, and their breaks, are built with `FACE-OFFSETS` of `contracts/test/NativeFaceLemmas.k`, the assumption two proofs of the native face take (above). Without it both fail, at a read of the second id's x that stays undecided against the first id's second word, and `WORD-DIFFERENCE` of `VenueCallLemmas.k` in its place does not help [V 2026-12-29]. So under Kontrol these two are proofs under the assumption, and the other ten are not. With it in place each of their breaks still fails its proof, at a failing node with a model: `signer-not-counted` and `signer-key-of-the-account-named` [V 2026-12-29].
+
+### The recovery key behind a delay
+
+`TimelockedP256RecoveryValidator` keeps a cold key that can make itself the account's root, after a start that everybody can see and a delay the owner chose. `contracts/test/TimelockProof.t.sol` states what that promise rests on, for both kinds of instance: one for a mainnet, whose least delay is a day, and one for a rehearsal, with ten minutes.
+
+| Proof | What holds, for any words and times |
+|---|---|
+| `check_install` | a key is taken exactly when its x is not 0, it is on the curve and its delay is between the instance's least and 30 days; then no recovery is on record |
+| `check_install_knownPoints`, `check_install_length`, `check_install_once`, `check_uninstall_withoutKey` | as for the validator; the lengths are 0, 64, 95, 97 and 128 bytes |
+| `check_uninstall` | the key, the delay and a start on record are cleared and the number of starts stays; a key installed next has no start |
+| `check_startHash` | what the recovery key signs to start is the hash of the tag, the chain, this contract, the account and the number of starts |
+| `check_start` | a start is taken exactly when none that can still be used is on record, s is in the lower half and the precompile accepts the digest under the account's key; then the takeover is ready the delay from now and the start is counted; otherwise nothing changes |
+| `check_start_byAnyone` | the same signature is judged alike whoever sends it. Under Halmos alone, see below |
+| `check_start_onceForASignature` | a signature that started one recovery starts no other, however long after |
+| `check_takeover` | before it is root, the key's one call is accepted exactly when a start is on record and the precompile accepts the operation; the answer is valid from the start's time until 7 days after it, and the start stays on record |
+| `check_takeover_otherCall` | a call with another hash than the takeover's is refused, whatever the signature: any selector and six words, and calls of 0, 4, 197 and 228 bytes |
+| `check_takeover_afterDelay` | from the install through the start to the takeover: the answer is valid no sooner than the delay after the start, and that is at least the instance's least |
+| `check_root` | as root, an operation is accepted exactly when the precompile accepts it; the first one accepted clears the start, so that after the handover there is no takeover without a new one |
+| `check_erc1271` | an ERC-1271 request is refused, as root too |
+| `check_signature_length`, `check_noKey` | refused by the start and by the operations, as root too |
+| `check_isolation` | a start and an operation are judged under the key of the account started or calling, never of another: an operation is refused under another account's key and accepted under its own, whatever account it names; another account's start and removal leave this one's record |
+
+Times are of 40 bits, about 34,000 years. That two calls, or two starts, have not one hash is assumed.
+
+`check_start_byAnyone` and its break are Halmos's alone. Kontrol 1.0.255 takes an unknown sender as each account it knows and as none of them; in the last case it does not write down that it is none, asks the same again at the next step, and does so without end: after an hour the proof had 157 finished paths and still one that split ten ways [V 2026-12-29]. `check_start` has the harness itself as the sender, under both provers.
+
+| Break | Proof that must fail |
+|---|---|
+| `timelock-key-written-over`, `timelock-install-longer-data`, `timelock-key-off-the-curve`, `timelock-key-with-x-zero`, `timelock-removed-without-key`, `timelock-longer-signature`, `timelock-no-key-asked-about`, `timelock-key-of-the-account-named` | the proof of the same rule as the validator's break of that name |
+| `timelock-high-s-accepted`: the malleable form of a signature accepted | `check_root` |
+| `timelock-delay-too-short`, `timelock-delay-too-long`: that end of the range not held | `check_takeover_afterDelay` |
+| `timelock-start-left-behind`: a removal clears x alone | `check_uninstall` |
+| `timelock-started-over`: a start taken while one can still be used | `check_start` |
+| `timelock-start-unsigned`: a start taken without the key's signature | `check_isolation` |
+| `timelock-start-by-the-account-alone`: a start taken from the account itself and nobody else | `check_start_byAnyone` |
+| `timelock-start-not-counted`: a start does not raise the number | `check_start_onceForASignature` |
+| `timelock-start-without-delay`: a takeover ready at once | `check_takeover_afterDelay` |
+| `timelock-start-for-any-account`: the digest without the account | `check_startHash` |
+| `timelock-takeover-any-call`: the recovery key's call not looked at | `check_takeover_otherCall` |
+| `timelock-takeover-without-start`: a takeover with none on record | `check_takeover` |
+| `timelock-takeover-at-once`, `timelock-takeover-for-ever`: the answer without its beginning, or without its end | `check_takeover` |
+| `timelock-root-keeps-start`: the start left on record by the root's first operation | `check_root` |
+| `timelock-answers-erc1271`: a signature vouched for | `check_erc1271` |
+
+### Of all three
+
+`contracts/test/P256ValidatorProofSamples.t.sol`, `P256SignerProofSamples.t.sol` and `TimelockProofSamples.t.sol` run the statements on sample values under `forge test`, and hold that a key is taken and a signature accepted at all. Foundry lets no code be put at the address of a precompile it has, so there the precompile's answers are mocked (`P256MockedPrecompile.sol`).
+
+**Found while writing it.** The first stand-in had a function that set its answer. Halmos failed `check_isolation` with a hash whose first four bytes were that function's selector: what a precompile is asked begins with the hash, so the call went to the function and not to the answer. A contract at a precompile's address must have no function.
+
+**The name Kontrol's proofs are built with.** `contracts/test/P256Lemmas.k`, a definition with no assumption in it: `#curveEquation(X, Y)` stands for P-256's equation as the contract computes it. Of two unknown words the solver cannot tell whether the equation can hold, and Kontrol gives a proof up where a branch stays undecided. Without the name `check_install` stood at that branch for 12 minutes under Kontrol's own setting of ten retries for a query, and was stopped; with two retries it ended with the solver's error after 44 s [V 2026-12-29]. Under the name both branches are open, and the proof shows that the key is taken on the one and refused on the other. Halmos closes the same proof without it.
+
+**Two theorems.** They are built in beside that name, and neither assumes anything.
+- `SHIFTED-OUT`, in the same file: a number of N bits, shifted right by N, is 0. Kontrol has no rule for it. The recovery's delay and its start are 48 bits each of one word, and without the rule "no start is on record" stays open beside a delay whose bits above the 48th are not 0: `check_install`, `check_start`, `check_takeover` and `check_root` then fail on a path no execution takes, and pass with it [V 2026-12-29].
+- `WORD-DIFFERENCE`, of `contracts/test/VenueCallLemmas.k`: two words differ by 0 exactly when they are equal. The compiler compares the hash of the recovery key's call with the takeover's by subtracting them, the harness by their equality, and without the rule Kontrol takes the first for equal where it takes the second for different: `check_takeover_otherCall` fails there [V 2026-12-29].
+
+**An unknown account under Kontrol.** Kontrol takes the hash of an unknown value for different from every known hash (`keccak-eq-conc-false` of its `keccak.md`) [V 1.0.255]. So where a contract looks up an unknown address in a mapping, the prover never follows the case in which it is an account the harness wrote a record for: it finds an empty record there. The modules look up the account that calls, which the harness knows, so nothing is dropped from what is proven of them. What the rule can hide is a mistake. If the recovery key's module read the key of the account an operation names (`timelock-key-of-the-account-named`), a refusal "whatever account is named" would still pass under Kontrol: the mistake shows only where `named` is the other account, and that case is never followed. Halmos follows it and refutes the break. So `check_isolation` asks about the other account by its own address besides `named`, in the validator's harness too, and says what is accepted whatever account is named; with both, each prover catches the break. The signer's keys lie under an id that is unknown itself, and two unknown hashes are compared by what they are made of, so there nothing is dropped. The same rule is why `check_payee_listed` reaches no accepted transfer under Kontrol (above).
+
+**What the runs took** [V 2026-12-29]. Kontrol 1.0.255 passes the eleven in 11 min 58 s with two workers, after a build of 2 min 4 s, under 4 GB; the longest is `check_isolation`, 5 min alone in the form it has now. With `p256-key-off-the-curve` applied it fails `check_install` with x equal to the field's prime, in 1 min 29 s. Of the signer's twelve it passes ten in a run of all twelve that took 14 min 12 s, the longest `check_signature_length` with 5 min 15 s, and the two under the assumption in 9 min 7 s. Of the delayed recovery key's eighteen it passes the seventeen it is asked, in one run of 43 min, the longest `check_signature_length` with 15 min 22 s; `check_isolation` as it stands takes 13 min 26 s alone. Halmos 0.3.3 passes the validator's eleven, the signer's twelve and the delayed recovery key's eighteen, no loop cut at the bound, and fails the proof named for each of the fifty breaks with a counterexample it calls valid. In CI each break is a job of its own under Kontrol.
+
+**What it does not prove.**
+- **The curve.** The equation is written in the harness in the order the contract computes it, so the prover holds two expressions to be one and knows nothing of P-256. That the equation is the curve's is held by the keys that install under `forge test`, those of real hardware among them (`contracts/test/P256Validator.t.sol`).
+- **Solady's fallback verifier.** Where a chain has no precompile, Solady's `P256` asks a verifier contract if there is one. The account at that address is empty in the harness, so nothing is said of a chain that relies on it.
+- **Kernel's side.** That Kernel calls the module as the account, and refuses what the module refuses, is not modelled; the tests with the real Kernel hold it (`contracts/test/P256Validator.t.sol`, `AgentPermission.t.sol`).
+- **Other lengths.** Any content, at the lengths named.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Breaks one rule of AgentPolicy, in a copy, for the proof that must catch it.
+"""Breaks one rule of a contract, in a copy, for the proof that must catch it.
 
     scripts/kontrol-break.py <break> <path to AgentPolicy.sol>   # prints the proof, as Contract.name
     scripts/kontrol-break.py --list                               # the breaks, one per line
@@ -9,10 +9,13 @@ contracts/test/VenueCallProof.t.sol proves of a call a venue's decoder
 judged (issue #225), and that contracts/test/NativeFaceProof.t.sol proves of
 an x402 authorization in the native token's ERC-20 face (issue #568), and
 that contracts/test/SafeFaithfulProof.t.sol proves of a Safe transaction's
-execution (issue #663), is broken here alone, and
-.github/workflows/kontrol.yml requires its proof to fail (issue #130, item
-3): a proof that still passed with its rule broken would prove nothing
-about that rule.
+execution (issue #663), and every rule of P256Validator, of P256Signer and
+of TimelockedP256RecoveryValidator, which
+contracts/test/P256ValidatorProof.t.sol, contracts/test/P256SignerProof.t.sol
+and contracts/test/TimelockProof.t.sol prove (the same issue), is broken here
+alone, and .github/workflows/kontrol.yml requires its proof to fail (issue
+#130, item 3): a proof that still passed with its rule broken would prove
+nothing about that rule.
 
 A break is a text replacement inside one function, found by its signature,
 so that comments added around the code do not move it. The replacement must
@@ -20,7 +23,9 @@ match exactly once in that function; anything else is an error, not a pass.
 A break of a fixed part or of the code the policy shares with one names its
 file, beside AgentPolicy.sol (`policy/PolicyInstall.sol`,
 `policy/PolicyLedger.sol`, `policy/PolicyRecords.sol`), and so does a break
-of a judge (`judges/SafeShapes.sol`); the others are in AgentPolicy.sol.
+of a judge (`judges/SafeShapes.sol`) or of a P-256 module (`P256Validator.sol`,
+`P256Signer.sol`, `TimelockedP256RecoveryValidator.sol`, `P256Point.sol`); the
+others are in AgentPolicy.sol.
 """
 import os
 import re
@@ -141,6 +146,110 @@ BREAKS = [
      "if (chargedIn == c.periodSeen) {", "if (true) {", "policy/PolicyRecords.sol"),
     ("native-total-not-refunded", "NativeFaceProof.check_reclaim_carriedTotals", "_giveBack",
      "if (c.hasTotal) {", "if (false) {", "policy/PolicyRecords.sol"),
+    # the validator of the owner's or the agent's key (#663, item C)
+    ("p256-key-written-over", "P256ValidatorProof.check_install_once", "onInstall",
+     "if (_isInitialized(msg.sender)) revert AlreadyInitialized(msg.sender);", "", "P256Validator.sol"),
+    ("p256-install-longer-data", "P256ValidatorProof.check_install_length", "onInstall",
+     "data.length != 64", "data.length < 64", "P256Validator.sol"),
+    ("p256-key-off-the-curve", "P256ValidatorProof.check_install", "onInstall",
+     "x == 0 || !P256Point.isOnCurve(x, y)", "x == 0", "P256Validator.sol"),
+    ("p256-key-with-x-zero", "P256ValidatorProof.check_install_knownPoints", "onInstall",
+     "x == 0 || !P256Point.isOnCurve(x, y)", "!P256Point.isOnCurve(x, y)", "P256Validator.sol"),
+    ("p256-x-past-the-prime", "P256ValidatorProof.check_install_knownPoints", "isOnCurve",
+     "x >= P || y >= P", "y >= P", "P256Point.sol"),
+    ("p256-y-past-the-prime", "P256ValidatorProof.check_install_knownPoints", "isOnCurve",
+     "x >= P || y >= P", "x >= P", "P256Point.sol"),
+    ("p256-y-left-behind", "P256ValidatorProof.check_uninstall", "onUninstall",
+     "delete publicKeys[msg.sender];", "delete publicKeys[msg.sender].x;", "P256Validator.sol"),
+    ("p256-removed-without-key", "P256ValidatorProof.check_uninstall_withoutKey", "onUninstall",
+     "if (!_isInitialized(msg.sender)) revert NotInitialized(msg.sender);", "", "P256Validator.sol"),
+    ("p256-longer-signature", "P256ValidatorProof.check_signature_length", "_verify",
+     "signature.length != 64", "signature.length < 64", "P256Validator.sol"),
+    ("p256-no-key-asked-about", "P256ValidatorProof.check_noKey", "_verify",
+     "if (key.x == 0) return false;", "", "P256Validator.sol"),
+    ("p256-high-s-accepted", "P256ValidatorProof.check_validate", "_verify",
+     "P256.verifySignature(", "P256.verifySignatureAllowMalleability(", "P256Validator.sol"),
+    ("p256-r-and-s-swapped", "P256ValidatorProof.check_erc1271", "_verify",
+     "(hash, r, s, key.x, key.y)", "(hash, s, r, key.x, key.y)", "P256Validator.sol"),
+    ("p256-key-of-the-account-named", "P256ValidatorProof.check_isolation", "validateUserOp",
+     "_verify(msg.sender, userOpHash, userOp.signature)", "_verify(userOp.sender, userOpHash, userOp.signature)",
+     "P256Validator.sol"),
+    # the signer of an agent's permission (#663, item C)
+    ("signer-key-written-over", "P256SignerProof.check_install_once", "onInstall",
+     "if (publicKeys[id][msg.sender].x != 0) revert AlreadyInitialized(msg.sender);", "", "P256Signer.sol"),
+    ("signer-install-longer-data", "P256SignerProof.check_install_length", "onInstall",
+     "data.length != 96", "data.length < 96", "P256Signer.sol"),
+    ("signer-key-off-the-curve", "P256SignerProof.check_install", "onInstall",
+     "x == 0 || !P256Point.isOnCurve(x, y)", "x == 0", "P256Signer.sol"),
+    ("signer-key-with-x-zero", "P256SignerProof.check_install_knownPoints", "onInstall",
+     "x == 0 || !P256Point.isOnCurve(x, y)", "!P256Point.isOnCurve(x, y)", "P256Signer.sol"),
+    ("signer-not-counted", "P256SignerProof.check_twoPermissions", "onInstall",
+     "usedIds[msg.sender]++;", "usedIds[msg.sender] = 1;", "P256Signer.sol"),
+    ("signer-y-left-behind", "P256SignerProof.check_uninstall", "onUninstall",
+     "delete publicKeys[id][msg.sender];", "delete publicKeys[id][msg.sender].x;", "P256Signer.sol"),
+    ("signer-not-uncounted", "P256SignerProof.check_uninstall", "onUninstall",
+     "usedIds[msg.sender]--;", "", "P256Signer.sol"),
+    ("signer-removed-without-key", "P256SignerProof.check_uninstall_withoutKey", "onUninstall",
+     "if (publicKeys[id][msg.sender].x == 0) revert NotInitialized(msg.sender);", "", "P256Signer.sol"),
+    ("signer-longer-signature", "P256SignerProof.check_signature_length", "_verify",
+     "signature.length != 64", "signature.length < 64", "P256Signer.sol"),
+    ("signer-no-key-asked-about", "P256SignerProof.check_noKey", "_verify",
+     "if (key.x == 0) return false;", "", "P256Signer.sol"),
+    ("signer-high-s-accepted", "P256SignerProof.check_operation", "_verify",
+     "P256.verifySignature(", "P256.verifySignatureAllowMalleability(", "P256Signer.sol"),
+    ("signer-r-and-s-swapped", "P256SignerProof.check_erc1271", "_verify",
+     "(hash, r, s, key.x, key.y)", "(hash, s, r, key.x, key.y)", "P256Signer.sol"),
+    ("signer-key-of-the-account-named", "P256SignerProof.check_isolation", "checkUserOpSignature",
+     "_verify(id, msg.sender, userOpHash, userOp.signature)", "_verify(id, userOp.sender, userOpHash, userOp.signature)", "P256Signer.sol"),
+    # the recovery key behind a delay (#663, item C)
+    ("timelock-key-written-over", "TimelockProof.check_install_once", "onInstall",
+     "if (_isInitialized(msg.sender)) revert AlreadyInitialized(msg.sender);", "", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-install-longer-data", "TimelockProof.check_install_length", "onInstall",
+     "data.length != 96", "data.length < 96", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-key-off-the-curve", "TimelockProof.check_install", "onInstall",
+     "x == 0 || !P256Point.isOnCurve(x, y)", "x == 0", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-key-with-x-zero", "TimelockProof.check_install_knownPoints", "onInstall",
+     "x == 0 || !P256Point.isOnCurve(x, y)", "!P256Point.isOnCurve(x, y)", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-delay-too-short", "TimelockProof.check_takeover_afterDelay", "onInstall",
+     "delay < MIN_DELAY || delay > MAX_DELAY", "delay > MAX_DELAY", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-delay-too-long", "TimelockProof.check_takeover_afterDelay", "onInstall",
+     "delay < MIN_DELAY || delay > MAX_DELAY", "delay < MIN_DELAY", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-start-left-behind", "TimelockProof.check_uninstall", "onUninstall",
+     "delete _recoveries[msg.sender];", "delete _recoveries[msg.sender].x;", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-removed-without-key", "TimelockProof.check_uninstall_withoutKey", "onUninstall",
+     "if (!_isInitialized(msg.sender)) revert NotInitialized(msg.sender);", "", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-started-over", "TimelockProof.check_start", "start",
+     "if (readyAt != 0 && block.timestamp <= readyAt + WINDOW) revert AlreadyStarted(readyAt);", "", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-start-unsigned", "TimelockProof.check_isolation", "start",
+     "if (!_verify(account, startHash(account), signature)) revert InvalidStart();", "", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-start-by-the-account-alone", "TimelockProof.check_start_byAnyone", "start",
+     "starts[account]++;", "if (msg.sender != account) revert InvalidStart(); starts[account]++;", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-start-not-counted", "TimelockProof.check_start_onceForASignature", "start",
+     "starts[account]++;", "", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-start-without-delay", "TimelockProof.check_takeover_afterDelay", "start",
+     "uint48(block.timestamp) + recovery_.delay", "uint48(block.timestamp)", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-start-for-any-account", "TimelockProof.check_startHash", "startHash",
+     "address(this), account, starts[account]", "address(this), starts[account]", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-takeover-any-call", "TimelockProof.check_takeover_otherCall", "validateUserOp",
+     "if (keccak256(userOp.callData) != keccak256(takeover)) return SIG_VALIDATION_FAILED_UINT;", "", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-takeover-without-start", "TimelockProof.check_takeover", "validateUserOp",
+     "if (readyAt == 0) return SIG_VALIDATION_FAILED_UINT;", "", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-takeover-at-once", "TimelockProof.check_takeover", "validateUserOp",
+     "ValidAfter.wrap(readyAt)", "ValidAfter.wrap(0)", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-takeover-for-ever", "TimelockProof.check_takeover", "validateUserOp",
+     "ValidUntil.wrap(readyAt + WINDOW)", "ValidUntil.wrap(0)", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-root-keeps-start", "TimelockProof.check_root", "validateUserOp",
+     "if (readyAt != 0) recovery_.readyAt = 0;", "", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-longer-signature", "TimelockProof.check_signature_length", "_verify",
+     "signature.length != 64", "signature.length < 64", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-no-key-asked-about", "TimelockProof.check_noKey", "_verify",
+     "if (x == 0) return false;", "", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-high-s-accepted", "TimelockProof.check_root", "_verify",
+     "P256.verifySignature(", "P256.verifySignatureAllowMalleability(", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-key-of-the-account-named", "TimelockProof.check_isolation", "validateUserOp",
+     "_verify(msg.sender, userOpHash, userOp.signature)", "_verify(userOp.sender, userOpHash, userOp.signature)", "TimelockedP256RecoveryValidator.sol"),
+    ("timelock-answers-erc1271", "TimelockProof.check_erc1271", "isValidSignatureWithSender",
+     "return ERC1271_INVALID;", "return 0x1626ba7e;", "TimelockedP256RecoveryValidator.sol"),
 ]
 
 

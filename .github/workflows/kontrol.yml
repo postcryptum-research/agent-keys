@@ -1,13 +1,15 @@
 name: kontrol
 # The budget proofs of contracts/test/BudgetProof.t.sol and the proofs of a
 # decoder's call of contracts/test/VenueCallProof.t.sol, the payee list's of
-# contracts/test/PayeeProof.t.sol and those of an x402 authorization in the
-# native token's face of contracts/test/NativeFaceProof.t.sol under Kontrol
-# (KEVM), issues #130, #225, #568 and #663, and each rule of the policy broken
+# contracts/test/PayeeProof.t.sol, those of an x402 authorization in the
+# native token's face of contracts/test/NativeFaceProof.t.sol and those of the
+# P-256 modules of contracts/test/P256ValidatorProof.t.sol,
+# contracts/test/P256SignerProof.t.sol and contracts/test/TimelockProof.t.sol
+# under Kontrol (KEVM), issues #130, #225, #568 and #663, and each rule broken
 # alone to see its proof fail.
 # It takes hours (each job's limit is below), so it does not run on every
 # pull request: by hand, once a week (on master), and on a pull request that
-# changes the policy, the harness, the breaks, the compiler settings or this
+# changes the policy, a P-256 module, a harness, the breaks, the compiler settings or this
 # file.
 on:
   workflow_dispatch:
@@ -19,12 +21,21 @@ on:
       - contracts/src/policy/**
       - contracts/src/judges/**
       - contracts/src/venues/VenueCalls.sol
+      - contracts/src/P256Validator.sol
+      - contracts/src/P256Signer.sol
+      - contracts/src/TimelockedP256RecoveryValidator.sol
+      - contracts/src/P256Point.sol
       - contracts/test/BudgetProof.t.sol
       - contracts/test/VenueCallProof.t.sol
       - contracts/test/PayeeProof.t.sol
       - contracts/test/PayeeWitness.t.sol
       - contracts/test/NativeFaceProof.t.sol
       - contracts/test/NativeFaceLemmas.k
+      - contracts/test/P256ValidatorProof.t.sol
+      - contracts/test/P256Lemmas.k
+      - contracts/test/P256SignerProof.t.sol
+      - contracts/test/TimelockProof.t.sol
+      - contracts/test/P256ProofBase.sol
       - contracts/test/VenueCallLemmas.k
       - contracts/test/ShapedMandate.sol
       - contracts/test/PolicyParts.sol
@@ -66,6 +77,16 @@ env:
   # named here, which do not close without it, and their breaks are built
   # with it (docs/FUZZING.md).
   FACE_OFFSET_PROOFS: check_reclaim_exactlyOnce|check_reclaim_earlierPeriod
+  # The two proofs of the signer that hold two permissions side by side do
+  # not close without that assumption either, and they alone of the P-256
+  # modules' proofs, and their breaks, are built with it.
+  P256_OFFSET_PROOFS: P256SignerProof.check_twoPermissions|P256SignerProof.check_isolation
+  # A statement about a call from any address is Halmos's alone, and so is
+  # its break: Kontrol takes the address as each account it knows and as none
+  # of them, does not write down that it is none, and asks again without end
+  # (docs/FUZZING.md, "The recovery key behind a delay").
+  P256_HALMOS_ONLY_PROOFS: TimelockProof.check_start_byAnyone
+  P256_HALMOS_ONLY_BREAKS: timelock-start-by-the-account-alone
 jobs:
   prove:
     runs-on: ubuntu-latest
@@ -203,6 +224,65 @@ jobs:
           grep -q "PROOF PASSED" "$RUNNER_TEMP/prove.log" && ! grep -q "PROOF FAILED" "$RUNNER_TEMP/prove.log" \
             || { echo "$PROOF did not pass"; exit 1; }
 
+  # The proofs of the P-256 modules (contracts/test/P256ValidatorProof.t.sol,
+  # P256SignerProof.t.sol and TimelockProof.t.sol, issue #663): contracts of
+  # their own, built apart from the policy's harnesses, with a name for the
+  # curve's equation and two theorems, on shifts and on differences
+  # (contracts/test/P256Lemmas.k), and those of P256_OFFSET_PROOFS in a build
+  # of their own with the assumption. Their breaks are among those below.
+  p256-modules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {harness: P256ValidatorProof, offsets: false}
+          - {harness: P256SignerProof, offsets: false}
+          - {harness: P256SignerProof, offsets: true}
+          - {harness: TimelockProof, offsets: false}
+    env:
+      HARNESS: ${{ matrix.harness }}
+      OFFSETS: ${{ matrix.offsets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/foundry
+      - name: The contracts and the harness alone
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/proof"
+          mkdir -p "$dir/test"
+          cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
+          cp "contracts/test/$HARNESS.t.sol" contracts/test/P256ProofBase.sol contracts/test/Deployed.sol "$dir/test/"
+          cp contracts/test/P256Lemmas.k contracts/test/VenueCallLemmas.k contracts/test/NativeFaceLemmas.k "$dir/"
+          modules="'$HARNESS:CURVE-EQUATION', '$HARNESS:SHIFTED-OUT', '$HARNESS:WORD-DIFFERENCE'"
+          [[ "$OFFSETS" == false ]] || modules+=", '$HARNESS:FACE-OFFSETS'"
+          printf "[build.default]\nrequire = ['P256Lemmas.k', 'VenueCallLemmas.k', 'NativeFaceLemmas.k']\nmodule-import = [%s]\n" "$modules" > "$dir/kontrol.toml"
+          scripts/deployed-code.py "$dir"
+          chmod -R a+rwX "$dir"
+      - name: Every proof of the build must pass
+        run: |
+          set -euo pipefail
+          tests=()
+          for proof in $(grep -oE '^[[:space:]]*function check_[A-Za-z0-9_]+' "contracts/test/$HARNESS.t.sol" | awk '{print $2}'); do
+            [[ ! "$HARNESS.$proof" =~ ^($P256_HALMOS_ONLY_PROOFS)$ ]] || continue
+            offsets=false
+            [[ ! "$HARNESS.$proof" =~ ^($P256_OFFSET_PROOFS)$ ]] || offsets=true
+            [[ "$offsets" != "$OFFSETS" ]] || tests+=(--match-test "$HARNESS.$proof(")
+          done
+          n=$((${#tests[@]} / 2))
+          docker run --rm \
+            -e KPROFILE_TELEMETRY_DISABLED=true \
+            -v "$RUNNER_TEMP/proof:/home/user/workspace" -w /home/user/workspace \
+            "$KONTROL_IMAGE" \
+            bash -c 'kontrol version && time kontrol build && time kontrol prove "$@" --workers 3' _ "${tests[@]}" \
+            2>&1 | tee "$RUNNER_TEMP/prove.log"
+          grep -q "Finished $n/$n completed\. $n passed\. 0 failed\." "$RUNNER_TEMP/prove.log" \
+            || { echo "not all $n proofs ran and passed"; exit 1; }
+
   # Does the payee proof reach an accepted transfer? Each witness asserts that
   # none is accepted (contracts/test/PayeeWitness.t.sol). Found on 2026-12-01
   # and required here: with the recipient symbolic the witness passes (the
@@ -259,9 +339,9 @@ jobs:
           persist-credentials: false
       - id: list
         # a break whose proof Kontrol does not finish is Halmos's alone
-        run: echo "list=$(python3 scripts/kontrol-break.py --list | grep -vxE "$FACE_HALMOS_ONLY_BREAKS|$SAFE_HALMOS_ONLY_BREAKS" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+        run: echo "list=$(python3 scripts/kontrol-break.py --list | grep -vxE "$FACE_HALMOS_ONLY_BREAKS|$SAFE_HALMOS_ONLY_BREAKS|$P256_HALMOS_ONLY_BREAKS" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
 
-  # Each rule broken alone, in a copy of the policy: its proof must fail with
+  # Each rule broken alone, in a copy of the contracts: its proof must fail with
   # a counterexample. A proof that passed with its rule broken would not be
   # about that rule (issue #130, item 3).
   bites:
@@ -288,7 +368,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - uses: ./.github/actions/foundry
-      - name: The policy with ${{ matrix.break }} broken, and the harness
+      - name: The contracts with ${{ matrix.break }} broken, and the harness
         id: copy
         env:
           BREAK: ${{ matrix.break }}
@@ -298,7 +378,7 @@ jobs:
           mkdir -p "$dir/test"
           cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
           proof="$(python3 scripts/kontrol-break.py "$BREAK" "$dir/src/AgentPolicy.sol")"
-          [[ "$proof" =~ ^[A-Za-z]+Proof\.check_[A-Za-z0-9_]+$ ]] || { echo "not a proof name: $proof"; exit 1; }
+          [[ "$proof" =~ ^[A-Za-z0-9]+Proof\.check_[A-Za-z0-9_]+$ ]] || { echo "not a proof name: $proof"; exit 1; }
           [[ "$proof" != SafeFaithfulProof.* ]] \
             || { echo "$BREAK breaks $proof, which Halmos alone proves: name it in SAFE_HALMOS_ONLY_BREAKS"; exit 1; }
           if [[ "$proof" == NativeFaceProof.* ]]; then
@@ -311,6 +391,15 @@ jobs:
             [[ "${proof#NativeFaceProof.}" =~ ^($FACE_OFFSET_PROOFS)$ ]] && module=FACE-OFFSETS
             echo "built with the module $module"
             printf "[build.default]\nrequire = 'NativeFaceLemmas.k'\nmodule-import = 'NativeFaceProof:%s'\n" "$module" > "$dir/kontrol.toml"
+          elif [[ "$proof" =~ ^(P256ValidatorProof|P256SignerProof|TimelockProof)\. ]]; then
+            # its harness alone, as in the job `p256-modules`
+            [[ ! "$proof" =~ ^($P256_HALMOS_ONLY_PROOFS)$ ]] \
+              || { echo "$BREAK breaks $proof, which Kontrol does not finish: name it in P256_HALMOS_ONLY_BREAKS"; exit 1; }
+            cp "contracts/test/${proof%%.*}.t.sol" contracts/test/P256ProofBase.sol contracts/test/Deployed.sol "$dir/test/"
+            cp contracts/test/P256Lemmas.k contracts/test/VenueCallLemmas.k contracts/test/NativeFaceLemmas.k "$dir/"
+            modules="'${proof%%.*}:CURVE-EQUATION', '${proof%%.*}:SHIFTED-OUT', '${proof%%.*}:WORD-DIFFERENCE'"
+            [[ ! "$proof" =~ ^($P256_OFFSET_PROOFS)$ ]] || modules+=", '${proof%%.*}:FACE-OFFSETS'"
+            printf "[build.default]\nrequire = ['P256Lemmas.k', 'VenueCallLemmas.k', 'NativeFaceLemmas.k']\nmodule-import = [%s]\n" "$modules" > "$dir/kontrol.toml"
           else
             # as the job `prove` builds them, the venue call's lemma included
             cp contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PolicyParts.sol contracts/test/Deployed.sol "$dir/test/"
@@ -328,11 +417,13 @@ jobs:
         run: |
           # the step's shell is `bash -e`; the prove is expected to exit non-zero
           set +e -uo pipefail
+          # The name is a pattern: without the bracket `check_install` runs
+          # `check_install_once` too, and the failure of either would pass here
           docker run --rm \
             -e KPROFILE_TELEMETRY_DISABLED=true -e PROOF \
             -v "$RUNNER_TEMP/proof:/home/user/workspace" -w /home/user/workspace \
             "$KONTROL_IMAGE" \
-            bash -c 'kontrol build && kontrol prove --match-test "$PROOF"' \
+            bash -c 'kontrol build && kontrol prove --match-test "$PROOF("' \
             > "$RUNNER_TEMP/prove.log" 2>&1
           cat "$RUNNER_TEMP/prove.log"
           # failed with a failing node (a counterexample), not timed out or crashed

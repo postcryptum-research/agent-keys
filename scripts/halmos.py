@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""The proofs of the policy under Halmos (docs/FUZZING.md, "The same proofs under Halmos"), in about a minute.
+"""The proofs of the contracts under Halmos (docs/FUZZING.md, "The same proofs under Halmos"), in minutes.
 
     scripts/halmos.py [--loop N]      # HALMOS names the program, `halmos` by default; JOBS how many run at once, 4 by default
 
 The harnesses are those Kontrol proves in .github/workflows/kontrol.yml. Required here:
-- every `check_` function of BudgetProof, VenueCallProof, PayeeProof, NativeFaceProof and SafeFaithfulProof passes;
-- each rule broken alone, in a copy of the policy (scripts/kontrol-break.py), fails its proof with a counterexample;
+- every `check_` function of BudgetProof, VenueCallProof, PayeeProof, NativeFaceProof, SafeFaithfulProof,
+  P256ValidatorProof, P256SignerProof and TimelockProof passes;
+- each rule broken alone, in a copy of the contracts (scripts/kontrol-break.py), fails its proof with a counterexample;
 - both witnesses of PayeeWitness do too: transfers are accepted in the search, so check_payee_listed is about them;
 - both of NativeFaceWitness: a registration is accepted and a reclaim succeeds in the search (#568);
 - and the three of SafeFaithfulWitness: a Safe transaction the policy accepted executes in the search (#663).
@@ -26,9 +27,11 @@ ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
 BREAK = ROOT / "scripts" / "kontrol-break.py"
 DEPLOYED = ROOT / "scripts" / "deployed-code.py"
-PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof", "SafeFaithfulProof"]
+PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof", "SafeFaithfulProof", "P256ValidatorProof", "P256SignerProof", "TimelockProof"]
 WITNESSES = ["PayeeWitness", "NativeFaceWitness", "SafeFaithfulWitness"]
 PASSED, COUNTEREXAMPLE = 0, 1  # halmos: Exitcode
+# where a counterexample is wanted, Halmos stops at the first it calls valid: the queries left may never be answered
+TO_REFUTE = "--early-exit"
 
 
 def checks(contract):
@@ -37,12 +40,12 @@ def checks(contract):
 
 
 def project(at):
-    """The policy and the harnesses alone: with the whole suite the build takes far longer."""
+    """The contracts and the harnesses alone: with the whole suite the build takes far longer."""
     (at / "test").mkdir(parents=True)
     shutil.copytree(CONTRACTS / "src", at / "src")
     shutil.copy(CONTRACTS / "foundry.toml", at)
     (at / "lib").symlink_to(CONTRACTS / "lib")
-    for name in [f"{c}.t.sol" for c in [*PROOFS, *WITNESSES]] + ["ShapedMandate.sol", "PolicyParts.sol", "Deployed.sol"]:
+    for name in [f"{c}.t.sol" for c in [*PROOFS, *WITNESSES]] + ["ShapedMandate.sol", "PolicyParts.sol", "P256ProofBase.sol", "Deployed.sol"]:
         shutil.copy(CONTRACTS / "test" / name, at / "test")
     return at
 
@@ -55,12 +58,14 @@ def deployed_code(at):
     return at
 
 
-def run(at, contract, loop, only="check_"):
+def run(at, contract, loop, only="check_", *more):
     """Halmos on one harness: what it says of each function, by name, and its output."""
     out = at / f"{contract}.json"
     done = subprocess.run(
         [os.environ.get("HALMOS", "halmos"), "--contract", contract, "--match-test", f"^{only}", "--loop", str(loop),
-         "--solver", "z3", "--solver-threads", "1", "--no-status", "--json-output", str(out)],
+         "--solver", "z3", "--solver-threads", "1", "--no-status", "--json-output", str(out),
+         # a timeout fails the run: Halmos's own 60 s for a query is too near what the slowest needs on a CI machine
+         "--solver-timeout-assertion", "5m", *more],
         # forge would turn `new X()` in a test into `vm.deployCode`, which Halmos does not know
         cwd=at, env={**os.environ, "FOUNDRY_DYNAMIC_TEST_LINKING": "false"},
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -97,7 +102,7 @@ def main():
             return judge(f"{contract}: {len(checks(contract))} proofs pass", results, checks(contract), passed, output)
 
         def witness(contract):
-            results, output = run(deployed_code(project(Path(tmp, contract))), contract, loop, "check_witness_")
+            results, output = run(deployed_code(project(Path(tmp, contract))), contract, loop, "check_witness_", TO_REFUTE)
             return judge(f"{contract}: what its proofs are about is reached", results, checks(contract), refuted, output)
 
         def bite(name):
@@ -107,7 +112,7 @@ def main():
                 print(f"FAIL {name}: not applied: {applied.stderr}", flush=True)
                 return False
             contract, proof = applied.stdout.strip().split(".")
-            results, output = run(deployed_code(at), contract, loop, f"{proof}\\(")
+            results, output = run(deployed_code(at), contract, loop, f"{proof}\\(", TO_REFUTE)
             return judge(f"{name} broken: {proof} fails", results, {proof}, refuted, output)
 
         with ThreadPoolExecutor(int(os.environ.get("JOBS", "4"))) as pool:

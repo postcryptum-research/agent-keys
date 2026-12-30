@@ -2296,11 +2296,21 @@ fn assert_owner_only(path: &std::path::Path) {
     }
 }
 
-/// A client that opens the session's POST, announces a body and sends none of
-/// it, holding the connection for `hold`. The body announced is over 1 KiB:
-/// the HTTP server reads a smaller one itself before it hands the request
-/// over, so only a larger one reaches the session unread.
-fn stalled_post(qr_file: std::path::PathBuf, hold: Duration) -> std::thread::JoinHandle<()> {
+/// A request to the session that announces a `body` and sends `sent` bytes of
+/// it. The body announced is over 1 KiB: the HTTP server reads a smaller one
+/// itself before it hands the request over, so only a larger one reaches the
+/// session unread. The path is the session's, or another one: a host that
+/// never saw the code has the port alone.
+#[derive(Clone, Copy, Debug)]
+struct Stalled {
+    method: &'static str,
+    knows_the_path: bool,
+    body: u64,
+    sent: usize,
+}
+
+/// A client that makes that request and holds its connection for `hold`.
+fn stalled_request(qr_file: std::path::PathBuf, request: Stalled, hold: Duration) -> std::thread::JoinHandle<()> {
     use owner_core::request::QrPayload;
     use std::io::Write;
     std::thread::spawn(move || {
@@ -2318,7 +2328,10 @@ fn stalled_post(qr_file: std::path::PathBuf, hold: Duration) -> std::thread::Joi
         let rest = qr.url.strip_prefix("http://").expect("an http URL");
         let (host, path) = rest.split_once('/').expect("a path");
         let mut stream = TcpStream::connect(host).expect("the session's port");
-        write!(stream, "POST /{path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 4096\r\n\r\n").unwrap();
+        let Stalled { method, knows_the_path, body, sent } = request;
+        let path = if knows_the_path { path } else { "" };
+        write!(stream, "{method} /{path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {body}\r\n\r\n").unwrap();
+        stream.write_all(&vec![b'x'; sent]).unwrap();
         stream.flush().unwrap();
         std::thread::sleep(hold);
     })
@@ -2717,7 +2730,8 @@ fn phone_owner_signs_a_root_operation() {
     //     served and signs. Before #178 the session waited on that body for all the time it
     //     had left and ended with "no answer from the phone".
     let _ = std::fs::remove_file(&qr_file);
-    let staller = stalled_post(qr_file.clone(), Duration::from_secs(7));
+    let silent = Stalled { method: "POST", knows_the_path: true, body: 4096, sent: 0 };
+    let staller = stalled_request(qr_file.clone(), silent, Duration::from_secs(7));
     let sim = phone_simulator_after(qr_file.clone(), key(7), "sign", Duration::from_millis(1500));
     let before = chain.counter();
     let out = chain.ok(&[
@@ -2884,6 +2898,52 @@ fn a_rotation_is_compared_with_the_mandate_it_replaces() {
     assert!(asked.load(Ordering::SeqCst) > 0, "no earlier state was asked for: the case this checks");
     assert!(said.contains("could not be read here, so it is not compared above") && said.contains("--from-block"), "{said}");
     assert!(phone_says.iter().any(|l| l.contains("Nothing loosens")), "{phone_says:?}");
+}
+
+/// A request that is not the phone's announces a body and does not send it: the phone, a moment
+/// later, is served all the same. The answer to such a request waits for the rest of its body when
+/// the request is dropped, so it is not given on the session's loop; and a length nobody has the
+/// memory for ends nothing (`tiny_http` before 0.12.1 set aside what was announced).
+#[test]
+fn a_request_that_stalls_does_not_hold_the_phone_session() {
+    let chain = chain_or_skip!("phone-stalled");
+    let (owner, agent, phone) = (key(1), key(2), key(9));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("owner.json", &Cfg { account: Some(account), ..base_cfg(&owner, &agent, &counter, until) });
+    let fp = fingerprint_of(&phone)[..11].to_lowercase();
+    let (mut held, mut stallers) = (Vec::new(), Vec::new());
+    // the last is an answer over the session's limit, which stalls after the limit
+    for (i, (method, knows_the_path, body, sent)) in [
+        ("GET", false, 4096, 0),
+        ("GET", false, 1 << 60, 0),
+        ("POST", false, u64::MAX, 0),
+        ("GET", true, 4096, 0),
+        ("PUT", true, 4096, 0),
+        ("POST", true, 1 << 20, 64 * 1024 + 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request = Stalled { method, knows_the_path, body, sent };
+        let qr_file = chain.dir.join(format!("stalled-{i}.qr"));
+        let out = chain.dir.join(format!("enrollment-{i}"));
+        stallers.push(stalled_request(qr_file.clone(), request, Duration::from_secs(9)));
+        let sim = phone_simulator_after(qr_file.clone(), key(9), "enroll", Duration::from_millis(1500));
+        let run = chain.cli(&[
+            "key", "create", "--phone", "owner-phone", "--agent", &cfg, "--allow-no-attestation", "--out", out.to_str().unwrap(),
+            "--listen", "127.0.0.1:0", "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "6", "--phone-fingerprint", &fp,
+        ]);
+        let confirmed = sim.join();
+        if !run.status.success() || !matches!(confirmed, Ok(true)) {
+            held.push(format!("{request:?}: {:?}\n{}", run.status, String::from_utf8_lossy(&run.stderr)));
+        }
+    }
+    for staller in stallers {
+        staller.join().unwrap();
+    }
+    assert!(held.is_empty(), "{}", held.join("\n----\n"));
 }
 
 /// Design §2.1 and §9.4: enrollment on the (simulated) phone, the handover
