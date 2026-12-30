@@ -40,3 +40,8 @@ jobs:
             (cd "$dir" && cargo audit --deny yanked) || status=1
           done
           exit $status
+      # An advisory accepted for want of a fix, and the fix is out since. Not
+      # on a pull request: it is news about the entry, not about the change.
+      - name: The accepted advisories still have no fix within reach
+        if: github.event_name != 'pull_request'
+        run: scripts/accepted-advisories.sh
