@@ -52,8 +52,9 @@ import {deployed} from "./Deployed.sol";
 /// is run with the real ones in `X402Channel.t.sol`. That a deposit's digest is
 /// the one that was judged is `ChannelDecoderProof.t.sol`'s.
 contract VoucherAccount {
-    ValidationId internal known;
-    PermissionId internal permission;
+    // a word each: Kontrol does not see that a name packed into a slot is read back as it was written
+    bytes32 internal known;
+    bytes32 internal permission;
     uint256 internal nonce;
     uint256 internal from;
     uint256 internal hook;
@@ -64,11 +65,12 @@ contract VoucherAccount {
     uint256 internal verifying;
 
     function setInstalled(ValidationId vId, uint32 nonce_, uint32 from_, address hook_) external {
-        (known, nonce, from, hook) = (vId, nonce_, from_, uint160(hook_));
+        (known, nonce, from, hook) = (ValidationId.unwrap(vId), nonce_, from_, uint160(hook_));
     }
 
     function setPermission(PermissionId id, address signer_, address policy_, address policy2_) external {
-        (permission, signer, policy, policy2) = (id, uint160(signer_), uint160(policy_), uint160(policy2_));
+        permission = PermissionId.unwrap(id);
+        (signer, policy, policy2) = (uint160(signer_), uint160(policy_), uint160(policy2_));
     }
 
     function setDomain(uint64 chainId_, address verifying_) external {
@@ -76,7 +78,7 @@ contract VoucherAccount {
     }
 
     function validationConfig(ValidationId vId) external view returns (ValidationManager.ValidationConfig memory c) {
-        if (ValidationId.unwrap(vId) != ValidationId.unwrap(known)) return c;
+        if (ValidationId.unwrap(vId) != known) return c;
         (c.nonce, c.hook) = (uint32(nonce), IHook(address(uint160(hook))));
     }
 
@@ -85,7 +87,7 @@ contract VoucherAccount {
     }
 
     function permissionConfig(PermissionId id) external view returns (ValidationManager.PermissionConfig memory c) {
-        if (PermissionId.unwrap(id) != PermissionId.unwrap(permission)) return c;
+        if (PermissionId.unwrap(id) != permission) return c;
         c.signer = ISigner(address(uint160(signer)));
         c.policyData = new PolicyData[](policy2 == 0 ? 1 : 2);
         c.policyData[0] = _policyData(policy);
