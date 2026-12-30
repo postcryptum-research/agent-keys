@@ -6040,7 +6040,11 @@ fn a_config_that_can_no_longer_be_installed_finds_the_account_it_made() {
         let (ok, said) = through(args);
         assert!(ok && said.to_lowercase().contains(&account.to_lowercase()), "{said}");
     }
-    let (ok, said) = through(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    // a rotation asks for the account in the config, and is refused for the policy as before
+    v["account"] = json!(account);
+    let pinned = chain.dir.join("pinned.json");
+    std::fs::write(&pinned, v.to_string()).unwrap();
+    let (ok, said) = through(&["permission", "rotate", "--agent", pinned.to_str().unwrap(), "--old-id", "0x74657331"]);
     assert!(!ok && said.contains("does not answer `total`"), "{said}");
     let (ok, said) = through(&["permission", "revoke", "--agent", &cfg, "--id", "0x74657331"]);
     assert!(ok, "{said}");
