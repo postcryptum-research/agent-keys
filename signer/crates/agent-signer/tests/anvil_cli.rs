@@ -16259,16 +16259,15 @@ fn a_host_that_reads_no_answer_holds_up_neither_the_session_nor_the_phone() {
         assert!(ended && said.contains("no answer from the phone within 8s"), "the session outlived its timeout: {said}");
     }
 
-    // the phone answers beside such a host: its answer is taken
-    let before = chain.counter();
+    // the phone answers beside such a host: its answer is taken, here that it signs no call it
+    // cannot read
     let command = ran("30");
     let sim = phone_simulator_after(qr.clone(), key(7), "sign", Duration::from_millis(1500));
     let held = unread(&session(), 190, Some(("{}", false)));
     let (ended, said) = command.join().unwrap();
     drop(held);
     sim.join().unwrap();
-    assert!(ended && said.contains("phone:          signed, signature verified"), "{said}");
-    assert_eq!(chain.counter(), before + U256::from(1));
+    assert!(ended && said.contains("without this session's secret was ignored") && said.contains("the phone refused: core (a call to"), "{said}");
 
     // more answers than the session keeps waiting: it ends, before its time
     let command = ran("30");
@@ -17254,16 +17253,28 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     }
     // the owner's one operation leaves the escrow no allowance: no job is paid from one
     chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
-    // the venue's terms edited and the mandate rotated in place, back again too: no earlier config is
-    // asked for, since these terms came with no allowance. One the owner gave the escrow all the
-    // same is found on the chain and taken back
+    // the venue's terms edited and the mandate rotated in place, then rotated to one without the
+    // venue: no earlier config is asked for, since these terms came with no allowance. Which venue it
+    // is, the new config says or the deployments file, either alone. An allowance the owner gave the
+    // escrow all the same is found on the chain and taken back
     chain.rpc("anvil_impersonateAccount", json!([account]));
     chain.rpc("anvil_setBalance", json!([account, "0xde0b6b3a7640000"]));
     chain.send_from(&account, Some(&usd), approveCall { spender: escrow_a, value: U256::from(5u64) }.abi_encode());
     assert_eq!(allowance(), U256::from(5u64));
     let shorter = venue("shorter.json", &|v| v["maxLife"] = json!(LIFE - 1));
+    let file = chain.dir.join("deployments.json");
+    let listed = std::fs::read_to_string(&file).unwrap();
+    let mut unlisted: Value = serde_json::from_str(&listed).unwrap();
+    unlisted.as_object_mut().unwrap().remove("jobEscrowDecoder").unwrap();
+    std::fs::write(&file, unlisted.to_string()).unwrap();
     chain.ok(&["permission", "rotate", "--agent", &shorter, "--old-id", "0x6a6f6273"]);
     assert!(allowance().is_zero());
+    std::fs::write(&file, listed).unwrap();
+    let no_venue = mandate("no-venue.json", &|v| {
+        v["policy"].as_object_mut().unwrap().remove("venues");
+        v["policy"]["allow"] = json!([{"target": counter, "selector": INCREMENT}]);
+    });
+    chain.ok(&["permission", "rotate", "--agent", &no_venue, "--old-id", "0x6a6f6273"]);
     chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x6a6f6273"]);
     assert!(allowance().is_zero());
     let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);

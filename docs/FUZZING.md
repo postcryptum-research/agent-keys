@@ -2067,6 +2067,33 @@ is good for reading and removing alone. Each rule was broken once, alone, on
 | an operation priced again is not judged again; the first signature is not named | the native budget |
 | an account that is there is refused; one is made of a mandate nobody can install | the config |
 
+### A host that reads no answer, and an edit during a rotation (#785)
+
+`a_host_that_reads_no_answer_holds_up_neither_the_session_nor_the_phone` opens one
+connection to a phone session, asks for the request 190 times, posts an answer after
+that and reads nothing back: once an answer without the session's secret, once one
+with it that is rejected. The session ends on its own timeout both times, and beside
+such a host it still takes the phone's answer. With 500 requests that nobody reads it
+ends before its time and says why.
+
+`a_rotation_writes_the_config_over_no_edit_and_in_one_piece` saves another text over
+the config when the rotation is sent, through a node that does it on
+`eth_sendRawTransaction`: the edit stays, the rotation is on chain, and the error names
+the payee to add. A file that cannot be written beside the config leaves the config
+whole. Where nothing is in the way it is written, through a link too, with its mode.
+
+A mandate for jobs or channels that could never pay is refused at the install, and a
+rotation of a jobs mandate asks for no earlier config, in the two venues' own tests.
+
+Each rule was broken once, alone, and a test failed each time, 19 breaks: the `401` or
+the `400` is written in the session's loop; the answers nobody reads are not limited,
+are not counted, or a few of them end the session; an edit is written over; the config
+is written in place, loses its mode, or replaces a link to it; a mandate that can never
+pay is installed, a job's `approve`, the registration's entry or a payee list is not
+looked at, or one of the two venues is left out; the earlier terms are asked for all the
+same; the venue's kind is taken from the deployments file alone, or from the new config
+alone; and an allowance the owner gave the escrow is not looked for.
+
 ### A budget period of one second (#568)
 
 The policy cuts an operation's window to its period's first and last

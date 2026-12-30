@@ -106,6 +106,11 @@ at most 5 USDC and 50 in a period of 30 days, to one seller:
 Installing the mandate gives nobody an allowance, and none should be left to the
 escrow or its collector: a deposit is an authorization of its own (EIP-3009).
 
+A mandate under which no deposit could be made is refused at `permission add`
+and `rotate`, with the entry that is missing: the limit of the escrow's token,
+that token without a payee list, or `orderRegister` (`0x27ddae76`) on the policy
+(#785) `[V anvil_cli: requests_paid_through_a_payment_channel]`.
+
 ### What the phone shows
 
 | Row | What it says |
