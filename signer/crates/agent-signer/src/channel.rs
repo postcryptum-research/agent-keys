@@ -796,7 +796,9 @@ impl Session {
     /// took it; `None` where the escrow took one that it does not hold. All
     /// of one block: a deposit taken between two reads would look neither
     /// taken nor waiting. An error where the node has not seen the block of a
-    /// deposit registered here that can still be taken.
+    /// deposit registered here that can still be taken, and where it does not
+    /// show one kept here without its transaction (#798): a run cut short
+    /// before that was known may have registered it all the same.
     async fn channel_seen(
         &self,
         c: &Channel,
@@ -822,6 +824,17 @@ impl Session {
                     if receipt.and_then(|r| r.block_number).is_none_or(|of| of > block) {
                         bail!("the node does not have the transaction {tx} at its block {block}, which registered a deposit of {} until {}: it would be charged a second time. Run this again", d.amount, d.valid_before);
                     }
+                }
+                // kept before it was sent by a run cut short before its transaction was known: where the
+                // node does not show it, the node may be behind its registration, or the bundler may still
+                // hold the operation, and a new deposit would be charged a second time
+                (None, None) if d.valid_before > chain_now => {
+                    bail!(
+                        "the state file holds a deposit of {} into this channel, kept until {} by a run cut short before its transaction was known, and the node does not show it registered at its block {block}: if the registration went through, a new deposit would be charged a second time. Run this again when the node has caught up, or after {}",
+                        d.amount,
+                        d.valid_before,
+                        d.valid_before
+                    );
                 }
                 (None, _) => {}
             }
@@ -911,7 +924,8 @@ impl Session {
     /// Registers the deposit under the mandate, which charges it to the
     /// token's budget, and keeps it in the state file.
     async fn register_deposit(&self, v: &VenueEntry, policy: Address, channel: &mut Channel, d: &mut Deposit, state: &mut State, sponsored: bool) -> Result<()> {
-        // kept before it is sent: a registration included after this run was cut short is charged all the same
+        // kept before it is sent: a registration included after this run was cut short is charged all the
+        // same, and until a node shows it, or it can no longer be taken, the channel takes no new deposit
         channel.deposits.push(d.clone());
         match state.book.channels.iter_mut().find(|c| c.id == channel.id) {
             Some(known) => known.deposits = channel.deposits.clone(),

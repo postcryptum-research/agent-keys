@@ -18564,6 +18564,41 @@ fn a_node_that_stays_behind_ends_a_payment_uncharged() {
     assert!(w.spent(&cfg, 500));
 }
 
+/// A run cut short between a deposit's registration and the save of its
+/// transaction leaves the deposit in the state file without one (#798,
+/// AK10-01). A node that does not show it registered may be behind it: while
+/// the deposit can still be taken, nothing new is charged into the channel, and
+/// the refusal names the deposit. The node that has the registration sends the
+/// deposit again, as for one whose transaction is known.
+#[test]
+fn a_deposit_without_its_transaction_is_not_charged_again() {
+    let (w, cfg) = ChannelWorld::open(chain_or_skip!("channel-no-tx"));
+    w.set(&|t| t.claims_count = Some(5_000));
+    let said = w.refused_pay(&cfg, &["--deposit", "500"], "its count is not taken");
+    let block: u64 = said.split("(block ").nth(1).unwrap().split(')').next().unwrap().parse().unwrap();
+    w.set(&|t| t.claims_count = None);
+    assert!(w.spent(&cfg, 500));
+    // the file as the run cut short leaves it: the deposit kept, its transaction not yet known
+    let state = w.chain.dir.join("channels.channels.json");
+    let mut book: Value = serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
+    let deposits = book["channels"][0]["deposits"].as_array_mut().unwrap();
+    assert!(deposits.len() == 1 && deposits[0]["tx"].is_string(), "{book}");
+    deposits[0]["tx"] = Value::Null;
+    std::fs::write(&state, serde_json::to_vec_pretty(&book).unwrap()).unwrap();
+    // a node behind the registration: the deposit is neither registered there nor taken
+    let url = node_with(&w.chain, move |r| (r["method"] == "eth_blockNumber").then(|| json!({"result": format!("0x{:x}", block - 1)})));
+    let before = w.got.lock().unwrap().len();
+    w.ask_node(&url);
+    let said = w.refused_pay(&cfg, &["--deposit", "500"], "a deposit of 500 into this channel, kept until");
+    assert!(said.contains("cut short before its transaction was known") && said.contains("would be charged a second time"), "{said}");
+    assert!(said.contains("Nothing was registered or signed"), "{said}");
+    w.ask_node(&w.chain.url);
+    assert!(w.spent(&cfg, 500) && w.got.lock().unwrap().len() == before, "charged once");
+    // the node that has the registration: the deposit is sent again, and nothing new is charged
+    w.paid(&cfg, &["--deposit", "500"], &["the deposit of 500 registered before was never taken: it is sent again", "paid in:        500"]);
+    assert!(w.spent(&cfg, 500));
+}
+
 /// Which channel a request is paid from, and which deposit goes with it
 /// (#777): room first, then a deposit that waits, then the channel it costs
 /// least to pay into; a waiting deposit under the seller's least is not sent;
