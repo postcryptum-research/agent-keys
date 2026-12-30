@@ -10,8 +10,10 @@ second of two ranges before the release `v0.1.0-pre.6`
 audit.
 
 - **Date:** 2026-12-30 (UTC); the request was opened at 02:53, the reading
-  started at about 03:50 and its report came in at about 04:15. There was
-  nothing to fix, so there is no range of fixes and no re-read.
+  started at about 03:50 and its report came in at about 04:15. The
+  reading had nothing to fix, so it has no range of fixes of its own; the
+  fixes of issues opened the same day in the range's files, and their
+  re-read, are below ("After the reading").
 - **One reading, in five parts.** The range was read by one auditing side
   as five readings of the surfaces that hold or move value in the range,
   each asked to exhibit an input that satisfies the policy and still pays,
@@ -155,6 +157,27 @@ and grew by the weekly step of #769 in this range.
   instance on a network; the channel's tests ran on a local chain, against
   stand-ins and against the escrow's and the collector's code read from Base
   Sepolia. This is a verdict on a reading, not on a run.
+
+## After the reading: fixes in the range's files
+
+On 2026-12-30, after the report, four issues opened the same day were fixed
+in files of this range. None touches `contracts/`, and none widens what an
+agent may do: each adds a refusal or makes a read exact. The reading had
+not raised them, and its verdict on the source at `0f903d8e` stands as
+written; they are named here so that the record says what the range's
+files held when the release was cut.
+
+| Issue | Fix | Merge on `master` | In the range |
+|---|---|---|---|
+| #774 | #775 | `50030be34ee12032cb3df3c8bb55140aef2128ac` | the CLI's reading of a mandate and of the channels (`chain.rs`, `channel.rs`) |
+| #776 | #778 | `f62ebfca23f2de40e3e1d83cacb2112fea19318e` | `owner remove-vouchers` takes off every instance of a voucher module, withdrawn ones included; `add-vouchers` and `channel pay` ask the module whether it is installed |
+| #777 | #782 | `60231195ecb473f528c0198baff1c979183a29c9` | `channel pay` charges one deposit a run, reads the channel's state at one block and asks a node behind again; `channel withdraw` holds the state lock |
+| #785, two of its parts | #790 | `20515ba21be84091c66cbd956740d3191c585c56` | the phone session's answers, put on threads of their own by #756, are counted and capped (the loop's part is older than the range); a channels mandate that could never pay is refused before the owner signs, and the channels' state file is written by the function the config is written with |
+
+The rest of #785, and the other issues of that day (#779, #780, #781, #783,
+#786), lie in files before or outside the range.
+
+<!-- RE-READ: the auditing side re-read these fixes at `HEAD` on DATE; fill before the pull request -->
 
 ## What was read, file by file
 
