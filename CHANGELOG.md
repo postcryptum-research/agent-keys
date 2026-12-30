@@ -180,6 +180,13 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   URL costs and whether the mandate could pay each option, with nothing
   registered or signed, and `permission rotate` takes `--add-payee` several
   times and `--add-payees <file>`, several sellers in one rotation.
+- `agent-signer`: `permission spent` under a budget per period takes any
+  refusal of an old block by the node for a block the node does not serve,
+  and prints the node's words where the node does not reach back to the
+  window. In `0.1.0-pre.5` it knows error 4444 alone, and through a node
+  with other words, among them the public node of Base Sepolia
+  `https://base-sepolia-rpc.publicnode.com` as of 2026-12-30, the command
+  ends with an error.
 - contracts: the policy announces an x402 payment, an order and a call a
   decoder judged where it books them, in validation (#702). In
   `v0.1.0-pre.5` `X402Authorized` and `OrderRegistered` are emitted when the
