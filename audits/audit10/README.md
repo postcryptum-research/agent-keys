@@ -195,8 +195,7 @@ refusal. One pre-existing point the re-read of #792 noted, not a finding
 of this audit and not worsened by it: at a node whose first served block is
 the window's first block to the second, a refused block before it could
 carry the same second, which the check `first > time` cannot see; a
-possible under-count of one block at that boundary, filed for a later
-change.
+possible under-count of one block at that boundary, filed as #793.
 
 ## What was read, file by file
 
