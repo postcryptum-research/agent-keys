@@ -2085,8 +2085,8 @@ whole. Where nothing is in the way it is written, through a link too, with its m
 A mandate for jobs or channels that could never pay is refused at the install, and a
 rotation of a jobs mandate asks for no earlier config, in the two venues' own tests.
 
-Each rule was broken once, alone, and a test failed each time, 19 breaks: the `401` or
-the `400` is written in the session's loop; the answers nobody reads are not limited,
+Each rule was broken once, alone, on 2026-12-30 (UTC), and a test failed each time, 19
+breaks [V]: the `401` or the `400` is written in the session's loop; the answers nobody reads are not limited,
 are not counted, or a few of them end the session; an edit is written over; the config
 is written in place, loses its mode, or replaces a link to it; a mandate that can never
 pay is installed, a job's `approve`, the registration's entry or a payee list is not
