@@ -1,8 +1,9 @@
 // A name for the curve's equation and a fact about shifts, for the proofs of
 // contracts/test/P256ValidatorProof.t.sol, P256SignerProof.t.sol,
 // TimelockProof.t.sol and P256RecoveryProof.t.sol under Kontrol (issue #663).
-// The Kontrol workflow builds those harnesses with both modules below and
-// WORD-DIFFERENCE of VenueCallLemmas.k, and no policy harness with this file.
+// The Kontrol workflow builds those harnesses, and the others of its job
+// `modules`, with both modules below and WORD-DIFFERENCE of
+// VenueCallLemmas.k, and no policy harness with this file.
 // Two proofs of the signer take FACE-OFFSETS of NativeFaceLemmas.k as well.
 // What was run with and without each is in docs/FUZZING.md.
 requires "foundry.md"

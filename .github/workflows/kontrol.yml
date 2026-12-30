@@ -5,8 +5,10 @@ name: kontrol
 # native token's face of contracts/test/NativeFaceProof.t.sol and those of the
 # P-256 modules of contracts/test/P256ValidatorProof.t.sol,
 # contracts/test/P256SignerProof.t.sol, contracts/test/TimelockProof.t.sol
-# and contracts/test/P256RecoveryProof.t.sol and the gas sponsor's of
-# contracts/test/PaymasterProof.t.sol under Kontrol (KEVM), issues #130,
+# and contracts/test/P256RecoveryProof.t.sol, the gas sponsor's of
+# contracts/test/PaymasterProof.t.sol and those of the payment channels'
+# vouchers and deposits, contracts/test/VoucherProof.t.sol and
+# contracts/test/ChannelDecoderProof.t.sol, under Kontrol (KEVM), issues #130,
 # #225, #568 and #663, and each rule broken alone to see its proof fail.
 # It takes hours (each job's limit is below), so it does not run on every
 # pull request: by hand, once a week (on master), and on a pull request that
@@ -27,6 +29,9 @@ on:
       - contracts/src/TimelockedP256RecoveryValidator.sol
       - contracts/src/P256RecoveryValidator.sol
       - contracts/src/WhitelistPaymaster.sol
+      - contracts/src/VoucherValidator.sol
+      - contracts/src/venues/IVenueChannel.sol
+      - contracts/src/venues/X402ChannelDecoder.sol
       - contracts/src/P256Point.sol
       - contracts/test/BudgetProof.t.sol
       - contracts/test/VenueCallProof.t.sol
@@ -40,6 +45,8 @@ on:
       - contracts/test/TimelockProof.t.sol
       - contracts/test/P256RecoveryProof.t.sol
       - contracts/test/PaymasterProof.t.sol
+      - contracts/test/VoucherProof.t.sol
+      - contracts/test/ChannelDecoderProof.t.sol
       - contracts/test/P256ProofBase.sol
       - contracts/test/VenueCallLemmas.k
       - contracts/test/ShapedMandate.sol
@@ -231,7 +238,8 @@ jobs:
 
   # The proofs of the P-256 modules (contracts/test/P256ValidatorProof.t.sol,
   # P256SignerProof.t.sol, TimelockProof.t.sol and P256RecoveryProof.t.sol,
-  # which extends the first) and of the gas sponsor (PaymasterProof.t.sol),
+  # which extends the first), of the gas sponsor (PaymasterProof.t.sol) and of
+  # the payment channels (VoucherProof.t.sol, ChannelDecoderProof.t.sol),
   # issue #663: contracts of their own, built apart from the policy's
   # harnesses, with a name for the curve's equation and two theorems, on
   # shifts and on differences
@@ -250,6 +258,8 @@ jobs:
           - {harness: TimelockProof, offsets: false}
           - {harness: P256RecoveryProof, offsets: false}
           - {harness: PaymasterProof, offsets: false}
+          - {harness: VoucherProof, offsets: false}
+          - {harness: ChannelDecoderProof, offsets: false}
     env:
       HARNESS: ${{ matrix.harness }}
       OFFSETS: ${{ matrix.offsets }}
@@ -401,7 +411,7 @@ jobs:
             [[ "${proof#NativeFaceProof.}" =~ ^($FACE_OFFSET_PROOFS)$ ]] && module=FACE-OFFSETS
             echo "built with the module $module"
             printf "[build.default]\nrequire = 'NativeFaceLemmas.k'\nmodule-import = 'NativeFaceProof:%s'\n" "$module" > "$dir/kontrol.toml"
-          elif [[ "$proof" =~ ^(P256ValidatorProof|P256SignerProof|TimelockProof|P256RecoveryProof|PaymasterProof)\. ]]; then
+          elif [[ "$proof" =~ ^(P256ValidatorProof|P256SignerProof|TimelockProof|P256RecoveryProof|PaymasterProof|VoucherProof|ChannelDecoderProof)\. ]]; then
             # its harness alone, as in the job `modules`
             [[ ! "$proof" =~ ^($MODULES_HALMOS_ONLY_PROOFS)$ ]] \
               || { echo "$BREAK breaks $proof, which Kontrol does not finish: name it in MODULES_HALMOS_ONLY_BREAKS"; exit 1; }

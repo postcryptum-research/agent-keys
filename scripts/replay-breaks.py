@@ -51,8 +51,9 @@ OUTSIDE = {
     "gas-not-priced": "every operation pays 1 wei per gas",
 }
 # The breaks of contracts that are not the policy: a P-256 module (P256Validator.sol and its kin) books
-# nothing, and the gas sponsor (WhitelistPaymaster.sol) keeps books of its own.
-NOT_THE_POLICY = ("p256-", "signer-", "timelock-", "recovery-", "paymaster-")
+# nothing, the gas sponsor (WhitelistPaymaster.sol) keeps books of its own, and the validator of vouchers and
+# the channels' decoder (VoucherValidator.sol, X402ChannelDecoder.sol) keep none.
+NOT_THE_POLICY = ("p256-", "signer-", "timelock-", "recovery-", "paymaster-", "voucher-", "channel-")
 # The breaks that only the model's answers notice: the rules the test states
 # itself hold a carry to raising no count, and these lower one.
 BY_THE_MODEL_ONLY = {
