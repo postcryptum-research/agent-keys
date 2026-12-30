@@ -54,6 +54,12 @@ Beside the audit:
   no signature was in reach. `tiny_http` is 0.12.2, which also closes
   RUSTSEC-2026-0729; that one did not reach the session, whose answers
   carry nothing of a request in their headers.
+- `signer`: `curve25519-dalek` 4.1.3 to 4.1.4 under `x25519-dalek` 2, the
+  secure channel to TROPIC01, and the acceptance of RUSTSEC-2026-0620 (a
+  scalar multiplication bug of the AVX-512 backend, which no build of ours
+  selects) gone from `signer/.cargo/audit.toml` and `signer/osv-scanner.toml`:
+  the fix came out in 4.1 on 2026-12-26. Named Low by the ninth audit's
+  supplementary reading of the lock file (#747).
 
 ### Changed
 
