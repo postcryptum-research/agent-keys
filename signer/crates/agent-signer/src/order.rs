@@ -37,11 +37,13 @@ const ERC1271_MAGIC: [u8; 4] = [0x16, 0x26, 0xba, 0x7e];
 /// A venue's operation that failed, said as `said` (not made, nothing
 /// charged; or included and reverted, charged). An operation that went out
 /// and was not seen included says so itself ([`MayBeIncluded`]) and is passed
-/// on as it is: "not made" would be wrong for it.
+/// on as it is: "not made" would be wrong for it. So does one whose `--nonce`
+/// an included operation used ([`NonceUsed`]): that operation may be this step.
 ///
 /// [`MayBeIncluded`]: crate::chain::MayBeIncluded
+/// [`NonceUsed`]: crate::chain::NonceUsed
 pub(crate) fn not_made(e: anyhow::Error, said: &'static str) -> anyhow::Error {
-    if e.downcast_ref::<crate::chain::MayBeIncluded>().is_some() {
+    if e.downcast_ref::<crate::chain::MayBeIncluded>().is_some() || e.downcast_ref::<crate::chain::NonceUsed>().is_some() {
         e
     } else {
         e.context(said)

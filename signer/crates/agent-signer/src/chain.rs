@@ -4275,7 +4275,7 @@ impl Session {
     /// holds nothing of the account: asked, it answers "not named" and no
     /// ceiling for a mandate that has both (#602). `deployments.agentPolicy`
     /// where the permission is not installed.
-    async fn mandates_policy(&self) -> Result<Address> {
+    pub(crate) async fn mandates_policy(&self) -> Result<Address> {
         Ok(self.policy_if_installed(self.cfg.permission_id()?).await?.unwrap_or(self.dep.agent_policy))
     }
 
@@ -4718,7 +4718,7 @@ impl Session {
                     bail!("--nonce {n:#x} is not in this path's nonce space (key {:#x})", next.wrapping_shr(64));
                 }
                 if n < next {
-                    bail!("nonce {n:#x} is already used: an operation with it was included (next is {next:#x})");
+                    return Err(NonceUsed { nonce: n, next }.into());
                 }
                 n
             }
@@ -5210,14 +5210,19 @@ impl Session {
         Ok((tx, to))
     }
 
-    /// How the operation ended in `tx`, by the chain's own receipt of it. The
-    /// receipt is asked for again while the node has none: a bundler's node
-    /// may be a block ahead of the one that answers here.
-    async fn outcome_of(&self, tx: B256, hashes: &[B256], sender: Address, nonce: U256) -> Result<Outcome> {
-        let receipt = ask_again(|| self.provider.get_transaction_receipt(tx), |r| matches!(r, Ok(Some(_))), ASK_AGAIN, ASK_EVERY)
+    /// The chain's own receipt of an operation's transaction. It is asked for
+    /// again while the node has none: a bundler's node, or the one asked
+    /// before, may be a block ahead of the one that answers here.
+    pub(crate) async fn receipt_of(&self, tx: B256) -> Result<alloy::rpc::types::TransactionReceipt> {
+        ask_again(|| self.provider.get_transaction_receipt(tx), |r| matches!(r, Ok(Some(_))), ASK_AGAIN, ASK_EVERY)
             .await
             .with_context(|| format!("reading the chain's receipt of tx {tx}"))?
-            .with_context(|| format!("the operation is said to be in tx {tx}, and the chain's node has no receipt of that transaction"))?;
+            .with_context(|| format!("the operation is said to be in tx {tx}, and the chain's node has no receipt of that transaction"))
+    }
+
+    /// How the operation ended in `tx`, by the chain's own receipt of it.
+    async fn outcome_of(&self, tx: B256, hashes: &[B256], sender: Address, nonce: U256) -> Result<Outcome> {
+        let receipt = self.receipt_of(tx).await?;
         outcome_in(&receipt, self.dep.entry_point, sender, hashes, nonce).with_context(|| {
             format!("the operation is said to be in tx {tx}, and the chain's receipt of it carries no UserOperationEvent of the EntryPoint for it")
         })
@@ -5293,6 +5298,28 @@ impl std::fmt::Display for MayBeIncluded {
         )
     }
 }
+
+/// A `--nonce` that an included operation used. For a retry this says that the
+/// attempt before it ran, so a command does not call its step "not made"
+/// (`order::not_made`, #783).
+#[derive(Debug, Clone, Copy)]
+pub struct NonceUsed {
+    pub nonce: U256,
+    pub next: U256,
+}
+
+impl std::fmt::Display for NonceUsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "nonce {:#x} is already used: an operation with it was included (next is {:#x}). Nothing was sent now. Where this is a retry, \
+             the attempt before it is the one that ran: `permission review` lists the agent's operations",
+            self.nonce, self.next
+        )
+    }
+}
+
+impl std::error::Error for NonceUsed {}
 
 /// What goes beside an operation on its way to a phone, where it installs a
 /// mandate ([`Session::beside_request`]).
@@ -5420,6 +5447,17 @@ where
         asked = asked.saturating_add(1);
         tokio::time::sleep(every).await;
     }
+}
+
+/// A view asked at the block an operation was included in, by `ask`. A node
+/// that has not seen that block has no answer for it and is asked again; what
+/// the contract itself answers there, a refusal among it, stands (#783).
+pub(crate) async fn read_at<T, F, Fut>(ask: F) -> std::result::Result<T, alloy::contract::Error>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<T, alloy::contract::Error>>,
+{
+    ask_again(ask, |said| said.as_ref().map_or_else(answered_no, |_| true), ASK_AGAIN, ASK_EVERY).await
 }
 
 /// The parts of the env's URLs that can carry a key: each whole URL, and

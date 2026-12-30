@@ -120,7 +120,8 @@ agent-signer job refund --agent agent.json 1
 ```
 
 `job open` prints the job's number. The description is stored at the escrow for
-anyone to read, so nothing private belongs in it.
+anyone to read, so nothing private belongs in it. `--valid-for` is 360 seconds or
+more: the escrow wants more than 300 left in the block the operation lands in.
 
 **The price is the provider's to set, and to change until the job is paid.**
 The escrow's `fund` names no amount: it takes whatever stands there. So
@@ -148,7 +149,8 @@ happens to the budget:
 So an agent that wants its budget back asks soon after the job's end. Anyone can
 ask first, and all it costs the account is that part of the budget: the tokens
 are its own either way. `job refund` falls back to the plain call, and says why,
-where the mandate does not allow `venueReclaim` or did not pay the job.
+where the mandate does not allow `venueReclaim`, did not pay the job, or is
+installed on a policy from before refunds.
 
 The policy believes no word of the escrow's here. It returns at most what it
 recorded for that job, and at most what arrived

@@ -16129,6 +16129,53 @@ fn node_with(chain: &Chain, other: impl Fn(&Value) -> Option<Value> + Send + 'st
     })
 }
 
+/// A node that stands a block behind for a while after an operation is in a block, as another
+/// machine behind one address does (#783). From the first receipt it gives after a transaction
+/// was sent through it, the first request of each kind (another receipt, each function asked) is answered as of the block before: no
+/// receipt, an unknown block, or for the latest state the one before. The second is answered as
+/// the chain answers.
+fn node_a_block_behind(chain: &Chain) -> String {
+    let upstream = chain.url.clone();
+    let seen: std::sync::Mutex<Option<std::collections::HashSet<String>>> = Default::default();
+    let sent = AtomicBool::new(false);
+    node_with(chain, move |request| {
+        let ask = |request: &Value| serde_json::from_str::<Value>(&http_post(&upstream, &request.to_string())).unwrap();
+        let mut seen = seen.lock().unwrap();
+        let method = request["method"].as_str().unwrap_or_default();
+        let Some(kinds) = seen.as_mut() else {
+            sent.fetch_or(method == "eth_sendRawTransaction", Ordering::SeqCst);
+            if method == "eth_getTransactionReceipt" && sent.load(Ordering::SeqCst) {
+                let answer = ask(request);
+                if !answer["result"].is_null() {
+                    *seen = Some(Default::default());
+                }
+                return Some(json!({"result": answer["result"]}));
+            }
+            return None;
+        };
+        let call = &request["params"][0];
+        let kind = match method {
+            "eth_getTransactionReceipt" => method.to_string(),
+            "eth_call" => call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().chars().take(10).collect(),
+            _ => return None,
+        };
+        if !kinds.insert(kind) {
+            return None;
+        }
+        if method == "eth_getTransactionReceipt" {
+            return Some(json!({"result": null}));
+        }
+        if request["params"][1].as_str().is_some_and(|at| at.starts_with("0x")) {
+            return Some(json!({"error": {"code": -32000, "message": "header not found"}}));
+        }
+        let head = ask(&json!({"jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": []}));
+        let mut before = request.clone();
+        before["params"][1] = json!(format!("0x{:x}", payments_666::number(&head["result"]) - 1));
+        let answer = ask(&before);
+        Some(if answer["error"].is_null() { json!({"result": answer["result"]}) } else { json!({"error": answer["error"]}) })
+    })
+}
+
 /// #497: a permission's installation starts from the counts of the one it continues (#287),
 /// each with the window it is of, and `permission spent` took a token's count for this
 /// window's only when an operation of this permission, in this window, charged the token. So
@@ -17047,7 +17094,10 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     // whom a job may name, and how long it may run
     refused_open(open(stranger, evaluator, "3600", "a report"), "is no provider of this mandate");
     refused_open(open(provider, stranger, "3600", "a report"), "is no evaluator of this mandate");
-    refused_open(open(provider, evaluator, "300", "a report"), "--valid-for 300 s");
+    // the escrow wants more than 300 s left in the block the operation lands in (#783)
+    for short in ["300", "301", "359"] {
+        refused_open(open(provider, evaluator, short, "a report"), &format!("--valid-for {short} s: the escrow opens a job that ends more than 300 s after the block it is opened in, so 360 s is the least here"));
+    }
     refused_open(open(provider, evaluator, "86401", "a report"), "at most 86400 s (`maxLife`)");
     let one_for_both = venue("both.json", &|v| v["evaluators"] = json!([provider, account]));
     for judge in [provider, account.as_str()] {
@@ -17069,8 +17119,17 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     assert_eq!(shown["description"], "a report\\u{202e} on \"x\"\\u{9b}2J");
     // the attempt again under its own nonce: refused, and no second job
     let again = [open(provider, evaluator, "86400", "a report"), vec!["--nonce".into(), first["nonce"].as_str().unwrap().into()]].concat();
-    refused_open(again, "nonce");
+    // and not called a job that was not opened: the operation that used the nonce opened it (#783)
+    let (ok, _, stderr) = run(&cfg, &again.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(!ok && stderr.contains("is already used: an operation with it was included") && stderr.contains("the attempt before it is the one that ran"), "{stderr}");
+    assert!(!stderr.contains("no job was opened"), "{stderr}");
     refused(&["job", "show", "2"], "has no job 2");
+    // a node that has not seen the job's block yet is asked again, and the job's number is given (#783)
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let args = [vec!["--agent".to_string(), cfg.clone()], open(provider, evaluator, "360", "a report")[2..].to_vec()].concat();
+    let out = chain.output_through(&node_a_block_behind(&chain), &["job", "open"].into_iter().chain(args.iter().map(String::as_str)).collect::<Vec<_>>());
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(r#""job": "2""#), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
     refused(&["job", "show", "0"], "has no job 0");
 
     // the price: none yet, not the one agreed, then the one agreed
@@ -17169,6 +17228,19 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     let out = chain.output_through(&changed, &["job", "refund", "2", "--agent", &cfg]);
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success() && said.contains("venue:          the venue decoder") && balance(acct) > before, "{said}");
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+    // a policy from before refunds has no record of what a job was paid (#783): the tokens come
+    // back by the account's own call, and the reason the charge stays is said
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let paid = hex::encode(&alloy::primitives::keccak256("venuePaid(address,bytes32,address,address,bytes32)")[..4]);
+    let earlier = node_with(&chain, move |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+        (request["method"] == "eth_call" && data.starts_with(&paid)).then(|| json!({"error": {"code": 3, "message": "execution reverted", "data": "0x"}}))
+    });
+    let out = chain.output_through(&earlier, &["job", "refund", "2", "--agent", &cfg]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && said.contains("its charge:     stays") && said.contains("is from before refunds") && balance(acct) > before, "{said}");
     assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
     let back = done(&["job", "refund", "2"]);
     assert_eq!((back["returned"].clone(), back["uncharged"].clone(), back["why"].clone()), (json!("4000000"), json!("4000000"), Value::Null));
@@ -21208,6 +21280,91 @@ fn the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_
     assert!(!out.status.success() && said.contains("holds another URI for the agent 3 than the one sent in the transaction 0x"), "{said}");
     assert_eq!(registered(&chain, &registry, 3).2, "https://example.com/mine.json");
 
+    // ---- a node that has not seen the operation's block yet (#783): it is asked again, for the
+    // receipt and for each thing the registry holds, and the command says what the registry holds
+    let agents = || {
+        let none = |id: &u64| call_from(&chain, FACILITATOR, &registry, erc8004_abi::ownerOfCall { tokenId: U256::from(*id) }.abi_encode()).is_err();
+        (0u64..64).find(none).unwrap()
+    };
+    assert_eq!(agents(), next);
+    let out = chain.output_through(&node_a_block_behind(&chain), &["identity", "register", "--agent", &cfg, "--registry", &registry, "--uri", "https://example.com/late.json"]);
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && said.contains(&format!("registered:   agent {next}: tx 0x")) && said.contains("uri:          https://example.com/late.json\n"), "{said}");
+    assert_eq!(said.matches("registry:     ").count(), 1, "a registry this build has read is named once: {said}");
+    let id = next.to_string();
+    let out = chain.output_through(&node_a_block_behind(&chain), &["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", &id, "--uri", "https://example.com/later.json"]);
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && said.contains(&format!("uri of the agent {next} set (")), "{said}");
+    next += 1;
+    assert_eq!(agents(), next, "one agent was registered");
+
+    // a node that refuses the read, or has no receipt however often it is asked: the command ends
+    // in an error that says the registration was made, and where
+    let gone = |method: &'static str, signature: &str| {
+        let asked = selector(signature);
+        let given = AtomicBool::new(false);
+        let upstream = chain.url.clone();
+        node_with(&chain, move |request| {
+            let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+            match method {
+                _ if request["method"] != method => None,
+                "eth_call" => data.starts_with(&asked).then(|| json!({"error": {"code": 3, "message": "execution reverted", "data": "0x"}})),
+                _ if given.load(Ordering::SeqCst) => Some(json!({"result": null})),
+                _ => {
+                    let answer: Value = serde_json::from_str(&http_post(&upstream, &request.to_string())).unwrap();
+                    given.store(!answer["result"].is_null(), Ordering::SeqCst);
+                    Some(json!({"result": answer["result"]}))
+                }
+            }
+        })
+    };
+    for (method, says) in [
+        ("eth_call", format!("the account is registered as the agent {next}, in the transaction 0x")),
+        ("eth_getTransactionReceipt", "the registration was made, in the transaction 0x".to_string()),
+    ] {
+        let out = chain.output_through(&gone(method, "ownerOf(uint256)"), &["identity", "register", "--agent", &cfg, "--registry", &registry]);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && said.contains(&says), "{method}: {said}");
+        next += 1;
+        assert_eq!(agents(), next);
+    }
+
+    // ---- the owner's key on a phone (#783): the owner app reads no call of a registry, so the
+    // command says so at once and shows no code to scan; the call itself is still printed
+    let on_phone = {
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        v["owner"] = phone_spec("a phone", &owner);
+        let path = chain.dir.join("on-phone.json");
+        std::fs::write(&path, v.to_string()).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let before = block();
+    for command in [
+        vec!["identity", "register", "--agent", &on_phone, "--registry", &registry],
+        vec!["identity", "uri", "--agent", &on_phone, "--registry", &registry, "--agent-id", "0", "--uri", "https://example.com/b.json"],
+    ] {
+        let why = chain.fails(&[&command[..], &["--listen", "127.0.0.1:0", "--phone-timeout", "4"]].concat());
+        assert!(why.contains("the owner's key is on a phone") && why.contains("Nothing was sent"), "{why}");
+        assert!(chain.ok(&[&command[..], &["--dry-run"]].concat()).contains("callData: 0x"));
+    }
+    assert_eq!(block(), before, "nothing was sent");
+
+    // ---- the policy a file names is the one the permission is installed on, whatever the
+    // deployments file names since; the id is written in full where the config leaves out its `0x`
+    let moved = {
+        let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+        dep["agentPolicy"] = json!(counter);
+        std::fs::write(chain.dir.join("moved-deployments.json"), dep.to_string()).unwrap();
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        v["deployments"] = json!(chain.dir.join("moved-deployments.json"));
+        v["permissionId"] = json!("74657331");
+        let path = chain.dir.join("moved.json");
+        std::fs::write(&path, v.to_string()).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let named: Value = serde_json::from_str(&chain.ok(&["identity", "file", "--agent", &moved, "--name", "n", "--description", "d"])).unwrap();
+    assert_eq!(named["services"][0], mandate, "the mandate the account holds");
+
     // ---- other code behind the registry's proxy than this build read: said, on every command
     let implementation = format!("0x{}", &chain.rpc("eth_getStorageAt", json!([registry, "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "latest"])).as_str().unwrap()[26..]);
     let code = chain.rpc("eth_getCode", json!([implementation, "latest"])).as_str().unwrap().to_string();
@@ -21219,6 +21376,16 @@ fn the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_
     ] {
         let dry = chain.ok(&command);
         assert!(dry.contains("code this build has NOT read (code hash 0x") && dry.to_lowercase().contains(&format!(" at {implementation})")) && !dry.contains(READ), "{dry}");
+    }
+    // and said before the operation is signed, not only with what it did (#783)
+    for command in [
+        vec!["identity", "register", "--agent", &cfg, "--registry", &registry],
+        vec!["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0", "--uri", "https://example.com/b.json"],
+    ] {
+        let out = chain.cli(&command);
+        let said = String::from_utf8_lossy(&out.stderr);
+        let (warned, signed) = (said.find("code this build has NOT read"), said.find("userOpHash:"));
+        assert!(out.status.success() && warned.is_some() && warned < signed, "{said}");
     }
     chain.rpc("anvil_setCode", json!([implementation, code]));
     assert!(chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry, "--dry-run"]).contains(READ));
@@ -21985,6 +22152,17 @@ fn the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof
     let file: Value = serde_json::from_slice(&written).unwrap();
     assert_eq!((&file["value"], &file["valueDecimals"], &file["tag1"], &file["proofOfPayment"]["txHash"]), (&json!(9977), &json!(2), &json!("uptime"), &json!(settled_in)));
     assert!(file.get("tag2").is_none() && file.get("endpoint").is_none(), "{file}");
+    // a file that is there is not written over, by a dry run neither (#783): it is the one whose
+    // hash the chain has. Nor through a link that leads nowhere yet
+    let link = chain.dir.join("link.json");
+    std::os::unix::fs::symlink(chain.dir.join("nowhere.json"), &link).unwrap();
+    for (path, more) in [(&kept, None), (&kept, Some("--dry-run")), (&link, None)] {
+        let mut args = about("0", &["--value", "9977", "--uri", "https://files.example/f/3.json", "--out", path.to_str().unwrap()]);
+        args.extend(more.map(str::to_string));
+        let said = refused(&args);
+        assert!(said.contains(&format!("{} is there already, and is not written over", path.display())), "{said}");
+    }
+    assert_eq!((std::fs::read(&kept).unwrap(), chain.dir.join("nowhere.json").exists()), (written, false));
     // a URI with no file to put there is not taken, by the command line itself
     let said = refused(&about("0", &["--value", "1", "--uri", "https://files.example/f/4.json"]));
     assert!(said.contains("--out"), "{said}");
@@ -22021,6 +22199,7 @@ fn the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof
     let no_payment = format!("0x{}", "ab".repeat(32));
     let unknown: Vec<String> = about("0", &["--value", "87"]).into_iter().map(|a| if a == nonce { no_payment.clone() } else { a }).collect();
     let said = refused(&unknown);
+    assert!(said.contains(&format!("a payment registered with another policy than {} is not found here", policy.parse::<Address>().unwrap())), "{said}");
     assert!(said.contains(&format!("have the nonce {no_payment}: --from-block looks further back")) && said.contains("0 of the account's x402 payments in the blocks "), "{said}");
     // and one registered in the blocks looked at: from the latest block on, this one is not there
     let latest = payments_666::number(&block());
@@ -22169,6 +22348,11 @@ fn the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof
     });
     let out = chain.output_through(&without, &about("0", &["--value", "87"]).iter().map(String::as_str).collect::<Vec<_>>());
     assert!(!out.status.success() && text(&out).contains("carries no `NewFeedback` event of"), "{}", text(&out));
+    // a node that has not seen the feedback's block yet is asked again, and what the registry holds is said (#783)
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let out = chain.output_through(&node_a_block_behind(&chain), &about("0", &["--value", "87"]).iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(out.status.success() && text(&out).contains("about the agent 0: value 87 with 0 decimals, tx 0x"), "{}", text(&out));
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
 
     // ---- the registries: which one, and what code answers there
     // no registry is known on a local chain, and none beside an identity registry that is named
@@ -22201,6 +22385,13 @@ fn the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof
     let reputation_line = dry.lines().find(|line| line.starts_with("reputation:   ")).unwrap();
     assert!(out.status.success() && reputation_line.contains("code this build has NOT read (code hash 0x") && !reputation_line.contains(READ), "{dry}");
     assert!(reputation_line.to_lowercase().contains(&format!(" at {implementation})")) && dry.contains(&format!("IdentityRegistryUpgradeable 2.0.0{READ}")), "{dry}");
+    // and before the operation is signed, not only with what it did (#783)
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let out = run(&about("0", &["--value", "87"]));
+    let said = String::from_utf8_lossy(&out.stderr);
+    let (warned, signed) = (said.find("code this build has NOT read"), said.find("userOpHash:"));
+    assert!(out.status.success() && warned.is_some() && warned < signed, "{said}");
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
     chain.rpc("anvil_setCode", json!([implementation, code]));
 
     // ---- the mandate. Its entry is for `giveFeedback` at the reputation registry and for nothing else there.
