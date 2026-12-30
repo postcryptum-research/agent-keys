@@ -612,6 +612,13 @@ impl VenueKind {
         VenueKind::Channels,
     ];
 
+    /// Whether the venue is paid from within the agent's own operation, by an
+    /// approval of that operation or by a signature: the owner's mandate then
+    /// comes with no allowance for it.
+    pub fn pays_within_an_operation(self) -> bool {
+        matches!(self, VenueKind::Jobs | VenueKind::Channels)
+    }
+
     /// The decoder the deployments file names for this kind of venue, if any.
     pub fn listed(self, dep: &Deployments) -> Option<Address> {
         match self {
@@ -982,8 +989,6 @@ pub struct AgentConfig {
     pub policy: PolicyConfig,
 }
 
-/// The largest `bundlerFeeFloorWei` the CLI takes: 1000 gwei, far above any
-/// floor seen, so that a figure written in the wrong unit is refused.
 /// Where the config holds a list, `[]` standing for an entry of one. A list
 /// anywhere else stands where the config has an object, and serde's derived
 /// reader takes a list for an object, its values by position: a token's cap
@@ -1059,6 +1064,8 @@ fn placeholders_left(value: &serde_json::Value, shown: &str, left: &mut Vec<Stri
     }
 }
 
+/// The largest `bundlerFeeFloorWei` the CLI takes: 1000 gwei, far above any
+/// floor seen, so that a figure written in the wrong unit is refused.
 pub const MAX_BUNDLER_FEE_FLOOR_WEI: u64 = 1_000_000_000_000;
 
 /// The largest `bundlerPreVerificationFactor` the CLI takes. With it a
@@ -1881,6 +1888,41 @@ pub fn read_auth_file(path: &Path) -> Result<Vec<u8>> {
     let mut secret = Vec::new();
     file.read_to_end(&mut secret).with_context(|| format!("reading {}", path.display()))?;
     Ok(secret)
+}
+
+/// The config with payees added, in the place of the one a rotation read as
+/// `was`. A file that says something else by now was edited while the owner
+/// signed, and is left as it is (#785).
+pub fn rewrite_config(path: &Path, was: &[u8], now: &[u8]) -> Result<()> {
+    // the file itself, where the path is a link to it
+    let file = path.canonicalize().with_context(|| format!("finding {}", path.display()))?;
+    if std::fs::read(&file).with_context(|| format!("reading {}", path.display()))? != was {
+        anyhow::bail!("{} was changed while the rotation ran, and is not written over", path.display());
+    }
+    let permissions = std::fs::metadata(&file).with_context(|| format!("reading {}", path.display()))?.permissions();
+    put_in_place(&file, now, Some(permissions))
+}
+
+/// Writes a file whole beside `path` and puts it in its place, so that a run
+/// cut short leaves what was there. Readable by its owner only, on Unix,
+/// where no `permissions` are given.
+pub fn put_in_place(path: &Path, bytes: &[u8], permissions: Option<std::fs::Permissions>) -> Result<()> {
+    use std::io::Write;
+    let fresh = path.with_extension("json.new");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = (|| -> std::io::Result<()> {
+        let mut file = options.open(&fresh)?;
+        file.write_all(bytes)?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        file.sync_all()?;
+        std::fs::rename(&fresh, path)
+    })();
+    written.with_context(|| format!("writing {}", path.display()))
 }
 
 /// Write a record that names a device (an enrollment, an attestation
@@ -2800,14 +2842,9 @@ mod by_name_tests {
     /// files as they are pass the check.
     #[test]
     fn an_object_of_a_tracked_config_written_as_a_list_is_refused_with_its_place() {
+        // by name: the folder may hold a developer's own configs too
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut files: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.file_name().unwrap().to_str().is_some_and(|n| n.starts_with("agent.") && n.ends_with(".json")))
-            .collect();
-        files.sort();
-        assert!(files.len() >= 6, "{files:?}");
+        let files = ["", "enclave.", "quickstart.", "tropic01.", "window-demo.", "x402."].map(|of| dir.join(format!("agent.{of}base-sepolia.json")));
         let mut places = std::collections::BTreeSet::new();
         for file in &files {
             let text = std::fs::read_to_string(file).unwrap();

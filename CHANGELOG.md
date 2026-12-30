@@ -131,6 +131,15 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   that gives a name twice is refused in a registration file and in the file of
   `--add-payees`; and an owner's key on a phone is refused for a registration at
   once.
+- A host on the owner's network could hold a phone session open past
+  `--phone-timeout`, and the phone's answer with it, by asking for the request many
+  times and reading nothing (#785). It could sign nothing and learn nothing the
+  session does not serve. The answers are written apart from the session, and at most
+  200 at a time.
+- `permission rotate --add-payee` writes the config in one piece, and not over an
+  edit saved while the owner signed (#785). A mandate for jobs or channels that could
+  never pay one is refused where it would be installed, and a rotation of one asks for
+  no `--old-config`.
 
 ### Changed
 

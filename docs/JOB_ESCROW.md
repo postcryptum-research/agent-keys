@@ -72,6 +72,12 @@ and 50 in a period of 30 days:
 Installing the mandate gives the escrow no allowance, unlike the other venues.
 No job would be paid from it, and whoever administers the escrow could take it.
 
+A mandate under which no job could be paid is refused at `permission add` and
+`rotate`, with the entry that is missing: the limit of the escrow's token, that
+token without a payee list, `approve` on it, or `orderRegister` (`0x27ddae76`)
+on the policy (#785) `[V anvil_cli:
+jobs_paid_through_an_escrow_under_a_mandate]`.
+
 ## What the owner approves on the phone
 
 The phone reads the config the mandate pins, by the decoder's own rules, and

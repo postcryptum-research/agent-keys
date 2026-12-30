@@ -16189,6 +16189,174 @@ fn node_a_block_behind(chain: &Chain) -> String {
     })
 }
 
+/// #785: a host on the network that asks for the request again and again and reads no answer. The
+/// server writes an answer when the ones before it on the connection are read, so one more answer
+/// on that connection waits without end. It holds up neither the session's timeout nor the phone:
+/// not by an answer without the secret, nor by one with it that is rejected. Too many of them end
+/// the session.
+#[test]
+fn a_host_that_reads_no_answer_holds_up_neither_the_session_nor_the_phone() {
+    use owner_core::request::{answer_mac, QrPayload, MAC_HEADER};
+    let chain = chain_or_skip!("phone-unread");
+    let phone = key(7);
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let first = chain.config("first.json", &base_cfg(&phone, &key(2), &counter, until));
+    let account = chain.deploy(&first);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&first).unwrap()).unwrap();
+    v["owner"] = phone_spec("sim-phone", &phone);
+    v["account"] = json!(account);
+    let cfg = chain.dir.join("phone.json");
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    // a call with much after it, so that a few answers fill what the two ends hold of a connection
+    let long = format!("{INCREMENT}{}", "00".repeat(14_000));
+    let qr = chain.dir.join("unread-qr.txt");
+    // the command, ended by force where it does not end by itself; whether it ended, and what it said
+    let ran = |timeout: &str| -> std::thread::JoinHandle<(bool, String)> {
+        let _ = std::fs::remove_file(&qr);
+        let mut command = chain.command(&[
+            "op", "send", "--agent", cfg.to_str().unwrap(), "--root", "--target", &counter, "--data", &long,
+            "--listen", "127.0.0.1:0", "--phone-qr-file", qr.to_str().unwrap(), "--phone-timeout", timeout,
+        ]);
+        let log = chain.dir.join("unread.log");
+        let out = std::fs::File::create(&log).unwrap();
+        let mut child = command.stdout(out.try_clone().unwrap()).stderr(out).spawn().unwrap();
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let ended = loop {
+                if child.try_wait().unwrap().is_some() {
+                    break true;
+                }
+                if started.elapsed() > Duration::from_secs(40) {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            };
+            (ended, std::fs::read_to_string(&log).unwrap())
+        })
+    };
+    let session = || {
+        for _ in 0..600 {
+            match std::fs::read_to_string(&qr) {
+                Ok(uri) if uri.starts_with("tpmsign:") => return QrPayload::parse(&uri).unwrap(),
+                _ => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        panic!("the CLI never showed a QR: {}", std::fs::read_to_string(chain.dir.join("unread.log")).unwrap_or_default())
+    };
+    // `asked` requests on one connection and then an answer, and nothing read
+    let unread = |to: &QrPayload, asked: usize, answer: Option<(&str, bool)>| -> TcpStream {
+        let (host, path) = to.url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+        let mut s = TcpStream::connect(host).unwrap();
+        s.write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").repeat(asked).as_bytes()).unwrap();
+        if let Some((body, with_mac)) = answer {
+            let mac = if with_mac { format!("{MAC_HEADER}: {}\r\n", answer_mac(&to.secret, body.as_bytes()).unwrap()) } else { String::new() };
+            write!(s, "POST /{path} HTTP/1.1\r\nHost: {host}\r\n{mac}Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        }
+        s
+    };
+
+    for with_mac in [false, true] {
+        let command = ran("8");
+        let held = unread(&session(), 190, Some(("{}", with_mac)));
+        let (ended, said) = command.join().unwrap();
+        drop(held);
+        let answered = if with_mac { "an answer was rejected" } else { "without this session's secret was ignored" };
+        assert!(said.contains(answered), "{said}");
+        assert!(ended && said.contains("no answer from the phone within 8s"), "the session outlived its timeout: {said}");
+    }
+
+    // the phone answers beside such a host: its answer is taken, here that it signs no call it
+    // cannot read
+    let command = ran("30");
+    let sim = phone_simulator_after(qr.clone(), key(7), "sign", Duration::from_millis(1500));
+    let held = unread(&session(), 190, Some(("{}", false)));
+    let (ended, said) = command.join().unwrap();
+    drop(held);
+    sim.join().unwrap();
+    assert!(ended && said.contains("without this session's secret was ignored") && said.contains("the phone refused: core (a call to"), "{said}");
+
+    // more answers than the session keeps waiting: it ends, before its time
+    let command = ran("30");
+    let held = unread(&session(), 500, None);
+    let (ended, said) = command.join().unwrap();
+    drop(held);
+    assert!(ended && said.contains("too many requests whose answers nobody reads; session closed"), "{said}");
+}
+
+/// #785: `permission rotate --add-payee` writes the config it widened when the rotation is on
+/// chain, which can be minutes after it read it. What was saved to the file in between stays, and
+/// the payees to add by hand are named. The file is written in one piece: where that fails, it is
+/// the file it was. Written, it keeps its mode, and a link to it stays a link.
+#[test]
+fn a_rotation_writes_the_config_over_no_edit_and_in_one_piece() {
+    use std::os::unix::fs::PermissionsExt;
+    const THIRD: &str = "0x00000000000000000000000000000000000000d1";
+    const FOURTH: &str = "0x00000000000000000000000000000000000000D2";
+    let chain = chain_or_skip!("config-written");
+    let (owner, agent, counter) = (key(1), key(2), chain.addr("demoCounter"));
+    let until = far_future(&chain);
+    let mock = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let usdc = chain.send_from(FACILITATOR, None, mock)["contractAddress"].as_str().unwrap().to_string();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config(
+        "listed.json",
+        &Cfg {
+            allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+            account: Some(account),
+            tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "payees": [PAYEE]}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let file = Path::new(&cfg);
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let rotate = |with: &str, payee: &'static str| -> [String; 9] {
+        ["permission", "rotate", "--agent", with, "--old-id", "0x74657331", "--add-payee", &usdc, payee].map(str::to_string)
+    };
+    let through = |node: &str, args: &[String]| {
+        let out = chain.output_through(node, &args.iter().map(String::as_str).collect::<Vec<_>>());
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let on_chain = |payee: &str| chain.ok(&["permission", "show", "--agent", &cfg, "--installed"]).to_lowercase().contains(&payee.to_lowercase());
+
+    // an edit saved while the operation is on its way
+    let edited = std::fs::read_to_string(file).unwrap().replace("\"1000000\"", "\"900000\"");
+    let (saves, text) = (file.to_path_buf(), edited.clone());
+    let meanwhile = node_with(&chain, move |request| {
+        if request["method"] == "eth_sendRawTransaction" {
+            std::fs::write(&saves, &text).unwrap();
+        }
+        None
+    });
+    let (ok, said) = through(&meanwhile, &rotate(&cfg, THIRD));
+    assert!(!ok && said.contains("rotated 0x74657331 -> 0x74657331"), "{said}");
+    assert!(said.contains(&format!("the rotation is on chain, and {cfg} does not hold it: add {} to the payee list of", THIRD.parse::<Address>().unwrap())), "{said}");
+    assert!(said.contains("was changed while the rotation ran, and is not written over"), "{said}");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), edited, "the edit is what the file holds");
+    assert!(on_chain(THIRD), "the rotation itself went through");
+
+    // the file that is put in its place cannot be written: the config is what it was
+    let beside = file.with_extension("json.new");
+    std::fs::create_dir(&beside).unwrap();
+    let (ok, said) = through(&chain.url, &rotate(&cfg, FOURTH));
+    assert!(!ok && said.contains("does not hold it: add ") && said.contains(&format!("writing {}", file.canonicalize().unwrap().display())), "{said}");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), edited);
+    std::fs::remove_dir(&beside).unwrap();
+
+    // nothing in the way: written, through a link too, with its mode and with nothing left beside it
+    let link = chain.dir.join("link.json");
+    std::os::unix::fs::symlink(file, &link).unwrap();
+    let (ok, said) = through(&chain.url, &rotate(link.to_str().unwrap(), FOURTH));
+    assert!(ok, "{said}");
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!(written["policy"]["tokens"][0]["payees"].as_array().unwrap().len(), 2, "{written}");
+    assert_eq!(written["policy"]["tokens"][0]["maxPerOp"], "900000");
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink() && !beside.exists());
+    assert_eq!(std::fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o640);
+}
+
 /// #497: a permission's installation starts from the counts of the one it continues (#287),
 /// each with the window it is of, and `permission spent` took a token's count for this
 /// window's only when an operation of this permission, in this window, charged the token. So
@@ -17072,8 +17240,51 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     const HELD: u64 = 100_000_000;
     chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(HELD) }.abi_encode());
 
+    // a mandate under which no job could ever be paid is not installed (#785): without a limit for the
+    // escrow's token, with a payee list for it, without the agent's approval of it, or without the
+    // registration every step at the escrow needs
+    let without = |selector: &'static str| move |v: &mut Value| v["policy"]["allow"].as_array_mut().unwrap().retain(|a| a["selector"] != json!(selector));
+    for (name, change, said) in [
+        // (an approval of a token without a limit is refused before that)
+        ("no-limit.json", &(|v: &mut Value| {
+            without("0x095ea7b3")(v);
+            v["policy"]["tokens"] = json!([]);
+        }) as &dyn Fn(&mut Value), "and the mandate sets no limit for it"),
+        ("a-list.json", &|v: &mut Value| v["policy"]["tokens"][0]["payees"] = json!([provider]), "which this mandate pays to a list alone"),
+        ("no-approve.json", &without("0x095ea7b3"), "a job is funded through an allowance the agent gives for one operation"),
+        ("no-register.json", &without(ORDER_REGISTER), "under this mandate the agent could pay nothing there"),
+    ] {
+        let path = mandate(name, change);
+        for args in [&["permission", "add", "--agent", &path][..], &["permission", "rotate", "--agent", &path, "--old-id", "0x74657331"]] {
+            let why = chain.fails(args);
+            assert!(why.contains(said), "{name}: {why}");
+        }
+    }
     // the owner's one operation leaves the escrow no allowance: no job is paid from one
     chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    // the venue's terms edited and the mandate rotated in place, then rotated to one without the
+    // venue: no earlier config is asked for, since these terms came with no allowance. Which venue it
+    // is, the new config says or the deployments file, either alone. An allowance the owner gave the
+    // escrow all the same is found on the chain and taken back
+    chain.rpc("anvil_impersonateAccount", json!([account]));
+    chain.rpc("anvil_setBalance", json!([account, "0xde0b6b3a7640000"]));
+    chain.send_from(&account, Some(&usd), approveCall { spender: escrow_a, value: U256::from(5u64) }.abi_encode());
+    assert_eq!(allowance(), U256::from(5u64));
+    let shorter = venue("shorter.json", &|v| v["maxLife"] = json!(LIFE - 1));
+    let file = chain.dir.join("deployments.json");
+    let listed = std::fs::read_to_string(&file).unwrap();
+    let mut unlisted: Value = serde_json::from_str(&listed).unwrap();
+    unlisted.as_object_mut().unwrap().remove("jobEscrowDecoder").unwrap();
+    std::fs::write(&file, unlisted.to_string()).unwrap();
+    chain.ok(&["permission", "rotate", "--agent", &shorter, "--old-id", "0x6a6f6273"]);
+    assert!(allowance().is_zero());
+    std::fs::write(&file, listed).unwrap();
+    let no_venue = mandate("no-venue.json", &|v| {
+        v["policy"].as_object_mut().unwrap().remove("venues");
+        v["policy"]["allow"] = json!([{"target": counter, "selector": INCREMENT}]);
+    });
+    chain.ok(&["permission", "rotate", "--agent", &no_venue, "--old-id", "0x6a6f6273"]);
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x6a6f6273"]);
     assert!(allowance().is_zero());
     let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
     assert!(shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
@@ -17903,6 +18114,16 @@ fn requests_paid_through_a_payment_channel() {
         assert!(why.contains(said), "{name}: {why}");
     }
 
+    // a mandate under which nothing could ever be paid in is not installed (#785)
+    for (name, change, said) in [
+        ("no-limit.json", &(|v: &mut Value| v["policy"]["tokens"] = json!([])) as &dyn Fn(&mut Value), "channels at this escrow are paid in"),
+        ("a-list.json", &|v: &mut Value| v["policy"]["tokens"][0]["payees"] = json!([seller]), "the owner gives channels a permission of their own"),
+        ("no-register.json", &|v: &mut Value| v["policy"]["allow"].as_array_mut().unwrap().retain(|a| a["selector"] != json!(ORDER_REGISTER)), "under this mandate the agent could pay nothing there"),
+    ] {
+        let why = chain.fails(&["permission", "add", "--agent", &mandate(name, ID, change)]);
+        assert!(why.contains(said), "{name}: {why}");
+    }
+
     let (acct, usd_a) = (at(account), at(usd));
     let balance = |who: Address| u64::try_from(U256::from_be_slice(&chain.call(usd, balanceOfCall { account: who }.abi_encode()))).unwrap();
     let held = |id: B256| w.held(id);
@@ -18430,7 +18651,7 @@ fn a_paid_answer_is_given_out_whatever_is_wrong_around_it() {
     w.paid(&cfg, &[], &["the server has charged 200 so far", "300 through this channel so far"]);
     w.set(&|t| t.in_body = false);
     // the state file cannot be written once the seller answered
-    let in_the_way = w.chain.dir.join("channels.channels.new");
+    let in_the_way = w.chain.dir.join("channels.channels.json.new");
     let at = in_the_way.clone();
     w.set(&move |t| t.blocks = Some(at.clone()));
     w.paid(&cfg, &[], &["400 through this channel so far", "this count was not kept, and the next payment settles it"]);

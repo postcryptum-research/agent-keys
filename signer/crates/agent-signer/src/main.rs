@@ -2918,18 +2918,18 @@ async fn run() -> Result<()> {
                 let widened = if adding.is_empty() {
                     None
                 } else {
-                    let text = std::fs::read(&agent.agent).with_context(|| format!("reading {}", agent.agent.display()))?;
+                    let read = std::fs::read(&agent.agent).with_context(|| format!("reading {}", agent.agent.display()))?;
                     let pairs: Vec<(Address, Address)> = adding.iter().map(|e| (e.token, e.payee)).collect();
-                    let text = agent::with_payees(&text, &pairs)?;
+                    let text = agent::with_payees(&read, &pairs)?;
                     // what the rotation adds, before anything is signed; a name is the file's word, in quotes
                     for e in &adding {
                         let named = e.name.as_ref().map_or(String::new(), |name| format!(" (named {name:?} in the file: its word, not checked)"));
                         eprintln!("adds:           payee {} -> {}{named}", e.token, e.payee);
                     }
-                    Some(text)
+                    Some((read, text))
                 };
                 let s = match &widened {
-                    Some(text) => session_with(&agent, AgentConfig::parse(text)?).await?,
+                    Some((_, text)) => session_with(&agent, AgentConfig::parse(text)?).await?,
                     None => session(&agent).await?,
                 };
                 // An unpinned config derives the account from its mandate, which
@@ -2948,10 +2948,10 @@ async fn run() -> Result<()> {
                     "rotated {old_id} -> {}: tx {} (block {}, {} gas)",
                     s.cfg.permission_id, inc.tx, inc.block, inc.gas_used
                 );
-                if let Some(text) = widened {
-                    std::fs::write(&agent.agent, text).with_context(|| {
+                if let Some((read, text)) = widened {
+                    agent::rewrite_config(&agent.agent, &read, &text).with_context(|| {
                         let added: Vec<String> = adding.iter().map(|e| format!("{} to the payee list of {}", e.payee, e.token)).collect();
-                        format!("the rotation is on chain, and writing {} failed: add {} there by hand", agent.agent.display(), added.join(", "))
+                        format!("the rotation is on chain, and {} does not hold it: add {} there by hand", agent.agent.display(), added.join(", "))
                     })?;
                     for e in &adding {
                         println!("config:         {} written: {} added to the payee list of {}", agent.agent.display(), e.payee, e.token);

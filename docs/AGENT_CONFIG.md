@@ -674,7 +674,11 @@ agent-signer permission rotate --agent my-agent.json --old-id 0x78347031 --add-p
 It adds the address to the token's list in the config, rotates the
 permission in place to it, carrying what was spent as `permission rotate`
 does, and writes the widened config over the file once the rotation is
-included; `--dry-run` prints the batch and writes nothing. The phone
+included, in one piece and with the file's mode kept. A file that was edited
+while the owner signed is left as it is, and the command ends with an error
+that says so and names the payees to add by hand (#785) `[V anvil_cli:
+a_rotation_writes_the_config_over_no_edit_and_in_one_piece]`. `--dry-run`
+prints the batch and writes nothing. The phone
 reviews the rotation like any mandate, the new payee among the listed
 ones. Refused for a token the mandate does not limit, for an address on
 the list already, for the zero address, and for a token paid to nobody,
@@ -964,7 +968,10 @@ calls_with_rules_under_a_mandate]`. The option's earlier name,
 Which tokens a venue takes is in its terms, and the chain has their hash. A
 revoke with a config that does not hold the terms looks at every token the
 installed mandate limits, since a venue can take no other, and takes back
-each allowance it finds; a rotation asks for the terms (`--old-config`). A
+each allowance it finds; a rotation asks for the terms (`--old-config`), but
+for a venue of kind `jobs` or `channels`, which comes with no allowance: its
+terms name none, and a rotation looks as a revoke does (#785) `[V anvil_cli:
+jobs_paid_through_an_escrow_under_a_mandate]`. A
 read that fails ends either with nothing sent: a node that did not answer
 whether a venue is there, or how much of an allowance is left, has not said
 that there is none. And terms that the venue's decoder no longer takes (a job

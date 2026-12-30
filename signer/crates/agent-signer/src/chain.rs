@@ -3906,7 +3906,7 @@ impl Session {
 
     /// Refuse a mandate whose allow-list names something the agent must never
     /// be able to call, before any signature (`forbidden_target`).
-    fn check_mandate_targets(&self) -> Result<()> {
+    async fn check_mandate_targets(&self) -> Result<()> {
         self.cfg.check_payees_stated()?;
         let params = self.cfg.policy_params(&self.token_domains)?;
         for (target, selector) in params.targets.iter().zip(&params.selectors) {
@@ -3918,6 +3918,29 @@ impl Session {
             }
         }
         self.allowance_targets()?;
+        self.venues_can_pay().await
+    }
+
+    /// Refuses a mandate for jobs or channels that could never pay one. For
+    /// the other venues a missing limit is refused with their allowances
+    /// (`allowance_targets`), and these come with none (#785).
+    async fn venues_can_pay(&self) -> Result<()> {
+        for v in self.cfg.policy.venues.iter().filter(|v| v.kind.pays_within_an_operation()) {
+            match v.kind {
+                VenueKind::Jobs => self.job_token(v).await?,
+                _ => self.token_paid_in(v).await?,
+            };
+            let register = crate::abi::IAgentPolicyTrading::orderRegisterCall::SELECTOR;
+            if !self.allows(self.dep.agent_policy, register) {
+                bail!(
+                    "the venue of decoder {} is paid through `orderRegister`, and `policy.allow` has no entry {{\"target\": \"{}\", \"selector\": \"0x{}\"}}: \
+                     under this mandate the agent could pay nothing there",
+                    v.decoder,
+                    self.dep.agent_policy,
+                    hex::encode(register)
+                );
+            }
+        }
         Ok(())
     }
 
@@ -4036,7 +4059,10 @@ impl Session {
             let taken = |calls: &Vec<(Address, U256, Bytes)>, token: Address| {
                 keep.iter().any(|k| k.0 == token && k.1 == spender) || calls.iter().any(|c| c.0 == token && c.2[16..36] == *spender.as_slice())
             };
-            if terms.is_none() && !strict {
+            // a venue that comes with no allowance leaves none that its terms would name (#785)
+            let comes_with_none = VenueKind::ALL.iter().any(|k| k.pays_within_an_operation() && k.listed(&self.dep) == Some(decoder))
+                || self.cfg.policy.venues.iter().any(|v| v.decoder == decoder && v.kind.pays_within_an_operation());
+            if terms.is_none() && (!strict || comes_with_none) {
                 // The terms are not at hand, so which tokens are sold there is not known. The
                 // removal goes ahead all the same: of the tokens the installed mandate limits and
                 // those the configs at hand name, the ones with an allowance to the venue's
@@ -4235,7 +4261,7 @@ impl Session {
 
     pub async fn add_calldata(&self) -> Result<Bytes> {
         self.require_created().await?;
-        self.check_mandate_targets()?;
+        self.check_mandate_targets().await?;
         self.judge_for_install()?;
         let new = self.cfg.permission_id()?;
         let kernel_account = IKernel::new(self.account, self.provider.clone());
@@ -4429,7 +4455,7 @@ impl Session {
     }
 
     pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, carry: bool, unread: Unread) -> Result<Bytes> {
-        self.check_mandate_targets()?;
+        self.check_mandate_targets().await?;
         self.judge_for_install()?;
         // a permission that is not installed has nothing to uninstall, and the account reverts the
         // whole batch: said here, with what to run, before the owner signs
@@ -4692,7 +4718,7 @@ impl Session {
             Bytes::new()
         } else {
             // the first operation installs the mandate: same rule as `permission add`
-            self.check_mandate_targets()?;
+            self.check_mandate_targets().await?;
             // ... and gives no allowance with it (AK8-13). Said where no owner is at hand to
             // know it: an owner's own first operation may be the `permission allowance` itself
             if sign_as == SignAs::Agent {
