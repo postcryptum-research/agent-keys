@@ -55,7 +55,13 @@ agent-signer owner add-vouchers --agent agent.json
 
 It is an operation signed with the owner key. `owner remove-vouchers` takes the
 module off again, and every voucher given before is then worth nothing until it
-is back.
+is back. It takes off whatever instances the account has of those the
+deployments file names, an earlier one and one marked as withdrawn included. A
+mandate installed with another policy or signer than the module speaks for pays
+through no channel, and neither does any mandate after an owner's
+`invalidateNonce`, which ends the module where it stands: `channel pay` finds
+both before a deposit is charged, and after the second `owner add-vouchers`
+installs the module again.
 
 ### The mandate
 

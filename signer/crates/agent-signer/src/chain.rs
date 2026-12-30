@@ -1518,6 +1518,13 @@ impl Session {
                     _ => {}
                 }
             }
+            for validator in session.voucher_validators() {
+                if let Some(why) = session.dep.withdrawn.get(&validator) {
+                    if session.is_deployed().await? && session.is_installed(validator).await? {
+                        eprintln!("{}", crate::agent::withdrawn_vouchers_notice(validator, why));
+                    }
+                }
+            }
         }
         Ok(session)
     }
@@ -2251,7 +2258,7 @@ impl Session {
     /// for is each mandate's to say.
     pub async fn add_vouchers(&self, sponsored: bool) -> Result<Included> {
         let validator = self.voucher_validator()?;
-        if self.is_installed(validator).await? {
+        if self.answers_for_vouchers(validator).await? {
             bail!("the validator of vouchers {validator} is installed already");
         }
         let vid = kernel::validator_id(validator);
@@ -2259,21 +2266,46 @@ impl Session {
         self.send_raw_at(kernel::execute_calldata(self.account, U256::ZERO, &call), SignAs::Owner, sponsored, None).await
     }
 
-    /// Owner operation: it is taken off again. No voucher given before is good after it.
+    /// Owner operation: it is taken off again, and with it every earlier
+    /// instance the account still has, a withdrawn one included: that is the
+    /// one an owner most wants off. No voucher given before is good after it.
     pub async fn remove_vouchers(&self, sponsored: bool) -> Result<Included> {
-        let validator = self.voucher_validator()?;
-        if !self.is_installed(validator).await? {
-            bail!("the validator of vouchers {validator} is not installed on this account");
+        let mut calls = Vec::new();
+        for validator in self.voucher_validators() {
+            if self.is_installed(validator).await? {
+                eprintln!("taking off:     the validator of vouchers {validator}");
+                calls.push((self.account, U256::ZERO, kernel::uninstall_validator_call(validator)));
+            }
         }
-        let call = kernel::uninstall_validator_call(validator);
-        self.send_raw_at(kernel::execute_calldata(self.account, U256::ZERO, &call), SignAs::Owner, sponsored, None).await
+        if calls.is_empty() {
+            bail!("no validator of vouchers that the deployments file names, an earlier one included, is installed on this account");
+        }
+        self.send_raw_at(kernel::execute_batch_calldata(calls), SignAs::Owner, sponsored, None).await
+    }
+
+    /// Whether the account takes `validator`'s word for a voucher, as the
+    /// validator reads the account: installed, and not ended since by an
+    /// `invalidateNonce`, which leaves the installation in Kernel's record.
+    pub(crate) async fn answers_for_vouchers(&self, validator: Address) -> Result<bool> {
+        crate::abi::IVoucherValidator::new(validator, self.provider.clone())
+            .isInitialized(self.account)
+            .call()
+            .await
+            .with_context(|| format!("asking the validator of vouchers {validator} whether this account has it"))
+    }
+
+    /// Every validator of vouchers the deployments file has for this chain:
+    /// the current one, and the earlier ones, which stay on an account until
+    /// its owner takes them off.
+    fn voucher_validators(&self) -> Vec<Address> {
+        self.dep.voucher_validator.into_iter().chain(self.dep.superseded("voucherValidator")).collect()
     }
 
     /// The chain's validator of vouchers, as the deployments file names it.
     pub(crate) fn voucher_validator(&self) -> Result<Address> {
         let validator = self.dep.voucher_validator.context("the deployments file names no `voucherValidator` for this chain: payment channels are not available on it")?;
         match self.dep.withdrawn.get(&validator) {
-            Some(why) => bail!("{}", crate::agent::withdrawn_notice("validator of vouchers", validator, why)),
+            Some(why) => bail!("{}", crate::agent::withdrawn_vouchers_notice(validator, why)),
             None => Ok(validator),
         }
     }

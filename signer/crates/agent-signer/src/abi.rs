@@ -251,6 +251,7 @@ sol! {
     interface IVoucherValidator {
         function POLICY() external view returns (address);
         function SIGNER() external view returns (address);
+        function isInitialized(address account) external view returns (bool);
     }
 
     /// AgentPolicy's side of a refund (#674): what a mandate paid at a venue

@@ -16767,6 +16767,9 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
 /// seller and the tests call them.
 mod channel_abi {
     alloy::sol! {
+        function isInitialized(address account) external view returns (bool);
+        function currentNonce() external view returns (uint32);
+        function invalidateNonce(uint32 nonce) external payable;
         #[derive(Debug)]
         struct ChannelConfig { address payer; address payerAuthorizer; address receiver; address receiverAuthorizer; address token; uint40 withdrawDelay; bytes32 salt; }
         struct Voucher { ChannelConfig channel; uint128 maxClaimableAmount; }
@@ -16947,6 +16950,95 @@ fn channel_seller(chain_url: String, escrow: Address, collector: Address, option
         }
     });
     (url, terms, got)
+}
+
+/// The validator of vouchers is the account's and no mandate's, so nothing but
+/// the owner's word takes it off, whatever the deployments file says of it by
+/// then (#776). Marked as withdrawn, every command says that the account has it
+/// and how it goes, none is installed, and `owner remove-vouchers` takes it off.
+/// Replaced in the file by a later instance, it goes with that one, and without
+/// it. After an `invalidateNonce`, which ends it and leaves it in Kernel's
+/// record, `owner add-vouchers` installs it again.
+#[test]
+fn the_validator_of_vouchers_comes_off_whatever_the_file_says_of_it() {
+    use channel_abi::*;
+    let chain = chain_or_skip!("vouchers-off");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain)));
+    let account = chain.deploy(&cfg);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let address = |a: &str| a.parse::<Address>().unwrap();
+    let deploy = || {
+        let mut code = hex::decode(fixture["voucherValidatorInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend((address(&chain.addr("agentPolicy")), address(&chain.addr("p256Signer"))).abi_encode_params());
+        address(chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap())
+    };
+    let (first, second) = (deploy(), deploy());
+    let dep_path = chain.dir.join("deployments.json");
+    let plain: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    const WHY: &str = "it answers for more than was charged (finding 3)";
+    // the file with these instances, the current one first, and those of them it marks
+    let file = |instances: &[Address], marked: &[Address]| {
+        let mut dep = plain.clone();
+        for (n, a) in instances.iter().enumerate() {
+            dep[if n == 0 { "voucherValidator".to_string() } else { format!("voucherValidatorV{n}") }] = json!(a);
+        }
+        dep["withdrawn"] = Value::Object(marked.iter().map(|a| (a.to_string(), json!(WHY))).collect());
+        std::fs::write(&dep_path, dep.to_string()).unwrap();
+    };
+    let on = |a: Address| chain.call(&a.to_string(), isInitializedCall { account: address(&account) }.abi_encode())[31] == 1;
+    let notice = |a: Address| format!("WITHDRAWN: the validator of vouchers {a} is withdrawn: {WHY}.");
+    let run = |args: &[&str]| chain.ok(&[&args[..2], &["--agent", cfg.as_str()], &args[2..]].concat());
+    let refused = |args: &[&str]| chain.fails(&[&args[..2], &["--agent", cfg.as_str()], &args[2..]].concat());
+    let (add, remove) = (["owner", "add-vouchers"], ["owner", "remove-vouchers"]);
+
+    assert!(refused(&remove).contains("no validator of vouchers"), "the file names none");
+    file(&[first], &[]);
+    assert!(refused(&remove).contains("no validator of vouchers"), "none is on the account");
+    run(&add);
+    assert!(on(first) && !run(&["account", "status"]).contains("WITHDRAWN"));
+
+    // the installed one is marked: said by every command, with the way off, which works
+    file(&[first], &[first]);
+    for args in [&["account", "status"][..], &["permission", "show"], &["demo"]] {
+        let said = if args.len() == 1 { chain.ok(&["demo", "--agent", &cfg]) } else { run(args) };
+        assert!(said.contains(&notice(first)) && said.contains("`owner remove-vouchers`"), "{args:?}: {said}");
+        assert!(!said.contains("permission rotate"), "a rotation takes no validator off: {said}");
+    }
+    assert!(refused(&add).contains(&notice(first)), "none is installed");
+    run(&remove);
+    assert!(!on(first) && !run(&["account", "status"]).contains("WITHDRAWN"), "gone, and nothing more is said of it");
+    assert!(refused(&add).contains(&notice(first)) && !on(first));
+
+    // an earlier instance: marked, it is named as well; it comes off alone, and with the current one
+    file(&[first], &[]);
+    run(&add);
+    file(&[second, first], &[first]);
+    assert!(run(&["account", "status"]).contains(&notice(first)));
+    let said = run(&remove);
+    assert!(said.contains(&first.to_string()) && !said.contains(&second.to_string()) && !on(first), "{said}");
+    file(&[first], &[]);
+    run(&add);
+    file(&[second, first], &[]);
+    run(&add);
+    assert!(on(first) && on(second));
+    let said = run(&remove);
+    assert!(said.contains(&first.to_string()) && said.contains(&second.to_string()), "{said}");
+    assert!(!on(first) && !on(second));
+
+    // ended by an `invalidateNonce`: Kernel still has its hook, and it answers for nothing until it is installed again
+    run(&add);
+    assert!(refused(&add).contains("is installed already"));
+    let now = U256::from_be_slice(&chain.call(&account, currentNonceCall {}.abi_encode()));
+    let end = Bytes::from(invalidateNonceCall { nonce: u32::try_from(now).unwrap() + 1 }.abi_encode()).to_string();
+    run(&["op", "send", "--root", "--target", &account, "--data", &end]);
+    assert!(!on(second));
+    run(&add);
+    assert!(on(second));
 }
 
 /// Requests paid through a payment channel, end to end (#673): the policy, the
@@ -17146,8 +17238,21 @@ fn requests_paid_through_a_payment_channel() {
         done(&cfg, &["owner", "remove-vouchers"]);
         assert!(spent(0), "{n}");
     }
+    // a later deployments file, with another signer and the validator built for it, and a permission not
+    // rotated yet: it is the permission's own signer the validator answers for, not the file's
+    let signer = chain.addr("p256Signer");
+    let next_signer = Address::repeat_byte(0x51).to_string();
+    chain.rpc("anvil_setCode", json!([next_signer, chain.rpc("eth_getCode", json!([signer, "latest"]))]));
+    let for_it = deploy("voucherValidatorInitCode", (address(&policy), address(&next_signer)).abi_encode_params());
+    let mut later = dep.clone();
+    (later["p256Signer"], later["p256SignerV1"], later["voucherValidator"]) = (json!(next_signer), json!(signer), json!(for_it));
+    std::fs::write(&dep_path, later.to_string()).unwrap();
+    done(&cfg, &["owner", "add-vouchers"]);
+    refused_pay(&cfg, &["--deposit", "1000"], "speaks for permissions of the policy");
+    done(&cfg, &["owner", "remove-vouchers"]);
+    assert!(spent(0));
     std::fs::write(&dep_path, dep.to_string()).unwrap();
-    refused(&cfg, &["owner", "remove-vouchers"], "is not installed on this account");
+    refused(&cfg, &["owner", "remove-vouchers"], "is installed on this account");
     done(&cfg, &["owner", "add-vouchers"]);
     refused(&cfg, &["owner", "add-vouchers"], "is installed already");
 
@@ -17370,6 +17475,18 @@ fn requests_paid_through_a_payment_channel() {
     refused(&next, &[&["order", "swap"][..], &pair[..]].concat(), "`channel pay`");
     refused(&next, &["job", "show", "1"], "is not a job escrow (kind `jobs`)");
     refused_pay(&chain.config("no-venue.json", &Cfg { account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) }), &[], "venue");
+
+    // `invalidateNonce` ends the validator and leaves it in Kernel's record: under a mandate installed after
+    // it nothing would be answered for, which is found before a deposit is charged
+    let now = u32::try_from(U256::from_be_slice(&chain.call(&account, currentNonceCall {}.abi_encode()))).unwrap();
+    let end = Bytes::from(invalidateNonceCall { nonce: now + 1 }.abi_encode()).to_string();
+    done(&next, &["op", "send", "--root", "--target", &account, "--data", &end]);
+    let after = mandate("after.json", "0x61667472", &|_| {});
+    chain.ok(&["permission", "add", "--agent", &after]);
+    refused_pay(&after, &["--deposit", "300"], "owner add-vouchers");
+    assert!(spent_under(&after, 0));
+    done(&after, &["owner", "add-vouchers"]);
+    paid(&after, &["--deposit", "300"], &["paid in:        300"]);
 }
 
 /// What the phone reads of a Gateway config (`owner_core::review::gateway_terms`)
