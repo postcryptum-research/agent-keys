@@ -35,7 +35,7 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::abi::{IEip3009Token, IErc20Allowance, IKernel, IVenueDecoder, IVoucherValidator, IX402ChannelDecoder, IX402Escrow};
+use crate::abi::{IEip3009Token, IEntryPoint, IErc20Allowance, IKernel, IVenueDecoder, IVoucherValidator, IX402ChannelDecoder, IX402Escrow};
 use crate::agent::{open_signer, Role, VenueEntry, VenueKind};
 use crate::chain::{ask_again, Session, VenueOnChain, ASK_AGAIN, ASK_EVERY};
 use crate::kernel;
@@ -71,6 +71,10 @@ struct Deposit {
     salt: B256,
     /// The transaction that registered it; none while that was not seen.
     tx: Option<B256>,
+    /// The EntryPoint nonce its registration was signed for: one operation can use it (#798).
+    /// None in a file of a version before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nonce: Option<U256>,
 }
 
 impl Deposit {
@@ -615,10 +619,13 @@ impl Session {
         // 1. the channel with this seller, on these terms, under this installation of the mandate:
         // one with room for the request, or else the one it costs least to pay into
         let mut open: Option<((u128, u128), Channel, u128, Vec<(B256, Deposit, bool)>)> = None;
+        // the nonce of a registration that was not seen, which the next one takes
+        let mut pinned = None;
         for c in state.book.channels.iter().filter(|c| self.is_with(c, on.place, token, terms)) {
             // a node behind another one is asked again: what it does not have yet would be charged twice
             let seen = ask_again(|| self.channel_seen(c, on, policy, token_domain, chain_now), Result::is_ok, ASK_AGAIN, ASK_EVERY);
-            let (held, deposits) = seen.await.with_context(|| so_far.clone())?;
+            let (held, deposits, free) = seen.await.with_context(|| so_far.clone())?;
+            pinned = pinned.or(free);
             // paid in under an earlier installation or another permission: no voucher of this one covers
             // what the seller counts there
             let Some(deposits) = deposits.filter(|_| held.asked_back.1 == 0) else { continue };
@@ -686,7 +693,7 @@ impl Session {
             None => None,
         };
         if let Some((_, d, _)) = deposit.as_mut().filter(|_| fresh) {
-            self.register_deposit(v, policy, &mut channel, d, state, a.sponsored).await?;
+            self.register_deposit(v, policy, &mut channel, d, state, a.sponsored, pinned).await?;
         }
         let standing = || deposit.as_ref().map_or("no deposit was charged for this request".into(), |(_, d, _)| d.stands());
         // both asked about on chain as the seller will ask
@@ -796,9 +803,12 @@ impl Session {
     /// took it; `None` where the escrow took one that it does not hold. All
     /// of one block: a deposit taken between two reads would look neither
     /// taken nor waiting. An error where the node has not seen the block of a
-    /// deposit registered here that can still be taken, and where it does not
-    /// show one kept here without its transaction (#798): a run cut short
-    /// before that was known may have registered it all the same.
+    /// deposit registered here that can still be taken.
+    ///
+    /// A deposit kept without its transaction (#798) was refused, or its run
+    /// was cut short and the registration may still be included. The nonce it
+    /// was signed for tells: used by then, it never will be; free, it is given
+    /// back, for the next registration to take, so that one of the two can run.
     async fn channel_seen(
         &self,
         c: &Channel,
@@ -806,18 +816,19 @@ impl Session {
         policy: Address,
         token_domain: B256,
         chain_now: u64,
-    ) -> Result<(OnChain, Option<Vec<(B256, Deposit, bool)>>)> {
+    ) -> Result<(OnChain, Option<Vec<(B256, Deposit, bool)>>, Option<U256>)> {
         let block = self.provider.get_block_number().await?;
         let at = BlockId::number(block);
         let held = self.at_escrow(on.place, c.id, at).await?;
         let token = IEip3009Token::new(c.token, self.provider.clone());
         let mut out = Vec::with_capacity(c.deposits.len());
+        let mut free = None;
         for d in &c.deposits {
             let digest = c.deposit_digest(token_domain, on.spender, d);
             let taken = token.authorizationState(self.account, c.nonce(d)).block(at).call().await.context("asking the token whether a deposit was taken")?;
             match (self.registered_until(policy, digest, at).await?, d.tx) {
                 (Some(_), _) => out.push((digest, d.clone(), taken)),
-                (None, _) if taken => return Ok((held, None)),
+                (None, _) if taken => return Ok((held, None, None)),
                 // of an earlier installation, or not there yet
                 (None, Some(tx)) if d.valid_before > chain_now => {
                     let receipt = self.provider.get_transaction_receipt(tx).await?;
@@ -825,21 +836,31 @@ impl Session {
                         bail!("the node does not have the transaction {tx} at its block {block}, which registered a deposit of {} until {}: it would be charged a second time. Run this again", d.amount, d.valid_before);
                     }
                 }
-                // kept before it was sent by a run cut short before its transaction was known: where the
-                // node does not show it, the node may be behind its registration, or the bundler may still
-                // hold the operation, and a new deposit would be charged a second time
                 (None, None) if d.valid_before > chain_now => {
-                    bail!(
-                        "the state file holds a deposit of {} into this channel, kept until {} by a run cut short before its transaction was known, and the node does not show it registered at its block {block}: if the registration went through, a new deposit would be charged a second time. Run this again when the node has caught up, or after {}",
-                        d.amount,
-                        d.valid_before,
-                        d.valid_before
-                    );
+                    let next = self.agent_nonce(at).await?;
+                    match d.nonce {
+                        // used by another operation, or of another permission: never to be charged here
+                        Some(n) if n < next || n.wrapping_shr(64) != next.wrapping_shr(64) => {}
+                        Some(n) if n == next => free = Some(n),
+                        // the node is behind the block the nonce was read at, or the file does not say it
+                        _ => bail!(
+                            "the state file holds a deposit of {} into this channel until {}, whose registration was not seen, and the node does not show it at its block {block}: if it went through, a new deposit would be charged a second time. Run this again when the node has caught up, or after {}",
+                            d.amount,
+                            d.valid_before,
+                            d.valid_before
+                        ),
+                    }
                 }
                 (None, _) => {}
             }
         }
-        Ok((held, Some(out)))
+        Ok((held, Some(out), free))
+    }
+
+    /// The nonce of the agent's next operation, as of the block `at`.
+    async fn agent_nonce(&self, at: BlockId) -> Result<U256> {
+        let key = kernel::permission_nonce_key(self.cfg.permission_id()?);
+        Ok(IEntryPoint::new(self.dep.entry_point, self.provider.clone()).getNonce(self.account, key).block(at).call().await?)
     }
 
     /// Whether a channel of the state file is the account's with the seller, on the option's terms.
@@ -908,7 +929,7 @@ impl Session {
         }
         let mut salt = [0u8; 32];
         OsRng.fill_bytes(&mut salt);
-        let d = Deposit { amount, valid_before, salt: B256::from(salt), tx: None };
+        let d = Deposit { amount, valid_before, salt: B256::from(salt), tx: None, nonce: None };
         let digest = channel.deposit_digest(token_domain, on.spender, &d);
         let judged = IVenueDecoder::new(v.decoder, self.provider.clone())
             .judge(self.account, v.config()?, channel.order(&d)?)
@@ -922,17 +943,24 @@ impl Session {
     }
 
     /// Registers the deposit under the mandate, which charges it to the
-    /// token's budget, and keeps it in the state file.
-    async fn register_deposit(&self, v: &VenueEntry, policy: Address, channel: &mut Channel, d: &mut Deposit, state: &mut State, sponsored: bool) -> Result<()> {
-        // kept before it is sent: a registration included after this run was cut short is charged all the
-        // same, and until a node shows it, or it can no longer be taken, the channel takes no new deposit
+    /// token's budget, and keeps it in the state file. `pinned` is the nonce of
+    /// a registration that was not seen: where that one was included after all,
+    /// this one is refused and nothing is charged.
+    #[allow(clippy::too_many_arguments)]
+    async fn register_deposit(&self, v: &VenueEntry, policy: Address, channel: &mut Channel, d: &mut Deposit, state: &mut State, sponsored: bool, pinned: Option<U256>) -> Result<()> {
+        let nonce = match pinned {
+            Some(n) => n,
+            None => self.agent_nonce(BlockId::latest()).await?,
+        };
+        d.nonce = Some(nonce);
+        // kept before it is sent: a registration included after this run was cut short is charged all the same
         channel.deposits.push(d.clone());
         match state.book.channels.iter_mut().find(|c| c.id == channel.id) {
             Some(known) => known.deposits = channel.deposits.clone(),
             None => state.book.channels.push(channel.clone()),
         }
         state.save()?;
-        let inc = self.send_op(policy, U256::ZERO, kernel::order_register_calldata(v.decoder, &v.config()?, &channel.order(d)?), false, sponsored, None).await?;
+        let inc = self.send_op(policy, U256::ZERO, kernel::order_register_calldata(v.decoder, &v.config()?, &channel.order(d)?), false, sponsored, Some(nonce)).await?;
         eprintln!("registered:     a deposit of {} into the channel {}, charged to the budget; tx {} (block {})", d.amount, channel.id, inc.tx, inc.block);
         d.tx = Some(inc.tx);
         if let Some(last) = channel.deposits.last_mut() {
@@ -1193,7 +1221,7 @@ mod tests {
     }
 
     fn deposit(amount: u128, n: u8) -> (B256, Deposit) {
-        (B256::repeat_byte(n), Deposit { amount, valid_before: 0x0102_0304_0506, salt: B256::repeat_byte(n), tx: None })
+        (B256::repeat_byte(n), Deposit { amount, valid_before: 0x0102_0304_0506, salt: B256::repeat_byte(n), tx: None, nonce: None })
     }
 
     /// The fewest deposits that cover the voucher, ascending by digest, in the decoder's 54 bytes each.
@@ -1225,7 +1253,7 @@ mod tests {
     /// An end above 48 bits, the decoder's, is refused and not cut.
     #[test]
     fn a_deposits_end_is_never_cut() {
-        let of = |valid_before| (B256::ZERO, Deposit { amount: 5, valid_before, salt: B256::ZERO, tx: None });
+        let of = |valid_before| (B256::ZERO, Deposit { amount: 5, valid_before, salt: B256::ZERO, tx: None, nonce: None });
         const LAST: u64 = (1 << 48) - 1;
         assert!(listed(vec![of(LAST)], 5).is_some() && listed(vec![of(LAST + 1)], 5).is_none());
         let channel = Channel {

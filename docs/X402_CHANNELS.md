@@ -154,8 +154,10 @@ sends the same one again instead of charging another. Where the node that answer
 has not seen the registration yet, the tool asks again for half a minute and then
 stops, with nothing more charged. A run cut short between the registration and
 the moment its transaction is known leaves the deposit in the state file without
-one; until a node shows it registered, or until it can no longer be taken, the
-channel takes no new deposit, and the refusal names the one that waits (#798).
+one, with the nonce of the operation that was to register it. Until the chain
+shows that nonce used, the next registration takes the same one, so that at most
+one of the two is charged (#798). A registration that was refused charged
+nothing, and holds up no payment after it.
 
 What was signed and what the seller charged is kept in `<config>.channels.json`
 beside the config, for one process at a time. Losing the file loses no money:

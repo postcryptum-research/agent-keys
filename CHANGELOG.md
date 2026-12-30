@@ -60,9 +60,11 @@ Of the auditing side's supplementary reading of the range of the tenth audit
   all, so where the node was behind the registration, or the bundler still
   held the operation, a new deposit was registered and charged beside it.
   The first stays withdrawable: no token is lost, the period's budget and
-  the token's total are spent twice. While such a deposit can still be
-  taken, the channel now refuses a new one and names it, as it does for a
-  deposit whose transaction the node lacks (#798, AK10-01, Medium).
+  the token's total are spent twice. A deposit is now kept with the nonce
+  of the operation that registers it; while that nonce is free the next
+  registration takes it, so that one of the two can run at most. A deposit
+  kept by a version before this one, without a nonce, is named, and no new
+  one is registered while it can still be taken (#798, AK10-01, Medium).
 
 Beside the audit:
 
