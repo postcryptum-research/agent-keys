@@ -1034,7 +1034,15 @@ notice:
   window cannot be read after its first hour or so, and an hour's can. The
   first run there therefore used windows of an hour
   ([`DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20)).
-  A node that keeps more history reads any window.
+  A node that keeps more history reads any window. To find the window's
+  first block the command asks the node for older ones on the way; a block
+  the node refuses, in whatever words, counts as before the window, and
+  where the node does not reach back to the window at all the command says
+  so and gives the node's words
+  `[V https://base-sepolia-rpc.publicnode.com on 2026-12-30: a block 13,398,437
+  back answered, one 13,625,000 back "Archive requests require a personal
+  token"; the command's answer there was the same as through
+  https://sepolia.base.org, which served every block asked]`.
 - **What it goes by, and what it does with an operation it cannot read.**
   Every count `permission spent` prints is the policy's own. The native
   count and the totals need nothing more. A token's count does not say which
