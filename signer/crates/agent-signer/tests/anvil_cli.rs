@@ -15223,7 +15223,9 @@ fn spent_is_read_from_a_node_that_dropped_old_blocks() {
     chain.rpc("anvil_mine", json!(["0x78"]));
     let now = chain.now();
     let start = (now / 3600 + 1) * 3600;
-    chain.advance(start - now + 5);
+    // its first block has the hour's first second as its time
+    chain.rpc("evm_setNextBlockTimestamp", json!([start]));
+    chain.rpc("evm_mine", json!([]));
     chain.ok(&["demo", "--agent", &cfg]);
     chain.rpc("anvil_mine", json!(["0xa"]));
     let time_of = |n: u64| {
@@ -15232,7 +15234,7 @@ fn spent_is_read_from_a_node_that_dropped_old_blocks() {
     };
     let latest = u64::from_str_radix(chain.rpc("eth_blockNumber", json!([])).as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
     let first = (0..=latest).find(|n| time_of(*n) >= start).expect("a block in the new hour");
-    assert!(first > 20 && time_of(first - 1) < start, "the window's first block is {first}");
+    assert!(first > 20 && time_of(first - 1) < start && time_of(first) == start, "the window's first block is {first}");
 
     // EIP-4444's error, and what a public node of Base Sepolia answered on 2026-12-30, with its status
     const PRUNED: (&str, i64, &str) = ("200 OK", 4444, "pruned history unavailable");
@@ -15278,12 +15280,16 @@ fn spent_is_read_from_a_node_that_dropped_old_blocks() {
         assert!(met > 0, "the search asked for no dropped block: the case this checks");
         assert_eq!(said.trim(), whole.trim());
 
-        // dropped past the window's start: the node cannot say what the window holds, and that is said
-        let (ok, said, _) = spent_from(first + 5, refusal);
-        assert!(!ok, "{said}");
-        assert!(said.contains(&format!("this node keeps its blocks from {} on", first + 5)), "{said}");
-        assert!(said.contains("cannot be read from it"), "{said}");
-        assert!(said.contains(refusal.2), "the node's own words: {said}");
+        // dropped past the window's start: the node cannot say what the window holds, and that is said.
+        // So it is where the first block it serves has the window's first second as its time: the one
+        // before it, refused, could have the same (#793)
+        for kept in [first + 5, first] {
+            let (ok, said, _) = spent_from(kept, refusal);
+            assert!(!ok, "{said}");
+            assert!(said.contains(&format!("this node keeps its blocks from {kept} on")), "{said}");
+            assert!(said.contains("cannot be read from it"), "{said}");
+            assert!(said.contains(refusal.2), "the node's own words: {said}");
+        }
     }
 
     // a rate limit is no word on the block: never taken for a dropped one

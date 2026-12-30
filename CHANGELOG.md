@@ -187,6 +187,10 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   with other words, among them the public node of Base Sepolia
   `https://base-sepolia-rpc.publicnode.com` as of 2026-12-30, the command
   ends with an error.
+  Where the block right before the first one the node serves was refused,
+  the command says that the node does not reach back, also when that first
+  one has the window's first second as its time: the refused one could have
+  the same, and the count would then miss it (#793, Low).
 - contracts: the policy announces an x402 payment, an order and a call a
   decoder judged where it books them, in validation (#702). In
   `v0.1.0-pre.5` `X402Authorized` and `OrderRegistered` are emitted when the
