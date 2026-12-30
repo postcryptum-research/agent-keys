@@ -617,6 +617,10 @@ impl Session {
             let (body, body_cut) = body(first, body_cap).await.with_context(|| asked.clone())?;
             return Ok(Asked::Answer { status, body, body_cut, offered });
         }
+        // a payment goes to the server that asked its price: said before anything of the answer is judged
+        if reqwest::Url::parse(&request.url).ok().as_ref() != Some(&answered) {
+            eprintln!("x402:           the price was asked at {answered}, where {} redirected: the payment goes there", request.url);
+        }
         // v2 carries the requirements in a header; v1 servers in the body.
         let required = match header_json(&first, "PAYMENT-REQUIRED")? {
             Some(v) => v,
@@ -651,20 +655,14 @@ impl Session {
             })
             .collect();
         // The seller's signed offers (x402's `offer-receipt`, #665): each option's own, found by
-        // its signed terms. An option whose own offer has ended is passed over: the server may
-        // refuse a payment of it, and the amount would stay booked for nothing
+        // its signed terms. An option whose own offer has ended is passed over
         let offers = offer_receipt::offers(&required);
         let signed: Vec<Option<Offer>> = accepts.iter().map(|a| offer_receipt::offer_for(offers, a, answered.as_str())).collect();
         let at = now();
         let judged: Vec<Result<Terms, String>> = judged
             .into_iter()
             .zip(&signed)
-            .map(|(terms, offer)| match offer {
-                Some(o) if terms.is_ok() && o.ended(at) => {
-                    Err(format!("its signed offer ended at {} ({} s ago)", o.valid_until, at.saturating_sub(o.valid_until)))
-                }
-                _ => terms,
-            })
+            .map(|(terms, offer)| terms.and_then(|t| offer.as_ref().and_then(|o| o.over(at)).map_or(Ok(t), Err)))
             .collect();
         Ok(Asked::Price { answered, required, judged, signed })
     }
@@ -733,9 +731,6 @@ impl Session {
             }
             Asked::Price { answered, required, judged, signed } => (answered, required, judged, signed),
         };
-        if reqwest::Url::parse(&request.url).ok().as_ref() != Some(&answered) {
-            eprintln!("x402:           the price was asked at {answered}, where {} redirected: the payment goes there", request.url);
-        }
         let accepts = required.get("accepts").and_then(Value::as_array).context("402 without `accepts`")?;
         let offers = offer_receipt::offers(&required);
         let chosen = match option {
@@ -943,7 +938,7 @@ impl Session {
         let settlement = header_json(&resp, "PAYMENT-RESPONSE").with_context(paying)?;
         if status == 402 {
             // refused: the server says why in a fresh PAYMENT-REQUIRED
-            if let Some(why) = header_json(&resp, "PAYMENT-REQUIRED")?.as_ref().and_then(|v| v.get("error")) {
+            if let Some(why) = header_json(&resp, "PAYMENT-REQUIRED").with_context(paying)?.as_ref().and_then(|v| v.get("error")) {
                 eprintln!("refused:        {why}");
             }
         }

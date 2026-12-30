@@ -17,6 +17,7 @@
 //! the same for a call at a venue of rules, where the owner wrote a rule for
 //! every argument word of each function the agent may call.
 
+use alloy::eips::BlockId;
 use alloy::primitives::{Address, Bytes, B256, U256};
 use alloy::providers::Provider;
 use alloy::rpc::types::TransactionRequest;
@@ -358,7 +359,7 @@ impl Session {
         // the receipt's node has the block; another may lag behind it
         let mut after = None;
         for _ in 0..15 {
-            if let Ok(b) = bought.balanceOf(self.account).block(alloy::eips::BlockId::number(inc.block)).call().await {
+            if let Ok(b) = bought.balanceOf(self.account).block(BlockId::number(inc.block)).call().await {
                 after = Some(b);
                 break;
             }
@@ -535,7 +536,7 @@ impl Session {
         let policy = self.installed_policy().await?;
         // An order is its digest: the same amounts until the same second are
         // the same order, and the policy registers one once.
-        if self.registered_until(policy, digest).await?.is_some() {
+        if self.registered_until(policy, digest, BlockId::latest()).await?.is_some() {
             bail!("this order (the same tokens and amounts, until {valid_to}) is already registered under the mandate: an order differs by an amount or by its lifetime (--valid-for)");
         }
         // 1. sign it under the permission first: the signature does not depend on
@@ -557,13 +558,13 @@ impl Session {
     /// The last second the account vouches for `digest` under this
     /// permission on `policy` (`x402Pending`: its `validBefore`, up to and at
     /// which the policy vouches), `None` when it is not registered: an
-    /// order, an x402 payment or a Gateway transfer.
-    pub(crate) async fn registered_until(&self, policy: Address, digest: B256) -> Result<Option<U256>> {
+    /// order, an x402 payment or a Gateway transfer. Read as of the block `at`.
+    pub(crate) async fn registered_until(&self, policy: Address, digest: B256, at: BlockId) -> Result<Option<U256>> {
         let mut q = alloy::primitives::keccak256("x402Pending(address,bytes32,bytes32)")[..4].to_vec();
         q.extend_from_slice(&B256::left_padding_from(self.account.as_slice()).0);
         q.extend_from_slice(&B256::right_padding_from(self.cfg.permission_id()?.as_slice()).0);
         q.extend_from_slice(&digest.0);
-        let pending = self.provider.call(TransactionRequest::default().to(policy).input(Bytes::from(q).into())).await?;
+        let pending = self.provider.call(TransactionRequest::default().to(policy).input(Bytes::from(q).into())).block(at).await?;
         // `Pending`: the charged value (zero: no registration), then `validBefore`
         if pending.get(..32).is_none_or(|v| U256::from_be_slice(v).is_zero()) {
             return Ok(None);
@@ -624,7 +625,7 @@ impl Session {
             bail!("the decoder {} reads this as a call, which the account makes itself, not an order it vouches for", v.decoder);
         }
         let policy = self.installed_policy().await?;
-        let Some(until) = self.registered_until(policy, judged.digest).await? else {
+        let Some(until) = self.registered_until(policy, judged.digest, BlockId::latest()).await? else {
             bail!("the order (digest {}) is not registered under this permission: the agent's key signs only what the mandate holds registered", judged.digest);
         };
         let now = self.chain_time().await?;
