@@ -1743,12 +1743,19 @@ says, asks the account about each voucher, brings deposits in and claims on chai
   that was never taken is sent again and charged once; what nobody claimed comes
   back in two steps, by the agent or by the owner;
 - **the ends**: a revoked and a newly installed mandate, a second permission, the
-  validator taken off and put back, the state file lost or damaged, and a channel
-  paid into sixteen times;
+  validator taken off and put back, and ended by `invalidateNonce`, the state file
+  lost or damaged, and a channel paid into sixteen times;
 - **what the command refuses before anything is registered**: a seller, a token, a
   network, a domain, a delay or a transfer method that is not the mandate's, a
   price above the limit, a deposit below the server's least, above the balance or
-  above the cap.
+  above the cap, a permission of another signer than the validator speaks for
+  whatever the deployments file names today, and a validator that no longer answers.
+
+`the_validator_of_vouchers_comes_off_whatever_the_file_says_of_it` follows the
+validator through its life on an account: withdrawn in the file, superseded by a
+later instance, both on the account at once, ended by `invalidateNonce` and
+installed again. `owner remove-vouchers` takes off every instance, and each command
+says that the account has a withdrawn one for as long as it has it, and not after.
 
 With `CHANNEL_CODE` naming a folder with the escrow's and the collector's code from
 Base Sepolia (the test's comment has the command that reads it), the same test runs
@@ -1758,7 +1765,8 @@ on that code. CI runs the stand-ins.
 each fails this test or a unit test beside the code. Three more that no test
 missed were found to repeat another rule and were taken out. The phone's review
 of the venue was broken in 17 places the same day, and each fails a test of
-`mobile/owner-core/tests/channels.rs`.
+`mobile/owner-core/tests/channels.rs`. The two tests of the validator fail on the
+code before #776, and on each of its nine rules broken alone [V 2026-12-30].
 
 **The phone's review of the same venue.** `mobile/owner-core/tests/channels.rs`
 holds the rows, the refusals and the module's installation and removal, and

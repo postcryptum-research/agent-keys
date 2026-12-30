@@ -137,6 +137,17 @@ pub fn withdrawn_notice(what: &str, module: Address, why: &str) -> String {
     )
 }
 
+/// The notice of a withdrawn validator of vouchers (#776). It is the
+/// account's and no mandate's, so a rotation leaves it where it is: the owner
+/// takes it off.
+pub fn withdrawn_vouchers_notice(module: Address, why: &str) -> String {
+    format!(
+        "WITHDRAWN: the validator of vouchers {module} is withdrawn: {why}. It is installed on no account and no voucher is \
+         signed for it here. An owner whose account has it takes it off: `owner remove-vouchers`, signed with the owner key \
+         (docs/DEPLOYMENTS.md)"
+    )
+}
+
 impl Deployments {
     /// Every earlier instance of `name` the file keeps (`<name>V<n>`): the
     /// CLI reads their keys for the pre-signature checks and refuses them as

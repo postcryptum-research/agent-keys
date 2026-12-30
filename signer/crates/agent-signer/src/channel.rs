@@ -34,7 +34,7 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::abi::{IEip3009Token, IErc20Allowance, IVenueDecoder, IVoucherValidator, IX402ChannelDecoder, IX402Escrow};
+use crate::abi::{IEip3009Token, IErc20Allowance, IKernel, IVenueDecoder, IVoucherValidator, IX402ChannelDecoder, IX402Escrow};
 use crate::agent::{open_signer, Role, VenueEntry, VenueKind};
 use crate::chain::{Session, VenueOnChain};
 use crate::kernel;
@@ -443,7 +443,7 @@ impl Session {
             bail!("a voucher carries one signature, of the agent's P-256 key: an agent with a second key pays through no channel. Nothing was registered or signed");
         }
         let validator = self.voucher_validator()?;
-        if !self.is_installed(validator).await? {
+        if !self.answers_for_vouchers(validator).await? {
             bail!(
                 "the account does not have the validator that answers for vouchers ({validator}): the owner installs it once, \
                  `agent-signer owner add-vouchers --agent {}`. Nothing was registered or signed",
@@ -454,7 +454,9 @@ impl Session {
         let (its_policy, its_signer) = (v.POLICY(), v.SIGNER());
         let speaks_for =
             tokio::try_join!(its_policy.call(), its_signer.call()).with_context(|| format!("reading what the validator of vouchers {validator} speaks for"))?;
-        let ours = (policy, self.dep.p256_signer);
+        // the signer the permission was installed with, which a later deployments file may not name
+        let installed = IKernel::new(self.account, self.provider.clone()).permissionConfig(self.cfg.permission_id()?).call().await?;
+        let ours = (policy, installed.signer);
         if speaks_for != ours {
             bail!(
                 "the validator of vouchers {validator} speaks for permissions of the policy {} and the signer {}, and this one is of {} and {}: nothing was registered or signed",

@@ -1327,7 +1327,10 @@ request:
    file its config names and from its own build.
 4. **The owners.** Each rotates off the module (`permission rotate`), as
    after any redeploy. Until then `permission show` marks the mandate and
-   the agent's operations under it are refused by the CLI.
+   the agent's operations under it are refused by the CLI. A validator of
+   vouchers belongs to no mandate: the owner takes it off with
+   `owner remove-vouchers`, and `owner add-vouchers` installs the current
+   one.
 
 A mark is not removed when the instance is superseded: the deploy script
 carries every mark into the file it writes, under the same address.
