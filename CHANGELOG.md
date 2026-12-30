@@ -73,6 +73,12 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   not name. A domain the build cannot place is in bold and warned of. The names
   in an order's document stand in quotes, marked as unverified. And what becomes
   of a venue's charge is said of a lifetime total too, which counts it for good.
+- Payment channels, before their first release: `owner remove-vouchers` takes the
+  validator of vouchers off an account although the deployments file marks it as
+  withdrawn or names a later one, each command says that an account has a
+  withdrawn one, and a deposit is no longer charged for vouchers which the
+  validator would refuse: under a permission of another signer than it speaks
+  for, or after an `invalidateNonce` (#776).
 
 ### Changed
 
