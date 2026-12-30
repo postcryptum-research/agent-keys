@@ -177,7 +177,10 @@ contract P256ValidatorProof is P256ProofBase {
         _assertKey(account, x, y);
     }
 
-    function check_erc1271(bytes32 x, bytes32 y, address sender, bytes32 hash, bytes32 r, bytes32 s, bool yes) public {
+    function check_erc1271(bytes32 x, bytes32 y, address sender, bytes32 hash, bytes32 r, bytes32 s, bool yes)
+        public
+        virtual
+    {
         if (x == 0) return;
         _hold(account, x, y);
         _precompileAccepts(yes, hash, r, s, x, y);

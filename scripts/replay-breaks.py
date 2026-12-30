@@ -51,7 +51,7 @@ OUTSIDE = {
     "gas-not-priced": "every operation pays 1 wei per gas",
 }
 # The breaks of contracts that are not the policy: a P-256 module (P256Validator.sol and its kin) books nothing.
-NOT_THE_POLICY = ("p256-", "signer-", "timelock-")
+NOT_THE_POLICY = ("p256-", "signer-", "timelock-", "recovery-")
 # The breaks that only the model's answers notice: the rules the test states
 # itself hold a carry to raising no count, and these lower one.
 BY_THE_MODEL_ONLY = {

@@ -5,7 +5,7 @@
 
 The harnesses are those Kontrol proves in .github/workflows/kontrol.yml. Required here:
 - every `check_` function of BudgetProof, VenueCallProof, PayeeProof, NativeFaceProof, SafeFaithfulProof,
-  P256ValidatorProof, P256SignerProof and TimelockProof passes;
+  P256ValidatorProof, P256SignerProof, TimelockProof and P256RecoveryProof passes;
 - each rule broken alone, in a copy of the contracts (scripts/kontrol-break.py), fails its proof with a counterexample;
 - both witnesses of PayeeWitness do too: transfers are accepted in the search, so check_payee_listed is about them;
 - both of NativeFaceWitness: a registration is accepted and a reclaim succeeds in the search (#568);
@@ -27,7 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
 BREAK = ROOT / "scripts" / "kontrol-break.py"
 DEPLOYED = ROOT / "scripts" / "deployed-code.py"
-PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof", "SafeFaithfulProof", "P256ValidatorProof", "P256SignerProof", "TimelockProof"]
+PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof", "SafeFaithfulProof",
+          "P256ValidatorProof", "P256SignerProof", "TimelockProof", "P256RecoveryProof"]
 WITNESSES = ["PayeeWitness", "NativeFaceWitness", "SafeFaithfulWitness"]
 PASSED, COUNTEREXAMPLE = 0, 1  # halmos: Exitcode
 # where a counterexample is wanted, Halmos stops at the first it calls valid: the queries left may never be answered
@@ -35,8 +36,10 @@ TO_REFUTE = "--early-exit"
 
 
 def checks(contract):
-    """The names of the `check_` functions a harness's file has."""
-    return set(re.findall(r"^\s*function (check_\w+)", (CONTRACTS / "test" / f"{contract}.t.sol").read_text(), re.M))
+    """The names of the `check_` functions a harness has: a proof's, those of the proof it extends among them; a witness's own."""
+    text = (CONTRACTS / "test" / f"{contract}.t.sol").read_text()
+    parent = contract in PROOFS and re.search(rf"^contract {contract} is (\w+Proof)\b", text, re.M)
+    return set(re.findall(r"^\s*function (check_\w+)", text, re.M)) | (checks(parent[1]) if parent else set())
 
 
 def project(at):
