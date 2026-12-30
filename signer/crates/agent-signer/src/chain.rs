@@ -389,10 +389,10 @@ pub(crate) fn install_note(from_block: Option<u64>, (start, end): (u64, u64)) ->
 /// `account` on `policy`, and by whom (#264); `None` where it is not.
 pub(crate) async fn pause_line(provider: &DynProvider, policy: Address, account: Address, id32: B256, module: Address) -> Result<Option<String>> {
     let guard = crate::abi::IAgentPolicyGuardian::new(policy, provider.clone());
-    if !guard.paused(account, id32, module).call().await? {
+    // a policy from before pauses, or from before the second view, answers nothing
+    if answer(guard.paused(account, id32, module).call().await)? != Some(true) {
         return Ok(None);
     }
-    // a policy from before the view answers nothing
     let by = match answer(guard.pauseFlags(account, id32, module).call().await)? {
         Some(f) if f.byOwner && f.byGuardian => " (paused by the owner and the guardian)",
         Some(f) if f.byOwner => " (paused by the owner: the guardian cannot lift it)",
@@ -404,11 +404,39 @@ pub(crate) async fn pause_line(provider: &DynProvider, policy: Address, account:
 
 pub(crate) struct Reader {
     pub provider: DynProvider,
+    pub chain_id: u64,
     pub account: Address,
     pub entry_point: Address,
+    /// The account factory and its stakers as a deployments file at hand
+    /// names them, beside those of the build's own.
+    pub factories: Vec<Address>,
 }
 
 impl Reader {
+    /// Whether `address` is the account factory or a staker of it.
+    fn is_factory(&self, address: Address) -> bool {
+        self.factories.contains(&address)
+            || owner_core::facts::recorded_as(self.chain_id, address).is_some_and(|key| key.starts_with("kernelFactory"))
+    }
+
+    /// The calls this account was created with by the call `input` of `to`:
+    /// none where `to` is not the factory or a staker of it, or where the
+    /// data creates another account. Any contract can be called with input
+    /// that reads as a creation (#779).
+    async fn created_with(&self, to: Address, input: &[u8]) -> Result<Vec<Bytes>> {
+        let Some((factory, data, salt)) = creation(to, input) else { return Ok(Vec::new()) };
+        if !self.is_factory(to) || !self.is_factory(factory) {
+            return Ok(Vec::new());
+        }
+        let made = IKernelFactory::new(factory, self.provider.clone()).getAddress(data.clone(), salt).call().await?;
+        Ok(if made == self.account { init_config(&data) } else { Vec::new() })
+    }
+
+    /// The topics of the policy's event of an installation of `id32` for this account.
+    fn install_topics(&self, id32: B256) -> [B256; 3] {
+        [crate::abi::IAgentPolicyEvents::AgentPolicySet::SIGNATURE_HASH, B256::left_padding_from(self.account.as_slice()), id32]
+    }
+
     /// The signing domain a token's limit holds on chain: zero when x402 is
     /// off for the token. `tokenLimit` returns it as its last word, after
     /// `set` and, since payee lists, `payeesOnly`; the typed call above reads
@@ -561,8 +589,7 @@ impl Reader {
     /// its block. `None` when those logs hold none; a log read that fails is
     /// an error, never `None`.
     pub(crate) async fn last_install(&self, policy: Address, id32: B256, start: u64, end: u64) -> Result<Option<(B256, u64)>> {
-        use crate::abi::IAgentPolicyEvents::AgentPolicySet;
-        let topics = [AgentPolicySet::SIGNATURE_HASH, B256::left_padding_from(self.account.as_slice()), id32];
+        let topics = self.install_topics(id32);
         let base = alloy::rpc::types::Filter::new().address(policy).event_signature(topics[0]).topic1(topics[1]).topic2(topics[2]);
         let (logs, _) = crate::x402::scan_in_chunks(start, end, |lo, hi| {
             let filter = base.clone().from_block(lo).to_block(hi);
@@ -581,43 +608,79 @@ impl Reader {
     /// `execute` (or its call itself), and those of the account's creation,
     /// which Kernel's `initialize` runs from `initConfig`.
     pub(crate) fn self_calls(&self, init_code: &[u8], call_data: &Bytes) -> Vec<Bytes> {
-        let mut calls = match kernel::decode_execute(call_data) {
-            Some(batch) => batch.into_iter().filter(|c| c.0 == self.account).map(|c| c.2).collect(),
-            None => vec![call_data.clone()],
-        };
-        calls.extend(creation_calls(init_code.get(20..).unwrap_or_default()));
+        let mut calls = self.calls_of_itself(call_data);
+        if let Some((_, data, _)) = creation(Address::ZERO, init_code.get(20..).unwrap_or_default()) {
+            calls.extend(init_config(&data));
+        }
         calls
     }
 
-    /// The permission data `id` was installed with by the transaction `hash`
-    /// of the block `block`, every policy entry and the signer entry, as
-    /// `installValidations` carried it.
-    pub(crate) async fn installed_data(&self, id: PermissionId, hash: B256, block: u64) -> Result<Bytes> {
+    /// The account's calls of itself in an operation's `callData`.
+    fn calls_of_itself(&self, call_data: &Bytes) -> Vec<Bytes> {
+        match kernel::decode_execute(call_data) {
+            Some(batch) => batch.into_iter().filter(|c| c.0 == self.account).map(|c| c.2).collect(),
+            None => vec![call_data.clone()],
+        }
+    }
+
+    /// The permission data `id` was installed with on `policy` by the
+    /// transaction `hash` of the block `block`, every policy entry and the
+    /// signer entry, as `installValidations` carried it. Only where that
+    /// transaction made one installation of it, in a call that is known to
+    /// have run: of an operation that succeeded, or of this account's creation.
+    /// A second one beside it, tried and refused, would be a decoy (#779).
+    pub(crate) async fn installed_data(&self, id: PermissionId, policy: Address, hash: B256, block: u64) -> Result<Bytes> {
         use alloy::consensus::Transaction as _;
         let tx = self
             .provider
             .get_transaction_by_hash(hash)
             .await?
             .with_context(|| format!("the RPC has the event of the permission's install and not its transaction {hash}"))?;
-        // an operation's own calls, or the account's creation by a plain call of the factory or of
-        // the staked factory (`account create`)
-        let calls: Vec<Bytes> = if tx.to() == Some(self.entry_point) {
-            handed_operations(tx.to(), tx.input(), self.entry_point)
+        let receipt = self
+            .provider
+            .get_transaction_receipt(hash)
+            .await?
+            .with_context(|| format!("the RPC has the event of the permission's install and not the receipt of its transaction {hash}"))?;
+        let logs = receipt.inner.logs();
+        let topics = self.install_topics(B256::right_padding_from(id.as_slice()));
+        let made = logs.iter().filter(|l| l.address() == policy && l.topics().get(..3) == Some(&topics[..])).count();
+        let mut calls: Vec<Bytes> = Vec::new();
+        if tx.to() == Some(self.entry_point) {
+            let succeeded: Vec<B256> = logs
                 .iter()
-                .filter(|op| op.sender == self.account)
-                .flat_map(|op| self.self_calls(&op.initCode, &op.callData))
-                .collect()
-        } else {
-            creation_calls(tx.input())
-        };
-        permission_installs(&calls).into_iter().filter(|(of, _)| *of == id).map(|(_, data)| data).next_back().with_context(|| {
-            format!(
+                .filter(|l| l.address() == self.entry_point)
+                .filter_map(|l| IEntryPoint::UserOperationEvent::decode_log(&l.inner).ok())
+                .filter(|ev| ev.success)
+                .map(|ev| ev.userOpHash)
+                .collect();
+            for op in handed_operations(tx.to(), tx.input(), self.entry_point).iter().filter(|op| op.sender == self.account) {
+                // the account's creation stands whatever becomes of the operation's own calls
+                if let (Some(to), Some(input)) = (op.initCode.get(..20), op.initCode.get(20..)) {
+                    calls.extend(self.created_with(Address::from_slice(to), input).await?);
+                }
+                if succeeded.contains(&owner_core::user_op::user_op_hash(&Session::packed(op), self.entry_point, self.chain_id)) {
+                    calls.extend(self.calls_of_itself(&op.callData));
+                }
+            }
+        } else if let Some(to) = tx.to() {
+            // the account's creation by a plain call of the factory or of the staked factory (`account create`)
+            calls = self.created_with(to, tx.input()).await?;
+        }
+        let mut found: Vec<Bytes> = permission_installs(&calls).into_iter().filter(|(of, _)| *of == id).map(|(_, data)| data).collect();
+        match (found.pop(), found.len(), made) {
+            (Some(data), 0, 1) => Ok(data),
+            (None, ..) => bail!(
                 "the permission {id} was last installed by the transaction {hash} (block {block}), which is neither an operation of \
-                 the account through the EntryPoint {} nor the account's creation by the factory: its entries cannot be read from \
-                 it, and nothing is listed",
+                 the account through the EntryPoint {} that names the install among its own calls nor the account's creation by the \
+                 factory: its entries cannot be read from it, and nothing is listed",
                 self.entry_point
-            )
-        })
+            ),
+            (Some(_), others, _) => bail!(
+                "the permission {id} was last installed by the transaction {hash} (block {block}), which installs it {made} time(s) by the \
+                 policy's events and {} time(s) in the calls it carries: which of them is in force cannot be told, and nothing is listed",
+                others.saturating_add(1)
+            ),
+        }
     }
 
     /// The mandate the config's permission was installed with on `policy` by
@@ -626,7 +689,7 @@ impl Reader {
     pub(crate) async fn read_install(&self, id: PermissionId, policy: Address, hash: B256, block: u64, scanned: (u64, u64)) -> Result<Installed> {
         use alloy::sol_types::SolValue as _;
         use owner_core::review::{mandate_terms, MandatePlace};
-        let data = self.installed_data(id, hash, block).await?;
+        let data = self.installed_data(id, policy, hash, block).await?;
         let found_in = format!("the permission {id} was last installed by the transaction {hash} (block {block})");
         // Kernel's permission data: `flag(2) ‖ module(20) ‖ initData` for each module, the policy's among them
         let entries = Vec::<Bytes>::abi_decode(&data).unwrap_or_default();
@@ -2023,7 +2086,7 @@ impl Session {
         for old in ended {
             let read = async {
                 let (policy, hash, block, _) = self.find_install(old, from_block).await?.with_context(|| format!("{old} is not installed"))?;
-                let permission_data = self.installed_data(old, hash, block).await?;
+                let permission_data = self.installed_data(old, policy, hash, block).await?;
                 let (_, epoch) = configs(policy, old).await?;
                 Ok::<_, anyhow::Error>(owner_core::review::MandateRecord {
                     chain_id: self.dep.chain_id,
@@ -2917,7 +2980,14 @@ impl Session {
 
     /// The reader of this session's account.
     pub(crate) fn reader(&self) -> Reader {
-        Reader { provider: self.provider.clone(), account: self.account, entry_point: self.dep.entry_point }
+        let stakers = self.dep.kernel_factory_staker.into_iter().chain(self.dep.superseded("kernelFactoryStaker"));
+        Reader {
+            provider: self.provider.clone(),
+            chain_id: self.dep.chain_id,
+            account: self.account,
+            entry_point: self.dep.entry_point,
+            factories: std::iter::once(self.dep.kernel_factory).chain(stakers).collect(),
+        }
     }
 
     /// [`Reader::configs_request`], for this session's account.
@@ -2965,8 +3035,8 @@ impl Session {
     }
 
     /// [`Reader::installed_data`], for this session's account.
-    async fn installed_data(&self, id: PermissionId, hash: B256, block: u64) -> Result<Bytes> {
-        self.reader().installed_data(id, hash, block).await
+    async fn installed_data(&self, id: PermissionId, policy: Address, hash: B256, block: u64) -> Result<Bytes> {
+        self.reader().installed_data(id, policy, hash, block).await
     }
 
     /// [`Reader::read_install`], for this session's account.
@@ -5186,16 +5256,18 @@ struct BesideRequest {
     unread: Vec<String>,
 }
 
-/// The calls Kernel's `initialize` runs from `initConfig`, of an account's
-/// creation by a call of the factory or of the staked factory.
-fn creation_calls(code: &[u8]) -> Vec<Bytes> {
-    IKernelFactory::createAccountCall::abi_decode(code)
-        .map(|c| c.data)
-        .or_else(|_| crate::abi::IFactoryStaker::deployWithFactoryCall::abi_decode(code).map(|c| c.createData))
+/// The factory, the account's data and its salt in the call `input` of `to`
+/// that creates an account: `to` is the factory itself, or a staker that names it.
+fn creation(to: Address, input: &[u8]) -> Option<(Address, Bytes, B256)> {
+    IKernelFactory::createAccountCall::abi_decode(input)
+        .map(|c| (to, c.data, c.salt))
+        .or_else(|_| crate::abi::IFactoryStaker::deployWithFactoryCall::abi_decode(input).map(|c| (c.factory, c.createData, c.salt)))
         .ok()
-        .and_then(|data| IKernel::initializeCall::abi_decode(&data).ok())
-        .map(|init| init.initConfig)
-        .unwrap_or_default()
+}
+
+/// The calls Kernel's `initialize` runs from `initConfig`, in the data an account is created with.
+fn init_config(data: &[u8]) -> Vec<Bytes> {
+    IKernel::initializeCall::abi_decode(data).map(|init| init.initConfig).unwrap_or_default()
 }
 
 /// The permission a Kernel validation id names, if it names one.

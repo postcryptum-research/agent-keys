@@ -121,6 +121,7 @@ sol! {
             external
             payable;
         function rootValidator() external view returns (bytes21);
+        function validNonceFrom() external view returns (uint32);
 
         struct PermissionConfig {
             bytes2 permissionFlag;
@@ -287,6 +288,13 @@ sol! {
     #[sol(rpc)]
     interface IErc20Symbol {
         function symbol() external view returns (string);
+    }
+
+    /// The two texts an EIP-3009 token's signing domain is made of.
+    #[sol(rpc)]
+    interface ITokenName {
+        function name() external view returns (string);
+        function version() external view returns (string);
     }
 
     /// The EIP-3009 side of a token (USDC FiatToken v2.2).
