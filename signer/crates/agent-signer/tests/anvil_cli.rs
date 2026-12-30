@@ -8034,7 +8034,7 @@ fn trading_orders_under_a_mandate() {
     let out = chain.output_through(&denies, &args.iter().map(String::as_str).collect::<Vec<_>>());
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && said.contains("does not vouch for this order"), "{said}");
-    assert!(said.contains("an order's charge is not given back, it returns when the budget period turns") && !said.contains("reclaim"), "{said}");
+    assert!(said.contains("an order's charge is not given back, a budget is whole again when it renews, and a total counts it for good") && !said.contains("reclaim"), "{said}");
     assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 210000000)"), "registered and charged");
 
     // An allowance does not outlive the mandate it came with. A config that no
@@ -17000,7 +17000,7 @@ fn gateway_transfers_under_a_mandate() {
     assert!(why.contains("a set of attestations"), "{why}");
     *mode.lock().unwrap() = "refuse";
     let why = refused(&transfer(&["--max-fee", "10000"]));
-    assert!(why.contains("booked, not delivered: Circle answered 400") && why.contains("charged to the budget until the period turns"), "{why}");
+    assert!(why.contains("booked, not delivered: Circle answered 400") && why.contains("charged to the budget (a budget is whole again when it renews, and a total counts it for good)"), "{why}");
     assert!(spent(5_050_000));
     // Circle reads the chain late: a refusal of the signature is asked again
     *mode.lock().unwrap() = "refuse-once";
@@ -17025,7 +17025,7 @@ fn gateway_transfers_under_a_mandate() {
     *mode.lock().unwrap() = "silent";
     let why = refused(&transfer(&["--max-fee", "10000", "--timeout", "1"]));
     assert!(why.contains("whether Circle took the transfer is not known: the request had no answer that could be read"), "{why}");
-    assert!(!why.contains("not delivered") && why.contains("charged to the budget until the period turns"), "{why}");
+    assert!(!why.contains("not delivered") && why.contains("charged to the budget (a budget is whole again when it renews, and a total counts it for good)"), "{why}");
     assert!(spent(9_090_000));
     // what was kept is the registered transfer: the account vouches for those bytes, the request
     // put again as it is gets that transfer's attestation, and the agent mints it. Nothing more is charged

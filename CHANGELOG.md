@@ -140,6 +140,9 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   edit saved while the owner signed (#785). A mandate for jobs or channels that could
   never pay one is refused where it would be installed, and a rotation of one asks for
   no `--old-config`.
+- What `agent-signer` prints of a charge that is not given back (an order, a swap, a
+  call at a venue, a transfer through Circle's Gateway) says that a token's total
+  counts it for good, and not only that the budget renews (#786).
 
 ### Changed
 

@@ -31,6 +31,7 @@ use rand_core::{OsRng, RngCore};
 use crate::agent::{open_signer, Role, VenueEntry, VenueKind};
 use crate::chain::{ask_again, Session, VenueOnChain, ASK_AGAIN, ASK_EVERY};
 use crate::kernel::{self, CowSellOrder, OneInchOrder, SwapOrder};
+use owner_core::review::RENEWS;
 
 const ERC1271_MAGIC: [u8; 4] = [0x16, 0x26, 0xba, 0x7e];
 
@@ -42,7 +43,7 @@ const ERC1271_MAGIC: [u8; 4] = [0x16, 0x26, 0xba, 0x7e];
 ///
 /// [`MayBeIncluded`]: crate::chain::MayBeIncluded
 /// [`NonceUsed`]: crate::chain::NonceUsed
-pub(crate) fn not_made(e: anyhow::Error, said: &'static str) -> anyhow::Error {
+pub(crate) fn not_made(e: anyhow::Error, said: impl std::fmt::Display + Send + Sync + 'static) -> anyhow::Error {
     if e.downcast_ref::<crate::chain::MayBeIncluded>().is_some() || e.downcast_ref::<crate::chain::NonceUsed>().is_some() {
         e
     } else {
@@ -310,7 +311,7 @@ impl Session {
     /// is the one that counts. The amount sold is charged to the token's
     /// budget when the operation is validated: a swap that reverts when it
     /// runs (the market moved under `buy_amount`) was charged all the same,
-    /// and the charge returns when the budget period turns. The operation's
+    /// and the charge is not given back (`RENEWS`). The operation's
     /// calls are run before anything is sent, so a swap that would revert
     /// now is found then and costs nothing; one that reverts because the
     /// pool moved in between is the case that is charged.
@@ -357,7 +358,7 @@ impl Session {
         let inc = self
             .send_batch(batch, false, sponsored, None)
             .await
-            .map_err(|e| not_made(e, "the swap was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted, the amount sold was charged to the token's budget all the same, and returns when the budget period turns"))?;
+            .map_err(|e| not_made(e, format!("the swap was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted, the amount sold was charged to the token's budget all the same, and is not given back: {RENEWS}")))?;
         // the receipt's node has the block; another may lag behind it
         let mut after = None;
         for _ in 0..15 {
@@ -380,8 +381,8 @@ impl Session {
     /// operation; the policy asks it again, and that is the check that
     /// counts. Where the function charges a word, the amount is charged to
     /// the token's budget when the operation is validated: a call that
-    /// reverts when it runs was charged all the same, and the charge returns
-    /// when the budget period turns.
+    /// reverts when it runs was charged all the same, and the charge is not
+    /// given back (`RENEWS`).
     ///
     /// `allowances` (`<token>:<spender>:<amount>` each) are for a function
     /// that pulls a token it does not charge, as a second token of a
@@ -436,7 +437,7 @@ impl Session {
         let inc = self
             .send_batch(batch, false, sponsored, pinned)
             .await
-            .map_err(|e| not_made(e, "the call was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted, what the call is charged was charged to the token's budget all the same, and returns when the budget period turns"))?;
+            .map_err(|e| not_made(e, format!("the call was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted, what the call is charged was charged to the token's budget all the same, and is not given back: {RENEWS}")))?;
         Ok(Called { tx: inc.tx, block: inc.block, venue: on.place, token: judged.sellToken, charged: judged.mostSold, nonce: inc.nonce, user_op_hash: inc.user_op_hash })
     }
 
@@ -552,7 +553,7 @@ impl Session {
 
         // 3. ask the account the way the venue will
         if let Some(magic) = self.refused_by_account(digest, &signature).await? {
-            bail!("the account does not vouch for this order (isValidSignature = {magic}), although it is registered (tx {}) and charged to the budget: an order's charge is not given back, it returns when the budget period turns", inc.tx);
+            bail!("the account does not vouch for this order (isValidSignature = {magic}), although it is registered (tx {}) and charged to the budget: an order's charge is not given back, {RENEWS}", inc.tx);
         }
         Ok(Placed { order, app_data_document: v.document()?.map(str::to_string), digest, signature, tx: inc.tx, account: self.account })
     }

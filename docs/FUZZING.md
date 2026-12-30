@@ -2117,7 +2117,7 @@ The reader the config's structs are read by takes a JSON list for an
 object, its values by position: a token's entry written as its three values
 loaded as that token, the first number its cap and the second its budget,
 whichever way round they stood. The config is now looked at before that
-reader sees it, and a list anywhere but at one of the fourteen places where
+reader sees it, and a list anywhere but at one of the places where
 the config has a list is refused with its place, `policy.tokens[0]`
 (`objects_by_name` and its table `LISTS` in `agent-signer/src/agent.rs`).
 Three unit tests hold it: every object of every tracked config written as
@@ -3283,7 +3283,9 @@ a list keeps to three rules:
    chain the rest of the list can still be judged on.
 3. **The order is part of the list.** A call that would end the mandate is
    last, and a call that needs the budget spent comes after the calls that
-   spend it.
+   spend it. A call for the rule of the cap, the payee list or the allowance
+   comes before them: afterwards the budget would refuse it too, and the list
+   would pass with the call's own rule broken (#786).
 
 ### The second list: drawn up apart from the script
 

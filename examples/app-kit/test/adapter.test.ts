@@ -426,7 +426,7 @@ describe("the strategy", () => {
     // `calls_with_rules_under_a_mandate` gets them on a local chain (signer/crates/agent-signer/tests/anvil_cli.rs)
     const refusedBy = (word: string) =>
       `${signedAndSent("0x7", "").replace(/delivery:.*\n/, "")}Error: the call was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. ` +
-      "If the operation was included and its execution reverted, what the call is charged was charged to the token's budget all the same, and returns when the budget period turns\n\nCaused by:\n" +
+      "If the operation was included and its execution reverted, what the call is charged was charged to the token's budget all the same, and is not given back: a budget is whole again when it renews, and a total counts it for good\n\nCaused by:\n" +
       `    0: the bundler refused operation ${USER_OP}, and the chain holds no such operation up to block 19. The bundler was given the signed operation all the same: ` +
       "one that does not keep its word could still deliver it while EntryPoint nonce 0x7 is unused. A retry passes `--nonce 0x7` (op send, op batch, order call), so that the two cannot both run\n" +
       `    1: eth_sendUserOperation\n    2: server returned an error response: error code -32500: ${word}\n`;

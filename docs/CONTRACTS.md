@@ -1989,7 +1989,7 @@ It returns `sellToken = tokenIn`, `mostSold = amountIn`, `notBefore` and
 - **A swap that reverts is still charged.** The charge is made when the
   swap is registered, in validation; if the market moved under the least
   bought, the operation runs, the swap reverts, nothing moves, and the
-  budget is shorter by the amount until the period turns
+  budget is shorter by the amount until the period turns, a total for good
   (`test_swap_aSwapThatRevertsIsStillCharged`).
 - **The pool is the agent's choice among the pair's pools.** The fee tier
   names it. Whatever pool it is, the account receives at least
@@ -2354,7 +2354,8 @@ the mandate.
 - **The charge is not given back.** The mint comes first, on the
   destination; the burn here may come up to `maxBlockHeight`. Whether an
   intent was used cannot be read for good from this chain, so its charge
-  returns with the next period, as an order's does [I].
+  is not given back, as an order's is not: the budget is whole again with
+  its next period, and a total counts it for good [I].
 - **The deposited balance** is held in Circle's upgradeable wallet and
   comes back by a transfer or by the depositor's withdrawal, which waits
   about seven days.

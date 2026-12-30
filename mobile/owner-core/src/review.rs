@@ -3635,7 +3635,7 @@ fn job_rows(
 
 /// What becomes of a venue's charge that is not given back. A budget without a period never renews,
 /// and a total never does (#470).
-const RENEWS: &str = "a budget is whole again when it renews, and a total counts it for good";
+pub const RENEWS: &str = "a budget is whole again when it renews, and a total counts it for good";
 
 /// A venue of payment channels: each seller that may be paid, in bold; what
 /// is charged and when; what a seller can still take, which ends with the
