@@ -120,6 +120,17 @@ Of an automated review of everything since `v0.1.0-pre.5`:
 - A config whose mandate can no longer be installed, and which names no
   `account`, finds the account it made: the mandate can be read and revoked with
   it (#781).
+- `identity register` could end in an error after the account was registered, with
+  no agent named, and a second try registers a second agent (#783). What the
+  registry holds is read at the registration's own block, asked again where a node
+  has not seen it, as is the receipt of every transaction the CLI sends, and an error
+  after that says what was done; `identity uri`,
+  `identity feedback` and `job open` read the same way, and `job open` with a used
+  `--nonce` no longer says that no job was opened. `identity feedback --out` writes
+  over no file; `identity file` names the policy that holds the permission; JSON
+  that gives a name twice is refused in a registration file and in the file of
+  `--add-payees`; and an owner's key on a phone is refused for a registration at
+  once.
 
 ### Changed
 

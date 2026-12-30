@@ -1771,7 +1771,7 @@ impl Session {
     pub async fn paymaster_deposit(&self, amount: U256) -> Result<B256> {
         self.require_gas_wallet("paymaster deposit")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        done("paymaster deposit", &paymaster.deposit().value(amount).send().await?.get_receipt().await?)
+        done("paymaster deposit", &self.mined(paymaster.deposit().value(amount).send().await?).await?)
     }
 
     /// List (or delist) this account for sponsorship. Only the paymaster's
@@ -1779,7 +1779,7 @@ impl Session {
     pub async fn sponsor(&self, budget: u128, max_per_op: u128) -> Result<B256> {
         self.require_gas_wallet("paymaster sponsor")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        done("paymaster sponsor", &paymaster.setSponsored(self.account, budget, max_per_op).send().await?.get_receipt().await?)
+        done("paymaster sponsor", &self.mined(paymaster.setSponsored(self.account, budget, max_per_op).send().await?).await?)
     }
 
     /// Stake the paymaster in the EntryPoint so public bundlers relay its
@@ -1787,7 +1787,7 @@ impl Session {
     pub async fn paymaster_stake(&self, amount: U256, unstake_delay_sec: u32) -> Result<B256> {
         self.require_gas_wallet("paymaster stake")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        done("paymaster stake", &paymaster.addStake(unstake_delay_sec).value(amount).send().await?.get_receipt().await?)
+        done("paymaster stake", &self.mined(paymaster.addStake(unstake_delay_sec).value(amount).send().await?).await?)
     }
 
     pub async fn counter(&self) -> Result<U256> {
@@ -1884,7 +1884,7 @@ impl Session {
         if simulated != self.account {
             bail!("the account-creation simulation returned {simulated}, expected {}", self.account);
         }
-        let created = done("account create", &create.send().await?.get_receipt().await?)?;
+        let created = done("account create", &self.mined(create.send().await?).await?)?;
         for owed in self.creation_allowances().await? {
             eprintln!("allowances:     {owed}");
         }
@@ -1916,7 +1916,7 @@ impl Session {
             }
         }
         let tx = TransactionRequest::default().with_to(self.account).with_value(amount);
-        done("account fund", &self.provider.send_transaction(tx).await?.get_receipt().await?)
+        done("account fund", &self.mined(self.provider.send_transaction(tx).await?).await?)
     }
 
     /// Build, sign in hardware, and submit one `execute(single)` operation.
@@ -4275,7 +4275,7 @@ impl Session {
     /// holds nothing of the account: asked, it answers "not named" and no
     /// ceiling for a mandate that has both (#602). `deployments.agentPolicy`
     /// where the permission is not installed.
-    async fn mandates_policy(&self) -> Result<Address> {
+    pub(crate) async fn mandates_policy(&self) -> Result<Address> {
         Ok(self.policy_if_installed(self.cfg.permission_id()?).await?.unwrap_or(self.dep.agent_policy))
     }
 
@@ -4718,7 +4718,7 @@ impl Session {
                     bail!("--nonce {n:#x} is not in this path's nonce space (key {:#x})", next.wrapping_shr(64));
                 }
                 if n < next {
-                    bail!("nonce {n:#x} is already used: an operation with it was included (next is {next:#x})");
+                    return Err(NonceUsed { nonce: n, next }.into());
                 }
                 n
             }
@@ -5098,7 +5098,7 @@ impl Session {
                 return Err(if answered { failed } else { failed.context(MayBeIncluded { user_op_hash, nonce }) });
             }
         };
-        let receipt = pending.get_receipt().await.context(MayBeIncluded { user_op_hash, nonce })?;
+        let receipt = self.mined(pending).await.context(MayBeIncluded { user_op_hash, nonce })?;
         if !receipt.status() {
             bail!("handleOps transaction {} reverted", receipt.transaction_hash);
         }
@@ -5210,14 +5210,34 @@ impl Session {
         Ok((tx, to))
     }
 
-    /// How the operation ended in `tx`, by the chain's own receipt of it. The
-    /// receipt is asked for again while the node has none: a bundler's node
-    /// may be a block ahead of the one that answers here.
-    async fn outcome_of(&self, tx: B256, hashes: &[B256], sender: Address, nonce: U256) -> Result<Outcome> {
-        let receipt = ask_again(|| self.provider.get_transaction_receipt(tx), |r| matches!(r, Ok(Some(_))), ASK_AGAIN, ASK_EVERY)
+    /// The chain's own receipt of an operation's transaction. It is asked for
+    /// again while the node has none: a bundler's node, or the one asked
+    /// before, may be a block ahead of the one that answers here.
+    pub(crate) async fn receipt_of(&self, tx: B256) -> Result<alloy::rpc::types::TransactionReceipt> {
+        ask_again(|| self.provider.get_transaction_receipt(tx), |r| matches!(r, Ok(Some(_))), ASK_AGAIN, ASK_EVERY)
             .await
             .with_context(|| format!("reading the chain's receipt of tx {tx}"))?
-            .with_context(|| format!("the operation is said to be in tx {tx}, and the chain's node has no receipt of that transaction"))?;
+            .with_context(|| format!("tx {tx} is said to be in a block, and the chain's node has no receipt of it"))
+    }
+
+    /// The receipt of a transaction this wallet sent, once it is in a block.
+    /// Where one node has it and the next has not seen that block, alloy ends
+    /// with an empty answer; the receipt is then asked for again (#783).
+    pub(crate) async fn mined(
+        &self,
+        pending: alloy::providers::PendingTransactionBuilder<alloy::network::Ethereum>,
+    ) -> Result<alloy::rpc::types::TransactionReceipt> {
+        use alloy::providers::PendingTransactionError::TransportError;
+        let tx = *pending.tx_hash();
+        match pending.get_receipt().await {
+            Err(TransportError(alloy::transports::RpcError::NullResp)) => self.receipt_of(tx).await,
+            receipt => Ok(receipt?),
+        }
+    }
+
+    /// How the operation ended in `tx`, by the chain's own receipt of it.
+    async fn outcome_of(&self, tx: B256, hashes: &[B256], sender: Address, nonce: U256) -> Result<Outcome> {
+        let receipt = self.receipt_of(tx).await?;
         outcome_in(&receipt, self.dep.entry_point, sender, hashes, nonce).with_context(|| {
             format!("the operation is said to be in tx {tx}, and the chain's receipt of it carries no UserOperationEvent of the EntryPoint for it")
         })
@@ -5293,6 +5313,28 @@ impl std::fmt::Display for MayBeIncluded {
         )
     }
 }
+
+/// A `--nonce` that an included operation used. For a retry this says that the
+/// attempt before it ran, so a command does not call its step "not made"
+/// (`order::not_made`, #783).
+#[derive(Debug, Clone, Copy)]
+pub struct NonceUsed {
+    pub nonce: U256,
+    pub next: U256,
+}
+
+impl std::fmt::Display for NonceUsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "nonce {:#x} is already used: an operation with it was included (next is {:#x}). Nothing was sent now. Where this is a retry, \
+             the attempt before it is the one that ran: `permission review` lists the agent's operations",
+            self.nonce, self.next
+        )
+    }
+}
+
+impl std::error::Error for NonceUsed {}
 
 /// What goes beside an operation on its way to a phone, where it installs a
 /// mandate ([`Session::beside_request`]).
@@ -5420,6 +5462,17 @@ where
         asked = asked.saturating_add(1);
         tokio::time::sleep(every).await;
     }
+}
+
+/// A view asked at the block an operation was included in, by `ask`. A node
+/// that has not seen that block has no answer for it and is asked again; what
+/// the contract itself answers there, a refusal among it, stands (#783).
+pub(crate) async fn read_at<T, F, Fut>(ask: F) -> std::result::Result<T, alloy::contract::Error>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<T, alloy::contract::Error>>,
+{
+    ask_again(ask, |said| said.as_ref().map_or_else(answered_no, |_| true), ASK_AGAIN, ASK_EVERY).await
 }
 
 /// The parts of the env's URLs that can carry a key: each whole URL, and

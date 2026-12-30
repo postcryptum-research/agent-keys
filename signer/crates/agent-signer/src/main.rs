@@ -3190,7 +3190,7 @@ async fn run() -> Result<()> {
                     (None, None) => None,
                     _ => bail!("--agent-id and --registry go together: a registration is an agent's id in a registry"),
                 };
-                let file = identity::file(&s, &identity::FileArgs { name, description, image, services: service, registration })?;
+                let file = identity::file(&s, &identity::FileArgs { name, description, image, services: service, registration }).await?;
                 let text = format!("{}\n", serde_json::to_string_pretty(&file)?);
                 match out {
                     Some(path) => {

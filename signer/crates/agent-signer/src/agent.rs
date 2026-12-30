@@ -1753,6 +1753,58 @@ pub struct NewPayee {
     pub name: Option<String>,
 }
 
+/// JSON in which no object gives a name twice. `serde_json` takes the last of
+/// two and says nothing, and another reader may take the first: what such a
+/// document says depends on who reads it (#783).
+pub(crate) fn json_once(text: &[u8]) -> Result<serde_json::Value> {
+    use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+    struct Once;
+    impl<'de> Deserialize<'de> for Once {
+        fn deserialize<D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Self, D::Error> {
+            from.deserialize_any(Once)
+        }
+    }
+    impl<'de> Visitor<'de> for Once {
+        type Value = Once;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a JSON value")
+        }
+        fn visit_unit<E: Error>(self) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_bool<E: Error>(self, _: bool) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_i64<E: Error>(self, _: i64) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_u64<E: Error>(self, _: u64) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_f64<E: Error>(self, _: f64) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_str<E: Error>(self, _: &str) -> std::result::Result<Once, E> {
+            Ok(Once)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> std::result::Result<Once, A::Error> {
+            while list.next_element::<Once>()?.is_some() {}
+            Ok(Once)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut object: A) -> std::result::Result<Once, A::Error> {
+            let mut names = std::collections::HashSet::new();
+            while let Some((name, _)) = object.next_entry::<String, Once>()? {
+                if let Some(twice) = names.replace(name) {
+                    return Err(A::Error::custom(format!("the name {twice:?} is given twice in one object")));
+                }
+            }
+            Ok(Once)
+        }
+    }
+    serde_json::from_slice::<Once>(text)?;
+    Ok(serde_json::from_slice(text)?)
+}
+
 /// The entries of an `--add-payees` file: a JSON list of
 /// `{"token": …, "payee": …, "name": …}`, the name optional. Anything else
 /// is refused whole: a file half read would add half of what its owner
@@ -1761,7 +1813,7 @@ pub struct NewPayee {
 /// says which address is the token.
 pub fn new_payees(text: &[u8]) -> Result<Vec<NewPayee>> {
     const FORM: &str = "not a JSON list of {\"token\": \"0x…\", \"payee\": \"0x…\", \"name\": \"…\"} (the name may be left out)";
-    let entries: Vec<serde_json::Value> = serde_json::from_slice(text).context(FORM)?;
+    let entries: Vec<serde_json::Value> = json_once(text).and_then(|list| Ok(serde_json::from_value(list)?)).context(FORM)?;
     if entries.is_empty() {
         anyhow::bail!("the list is empty: it names no payee to add");
     }
@@ -2158,12 +2210,41 @@ mod payee_tests {
             let refused = format!("{:#}", new_payees(text.as_bytes()).unwrap_err());
             assert!(refused.contains(why), "{text}: {refused}");
         }
+        // a name written twice: which of the two values counts depends on the reader (#783)
+        let twice = format!("{:#}", new_payees(format!(r#"[{{"token": "{token}", "payee": "{payee}", "payee": "{token}"}}]"#).as_bytes()).unwrap_err());
+        assert!(twice.contains(r#"the name "payee" is given twice in one object"#), "{twice}");
         // the entry at fault is counted, from 0
         let second = format!("{:#}", new_payees(format!(r#"[{{"token": "{token}", "payee": "{payee}"}}, ["{token}", "{payee}"]]"#).as_bytes()).unwrap_err());
         assert!(second.starts_with("entry 1 is ["), "{second}");
         // an unknown field is named, so that a misspelt one is found
         let unknown = format!("{:#}", new_payees(format!(r#"[{{"token": "{token}", "payee": "{payee}", "nmae": "x"}}]"#).as_bytes()).unwrap_err());
         assert!(unknown.contains("nmae"), "{unknown}");
+    }
+
+    /// #783: a name given twice in one object is refused wherever the object stands, however the
+    /// name is written, and every other JSON is read as `serde_json` reads it.
+    #[test]
+    fn json_with_a_name_given_twice_in_one_object_is_refused() {
+        for text in [
+            r#"{"a": 1, "a": 1}"#,
+            r#"{"a": 1, "b": 2, "a": 3}"#,
+            r#"{"a": 1, "\u0061": 2}"#,
+            r#"[{"x": {"a": 1, "a": 2}}]"#,
+            r#"{"x": [[], [{"a": null, "a": null}]]}"#,
+        ] {
+            let why = format!("{:#}", json_once(text.as_bytes()).unwrap_err());
+            assert!(why.contains(r#"the name "a" is given twice in one object"#), "{text}: {why}");
+        }
+        for text in [
+            r#"{"a": {"a": {"a": 1}}, "A": [{"a": 1}, {"a": 2}]}"#,
+            r#"[null, true, -1, 18446744073709551615, 1.5, "a", "a", [], {}]"#,
+            r#""a""#,
+        ] {
+            assert_eq!(json_once(text.as_bytes()).unwrap(), serde_json::from_str::<serde_json::Value>(text).unwrap());
+        }
+        for text in ["", "{", r#"{"a": 1} {"a": 2}"#, "nope"] {
+            assert!(json_once(text.as_bytes()).is_err(), "{text}");
+        }
     }
 
     #[test]

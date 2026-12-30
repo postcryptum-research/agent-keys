@@ -20,20 +20,21 @@
 //! account or anybody else asks for brings back the tokens alone.
 
 use alloy::primitives::{Address, Bytes, B256, U256};
-use alloy::providers::Provider;
 use alloy::sol_types::{SolCall, SolEvent};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
 use crate::abi::{IAgentPolicyRefunds, IErc20Allowance, IJobEscrow, IJobEscrowDecoder, IVenueDecoder};
 use crate::agent::{Payees, VenueEntry, VenueKind};
-use crate::chain::{allowance_legs, Included, Session, VenueOnChain};
+use crate::chain::{allowance_legs, answer, Included, Session, VenueOnChain};
 use crate::kernel;
 use crate::order::not_made;
 
 /// The escrow opens a job only where it ends later than this from the block
 /// it is opened in (`JobEscrowDecoder.SHORTEST_LIFE`).
 const SHORTEST_LIFE_SECS: u64 = 300;
+/// The time an operation is given to land in a block, beside that.
+const LANDS_WITHIN_SECS: u64 = 60;
 /// A job's states, as the escrow numbers them.
 const STATES: [&str; 6] = ["open", "funded", "submitted", "completed", "rejected", "expired"];
 const OPEN: u8 = 0;
@@ -134,11 +135,7 @@ impl Session {
 
     /// The first event of its kind that `place` emitted in an operation's transaction and that is `ours`.
     pub(crate) async fn said_at<E: SolEvent>(&self, place: Address, inc: &Included, ours: impl Fn(&E) -> bool) -> Result<Option<E>> {
-        let receipt = self
-            .provider
-            .get_transaction_receipt(inc.tx)
-            .await?
-            .with_context(|| format!("the operation is in the transaction {} and the RPC has no receipt of it", inc.tx))?;
+        let receipt = self.receipt_of(inc.tx).await?;
         Ok(receipt
             .inner
             .logs()
@@ -163,9 +160,10 @@ impl Session {
         if a.evaluator == a.provider || a.evaluator == self.account {
             bail!("{} would judge its own job: the evaluator is neither the provider nor this account. Nothing was sent", a.evaluator);
         }
-        if u64::from(a.valid_for) <= SHORTEST_LIFE_SECS || a.valid_for > v.max_life {
+        let shortest = SHORTEST_LIFE_SECS.saturating_add(LANDS_WITHIN_SECS);
+        if u64::from(a.valid_for) < shortest || a.valid_for > v.max_life {
             bail!(
-                "--valid-for {} s: the escrow opens a job that ends more than {SHORTEST_LIFE_SECS} s ahead, and under this mandate a job may run at most {} s (`maxLife`). Nothing was sent",
+                "--valid-for {} s: the escrow opens a job that ends more than {SHORTEST_LIFE_SECS} s after the block it is opened in, so {shortest} s is the least here, and under this mandate a job may run at most {} s (`maxLife`). Nothing was sent",
                 a.valid_for,
                 v.max_life
             );
@@ -320,13 +318,15 @@ impl Session {
             .call()
             .await
             .with_context(|| format!("asking the venue decoder {} how a job is refunded", v.decoder))?;
-        let charged = IAgentPolicyRefunds::new(policy, self.provider.clone())
-            .venuePaid(self.account, permission, on.place, asked.token, asked.name)
-            .call()
-            .await
-            .context("reading what the mandate paid for the job")?
-            .sum;
-        let kept = if charged == 0 {
+        // a policy from before refunds (#674) keeps no such record and returns nothing to a budget
+        let paid = answer(
+            IAgentPolicyRefunds::new(policy, self.provider.clone()).venuePaid(self.account, permission, on.place, asked.token, asked.name).call().await,
+        )
+        .context("reading what the mandate paid for the job")?;
+        let charged = paid.as_ref().map(|paid| paid.sum).unwrap_or_default();
+        let kept = if paid.is_none() {
+            Some("the policy this mandate is installed on is from before refunds and keeps no record of what a job was paid")
+        } else if charged == 0 {
             Some("this mandate paid nothing for the job")
         } else if !self.allows(policy, VENUE_RECLAIM) {
             Some(NO_RECLAIM)

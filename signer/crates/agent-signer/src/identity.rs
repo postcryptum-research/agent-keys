@@ -22,8 +22,8 @@ use base64::Engine;
 use serde_json::{json, Value};
 
 use crate::abi::{IErc1271, IIdentityRegistry, IReputationFeedback, IReputationRegistry};
-use crate::agent::{open_signer, KeySpec, Role};
-use crate::chain::Session;
+use crate::agent::{json_once, open_signer, KeySpec, Role};
+use crate::chain::{read_at, Session};
 use crate::kernel::PermissionId;
 use crate::payments::State;
 
@@ -94,6 +94,18 @@ struct Registry {
     address: Address,
     /// One line for the command's output.
     line: String,
+    /// Whether it is the registry this build read, in its code and its place.
+    read: bool,
+}
+
+impl Registry {
+    /// Says of a registry this build did not read that it did not, before
+    /// anything is signed for it (#783).
+    fn said_before(&self) {
+        if !self.read {
+            eprintln!("{}", self.line);
+        }
+    }
 }
 
 /// The registry given, or the one this build knows on the chain. An error
@@ -115,8 +127,8 @@ pub(crate) fn registry_on(chain_id: u64, given: Option<Address>) -> Result<Addre
 async fn registry(s: &Session, given: Option<Address>) -> Result<Registry> {
     let chain_id = s.dep.chain_id;
     let address = registry_on(chain_id, given)?;
-    let (what, _) = code_of(&s.provider, chain_id, address, &IDENTITY_REGISTRY).await?;
-    Ok(Registry { address, line: format!("registry:     {address} on chain {chain_id}: {what}") })
+    let (what, read) = code_of(&s.provider, chain_id, address, &IDENTITY_REGISTRY).await?;
+    Ok(Registry { address, line: format!("registry:     {address} on chain {chain_id}: {what}"), read })
 }
 
 /// What the chain says of the code that answers at `address`, and whether
@@ -149,6 +161,19 @@ pub(crate) async fn code_of(provider: &DynProvider, chain_id: u64, address: Addr
     })
 }
 
+/// Refuses an owner's key on a phone for an operation the owner app cannot
+/// read: it signs what it can show, and the wait for its answer would only
+/// run out (#783).
+fn signed_here(s: &Session, what: &str) -> Result<()> {
+    if matches!(s.cfg.owner, KeySpec::Phone { .. }) {
+        bail!(
+            "the owner's key is on a phone: the owner app signs what it can show, and it does not read a call of an identity registry. \
+             {what} needs an owner key this machine holds; --dry-run prints the call. Nothing was sent"
+        );
+    }
+    Ok(())
+}
+
 /// `call` as the account would make it now: its answer, or the registry's refusal.
 async fn tried(s: &Session, registry: Address, call: &Bytes, what: &str) -> Result<Bytes> {
     let request = TransactionRequest::default().with_from(s.account).with_to(registry).with_input(call.clone());
@@ -174,12 +199,13 @@ pub async fn register(s: &Session, given: Option<Address>, uri: Option<&str>, dr
             owner_core::kernel::execute_calldata(reg.address, U256::ZERO, &call)
         ));
     }
+    signed_here(s, "A registration")?;
+    reg.said_before();
     let inc = s.send_op(reg.address, U256::ZERO, call, true, sponsored, None).await?;
-    let receipt = s
-        .provider
-        .get_transaction_receipt(inc.tx)
-        .await?
-        .with_context(|| format!("the operation is in the transaction {} and the RPC has no receipt of it", inc.tx))?;
+    // From here on the agent is registered. A read that fails says so, since a second registration
+    // would make a second agent (#783)
+    let done = || format!("the registration was made, in the transaction {} (block {}): run again, it would make another agent", inc.tx, inc.block);
+    let receipt = s.receipt_of(inc.tx).await.with_context(done)?;
     // the registry's own event for this account: the id it gave
     let agent_id = receipt
         .inner
@@ -192,10 +218,12 @@ pub async fn register(s: &Session, given: Option<Address>, uri: Option<&str>, dr
         .with_context(|| {
             format!("the transaction {} carries no `Registered` event of the registry {} for the account {}", inc.tx, reg.address, s.account)
         })?;
+    let done = || format!("the account is registered as the agent {agent_id}, in the transaction {} (block {}), and what the registry holds could not be read back", inc.tx, inc.block);
     let registry = IIdentityRegistry::new(reg.address, s.provider.clone());
-    let owner = registry.ownerOf(agent_id).call().await.context("ownerOf")?;
-    let wallet = registry.getAgentWallet(agent_id).call().await.context("getAgentWallet")?;
-    let stored = registry.tokenURI(agent_id).call().await.context("tokenURI")?;
+    let at = inc.block.into();
+    let owner = read_at(|| async { registry.ownerOf(agent_id).block(at).call().await }).await.context("ownerOf").with_context(done)?;
+    let wallet = read_at(|| async { registry.getAgentWallet(agent_id).block(at).call().await }).await.context("getAgentWallet").with_context(done)?;
+    let stored = read_at(|| async { registry.tokenURI(agent_id).block(at).call().await }).await.context("tokenURI").with_context(done)?;
     let mut out = format!(
         "registered:   agent {agent_id}: tx {} (block {}, {} gas)\n{}\n",
         inc.tx, inc.block, inc.gas_used, reg.line
@@ -241,8 +269,13 @@ pub async fn set_uri(s: &Session, given: Option<Address>, agent_id: u64, uri: &s
             owner_core::kernel::execute_calldata(reg.address, U256::ZERO, &call)
         ));
     }
+    signed_here(s, "A new URI")?;
+    reg.said_before();
     let inc = s.send_op(reg.address, U256::ZERO, call, true, sponsored, None).await?;
-    let stored = IIdentityRegistry::new(reg.address, s.provider.clone()).tokenURI(id).call().await.context("tokenURI")?;
+    let registry = IIdentityRegistry::new(reg.address, s.provider.clone());
+    let stored = read_at(|| async { registry.tokenURI(id).block(inc.block.into()).call().await })
+        .await
+        .with_context(|| format!("the URI was sent in the transaction {} (block {}), and what the registry holds could not be read back", inc.tx, inc.block))?;
     if stored != uri {
         bail!("the registry {} holds another URI for the agent {agent_id} than the one sent in the transaction {}", reg.address, inc.tx);
     }
@@ -259,7 +292,7 @@ pub async fn set_uri(s: &Session, given: Option<Address>, agent_id: u64, uri: &s
 /// A registration file's bytes as a URI that carries them: the registry then
 /// holds the file itself, with no host to keep up or to trust.
 pub fn data_uri(file: &[u8]) -> Result<String> {
-    let parsed: Value = serde_json::from_slice(file).context("the registration file is not JSON")?;
+    let parsed = json_once(file).context("the registration file is not JSON")?;
     if parsed.get("type").and_then(Value::as_str) != Some(REGISTRATION_TYPE) {
         bail!("the file is not a registration file: its `type` is not {REGISTRATION_TYPE}");
     }
@@ -318,7 +351,7 @@ pub(crate) struct MandateEntry {
 /// more than one, or the entry is not in that form: a file that names two
 /// mandates names none a reader could take.
 pub(crate) fn mandate_entry(file: &[u8]) -> Result<MandateEntry> {
-    let parsed: Value = serde_json::from_slice(file).context("the registration file is not JSON")?;
+    let parsed = json_once(file).context("the registration file is not JSON")?;
     let services = parsed.get("services").and_then(Value::as_array).context("the registration file has no `services`")?;
     let named: Vec<&Value> = services.iter().filter(|service| service.get("name").and_then(Value::as_str) == Some(MANDATE_SERVICE)).collect();
     let [entry] = named[..] else {
@@ -376,7 +409,7 @@ pub fn registration_file(chain_id: u64, account: Address, permission_id: &str, p
     }
     let mut services = Vec::new();
     for given in &args.services {
-        let service: Value = serde_json::from_str(given).with_context(|| format!("--service {given}: not JSON"))?;
+        let service = json_once(given.as_bytes()).with_context(|| format!("--service {given}: not JSON"))?;
         let field = |key: &str| service.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
         let (Some(name), Some(_)) = (field("name"), field("endpoint")) else {
             bail!("--service {given}: a JSON object with a `name` and an `endpoint`, as {{\"name\":\"MCP\",\"endpoint\":\"https://…\"}}");
@@ -406,10 +439,12 @@ pub fn registration_file(chain_id: u64, account: Address, permission_id: &str, p
     Ok(file)
 }
 
-/// `identity file` for the session's account and config.
-pub fn file(s: &Session, args: &FileArgs) -> Result<Value> {
+/// `identity file` for the session's account and config. The policy is the one
+/// the permission is installed on, which after a redeploy is not the one the
+/// deployments file names until the owner rotates (#783).
+pub async fn file(s: &Session, args: &FileArgs) -> Result<Value> {
     let x402 = s.cfg.policy.tokens.iter().any(|token| token.x402);
-    registration_file(s.dep.chain_id, s.account, &s.cfg.permission_id, s.dep.agent_policy, x402, args)
+    registration_file(s.dep.chain_id, s.account, &s.cfg.permission_id()?.to_string(), s.mandates_policy().await?, x402, args)
 }
 
 /// What the registry hashes for a wallet binding and hands to the new
@@ -586,6 +621,19 @@ pub struct FeedbackArgs {
     pub sponsored: bool,
 }
 
+/// Why a feedback file was not written. One that is there is not written over:
+/// it holds the time it was made, and may be the one whose hash the chain has (#783).
+fn not_over(path: &std::path::Path, e: std::io::Error) -> anyhow::Error {
+    match e.kind() {
+        std::io::ErrorKind::AlreadyExists => anyhow::anyhow!(
+            "{} is there already, and is not written over: each run makes a file of its own time and hash, and the one there may be the one whose \
+             hash is on the chain. Name another file. Nothing was sent",
+            path.display()
+        ),
+        _ => anyhow::Error::new(e).context(format!("writing {}", path.display())),
+    }
+}
+
 /// `identity feedback`: the account says of the agent `agent_id` what a
 /// payment to it was worth, as an operation of the agent's key under its
 /// mandate. The payment is one of the account's own x402 payments that the
@@ -602,7 +650,7 @@ pub async fn feedback(s: &Session, args: &FeedbackArgs) -> Result<String> {
         None if reg.address == KNOWN_REGISTRY.0 && KNOWN_REGISTRY.1.contains(&chain_id) => KNOWN_REPUTATION,
         None => bail!("this build knows no reputation registry beside the identity registry {} on chain {chain_id}: name it with --reputation", reg.address),
     };
-    let (what, _) = code_of(&s.provider, chain_id, reputation, &REPUTATION_REGISTRY).await?;
+    let (what, read) = code_of(&s.provider, chain_id, reputation, &REPUTATION_REGISTRY).await?;
     let reputation_line = format!("reputation:   {reputation} on chain {chain_id}: {what}");
     let rep = IReputationRegistry::new(reputation, s.provider.clone());
     let about = rep.getIdentityRegistry().call().await.with_context(|| format!("{reputation} does not answer `getIdentityRegistry`"))?;
@@ -624,7 +672,11 @@ pub async fn feedback(s: &Session, args: &FeedbackArgs) -> Result<String> {
             found.blocks.0,
             found.blocks.1,
             args.payment,
-            if with_nonce.is_empty() { "--from-block looks further back" } else { "which of them is meant cannot be told" }
+            if with_nonce.is_empty() {
+                format!("--from-block looks further back; a payment registered with another policy than {} is not found here", found.policy)
+            } else {
+                "which of them is meant cannot be told".to_string()
+            }
         );
     };
     let tx = match (payment.state, payment.state_tx) {
@@ -690,22 +742,24 @@ pub async fn feedback(s: &Session, args: &FeedbackArgs) -> Result<String> {
     ));
     // the file is written before anything is sent: its hash is then on the chain, and it holds the time it was made at
     if let Some(path) = &args.out {
-        std::fs::write(path, &file).with_context(|| format!("writing {}", path.display()))?;
+        use std::io::Write;
+        let mut new = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| not_over(path, e))?;
+        new.write_all(&file).with_context(|| format!("writing {}", path.display()))?;
         out.push_str(&format!("written:      {}\n", path.display()));
     }
     if args.dry_run {
         out.push_str(&format!("account:  {}\ncallData: {}\n", s.account, owner_core::kernel::execute_calldata(reputation, U256::ZERO, &call)));
         return Ok(out);
     }
+    reg.said_before();
+    if !read {
+        eprintln!("{reputation_line}");
+    }
     // from here on a file may be written and an operation may be out: where anything fails, what was
     // established above is said all the same, the file's hash and place among it
     let sent = async {
         let inc = s.send_op(reputation, U256::ZERO, call, false, args.sponsored, None).await?;
-        let receipt = s
-            .provider
-            .get_transaction_receipt(inc.tx)
-            .await?
-            .with_context(|| format!("the operation is in the transaction {} and the RPC has no receipt of it", inc.tx))?;
+        let receipt = s.receipt_of(inc.tx).await?;
         // the registry's own event for this account and agent: the feedback's index, and what the registry does not store
         let topics = [keccak256(NEW_FEEDBACK), B256::from(id), B256::left_padding_from(s.account.as_slice())];
         let (index, _, _, _, _, endpoint, announced_uri, announced_hash) = receipt
@@ -717,7 +771,9 @@ pub async fn feedback(s: &Session, args: &FeedbackArgs) -> Result<String> {
             .with_context(|| {
                 format!("the transaction {} carries no `NewFeedback` event of {reputation} from the account {} about the agent {agent_id}", inc.tx, s.account)
             })?;
-        let stored = rep.readFeedback(id, s.account, index).call().await.with_context(|| format!("readFeedback, after the transaction {}", inc.tx))?;
+        let stored = read_at(|| async { rep.readFeedback(id, s.account, index).block(inc.block.into()).call().await })
+            .await
+            .with_context(|| format!("the feedback was given, in the transaction {} (block {}), and could not be read back", inc.tx, inc.block))?;
         let line = format!(
             "feedback:     the account's feedback {index} about the agent {agent_id}: value {} with {} decimals, tx {} (block {}, {} gas)\n",
             stored.value, stored.valueDecimals, inc.tx, inc.block, inc.gas_used
@@ -1064,6 +1120,16 @@ mod tests {
             let got = why(&|f| f["services"][1][key] = value.clone());
             assert!(got.contains(said), "{key} = {value}: {got}");
         }
+        // a name given twice: the reader that takes the first of two reads another mandate (#783)
+        let once = file.to_string();
+        let twice = once.replacen("\"permissionId\":", "\"permissionId\":\"0x00000000\",\"permissionId\":", 1);
+        assert_ne!(once, twice);
+        for refused in [mandate_entry(twice.as_bytes()).unwrap_err(), data_uri(twice.as_bytes()).unwrap_err()] {
+            assert!(format!("{refused:#}").contains("the name \"permissionId\" is given twice in one object"), "{refused:#}");
+        }
+        let service = r#"{"name":"MCP","endpoint":"https://a.example/","endpoint":"https://b.example/"}"#.to_string();
+        let refused = registration_file(84532, ACCOUNT, "0x70617931", policy, true, &FileArgs { services: vec![service], ..args() }).unwrap_err();
+        assert!(format!("{refused:#}").contains("the name \"endpoint\" is given twice in one object"), "{refused:#}");
         for not_a_file in [&b"not json"[..], b"", b"[]", b"7"] {
             let got = mandate_entry(not_a_file).unwrap_err().to_string();
             assert!(got.contains("is not JSON") || got.contains("has no `services`"), "{got}");
