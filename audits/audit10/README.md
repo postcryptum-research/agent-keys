@@ -1,0 +1,203 @@
+# Audit 10: the x402 payment channels and what else came after the ninth audit's range, from `725a3f8` to `0f903d8`, 2026-12-30
+
+An internal audit, the tenth of its kind, and the sixth *full* audit under
+the rule in [`audits/README.md`](../README.md#full-internal-audits): it
+covers the product code at one commit by reading everything that changed
+since its base. It was asked for in
+[#772](https://github.com/postcryptum-research/agent-keys/issues/772), the
+second of two ranges before the release `v0.1.0-pre.6`
+([`audit9`](../audit9/README.md) covered the first). It is not an external
+audit.
+
+- **Date:** 2026-12-30 (UTC); the request was opened at 02:53, the reading
+  started at about 03:50 and its report came in at about 04:15. There was
+  nothing to fix, so there is no range of fixes and no re-read.
+- **One reading, in five parts.** The range was read by one auditing side
+  as five readings of the surfaces that hold or move value in the range,
+  each asked to exhibit an input that satisfies the policy and still pays,
+  moves or releases value wrongly, and each verified against by a second
+  pass; what remained was then read again by the auditing side itself at
+  the audited commit, the invariant the vouchers rest on first. The report
+  is the union: no finding.
+- **State of the project:** test networks only; no transaction was sent to a
+  network by the audit.
+- **The base:** `725a3f89bb377ca7fefb5a1ca3abe151b6ae1f55`, `master` after
+  the ninth audit's fixes (#749), the commit that audit re-read to.
+- **The audited commit:** `0f903d8ea74fc3cb6538b2e23c9575dfc35ce661`,
+  `master` at the request, the merge of #771. No contract of it is on a
+  network: the channels come with the next deployment, and the instances of
+  record on the five test networks are of 2026-12-24 (below, "The
+  deployment").
+
+## Scope
+
+| Part | Base | Audited head |
+|---|---|---|
+| The product code at `master`: everything that changed since the ninth audit's fixes | `725a3f89bb377ca7fefb5a1ca3abe151b6ae1f55` | `0f903d8ea74fc3cb6538b2e23c9575dfc35ce661` |
+
+The owed set is the product code the rule names: `contracts/src`,
+`contracts/foundry.toml`, `contracts/lib`, `signer/Cargo.toml`,
+`signer/Cargo.lock`, `signer/crates/hw-signer`, `signer/crates/agent-signer`,
+`mobile/owner-core`, `mobile/android`, `mobile/ios`. Between the two commits
+that list is 20 files, 3500 lines added and 74 removed (what
+`git diff --stat` prints for those paths) `[V]`; 891 of the added lines are
+the CLI's local-chain test file (`tests/anvil_cli.rs`) and 279 the phone
+core's new test file (`tests/channels.rs`). Four pull requests changed the
+paths `[V]`; by file:
+
+| File | Changed by |
+|---|---|
+| `contracts/src/VoucherValidator.sol` (new, 255 lines), `venues/X402ChannelDecoder.sol` (new, 393), `venues/IVenueChannel.sol` (new, 27) | #752: x402 payment channels under the mandate: the account pays a seller by vouchers out of an amount paid into the scheme's escrow, the deposit judged by the policy as a venue call and charged to the token's budget, the vouchers answered through the account's ERC-1271 path by a validator module that passes no operation |
+| `signer/crates/agent-signer/src/channel.rs` (new, 1172 lines), `main.rs`, `agent.rs`, `chain.rs`, `abi.rs`, `x402.rs`, `job.rs`, `order.rs` | #752: `channel pay`, `channel show`, `channel withdraw`, `owner add-vouchers` and `owner remove-vouchers`, the venue kind `channels`; #771: the tests of the six starter mandates in `agent.rs` (no product code) |
+| `signer/crates/agent-signer/src/phone.rs`, `Cargo.toml`, `signer/Cargo.lock` | #757: `tiny_http` 0.12.0 to 0.12.2 (RUSTSEC-2026-0729) and the session's answers to anything but the phone's answer on a thread of their own; #769: `curve25519-dalek` 4.1.3 to 4.1.4 (RUSTSEC-2026-0620) |
+| `signer/crates/agent-signer/tests/anvil_cli.rs`, `tests/fixtures/trading-code.json` | #752, #757, #771 |
+| `mobile/owner-core/src/review.rs`, `facts.rs`, `kernel.rs`, `tests/channels.rs` (new) | #752: the review of a mandate for channels (the sellers, the longest life and the longest withdrawal delay the config allows, the token held to the mandate), the validator's installation and removal under its name |
+
+No pin under `contracts/lib` moved, nothing in `signer/crates/hw-signer`,
+`mobile/android` or `mobile/ios` changed, and no contract of the range
+before this one was edited: the three contracts are new files `[V]`. Outside
+the owed set by the rule: `experimental/`, the tests and proofs
+(`contracts/test`, which the range grew by `X402Channel.t.sol` and
+`P256RecoveryProof.t.sol`), the scripts and the docs.
+
+## Method
+
+The reading took the five surfaces of the range that hold or move value and
+asked each of five readers to exhibit a break: what makes a voucher good
+(`VoucherValidator.isValidSignatureWithSender`, the ERC-1271 path, which the
+policy's validation never sees); the bound of the vouchers across a rotation,
+a revoke, a pause and the end of a period; the module's installation and
+removal, and what an operation can do through it; the value a withdrawal
+returns and the seller's count in `channel.rs`; and what the owner is shown
+of a channels mandate against what the decoder enforces. Each break raised
+was read against by a second pass before it was kept, and the invariant the
+vouchers rest on was then read again by the auditing side itself at
+`0f903d8e`. The readings used the repository's own tests and checks as
+written; the audit ran no transaction on a network. A reading of the
+signer's lock file against the advisory database closed it, as under the
+ninth audit.
+
+## Verdict
+
+**No Critical, no High, no Medium. No Low and no nit: nothing to fix.** The
+headline concern of the request, a voucher answered outside an operation
+that releases value the per-operation policy never gated, is closed by the
+contract's own accounting: every unit a voucher may release is tied to a
+deposit the policy judged and charged to the token's budget when it was
+registered, in ascending order with no repeat, in the channel's token, the
+sum as the bound and no voucher without a deposit. The paths the request
+asked to be read hardest held, each tried for a break:
+
+- **The module passes no operation.** `validateUserOp` answers failure
+  unconditionally, for every selector, so an installation cannot open a
+  path and a removal only tightens; the module keeps no storage of its own,
+  and once removed, Kernel refuses the ERC-1271 path with
+  `InvalidValidator`.
+- **The bound outlives nothing it should not.** The mandate's window, the
+  decoder's code pinned by the owner, the pause flag and the nonce floor
+  (`validNonceFrom`, which a revoke and a rotation raise) are read on the
+  voucher path, and the pending deposits are keyed by the epoch, which an
+  uninstall advances: a deposit of a rotated, revoked, paused or ended
+  mandate backs no voucher.
+- **A withdrawal restores no budget and is restored once.** It is judged as
+  a call, not an order, so it charges nothing and has nothing to give back;
+  there is no reclaim path for a channel deposit, since the policy's reclaim
+  rebuilds the digest of a `TransferWithAuthorization` and a channel deposit
+  is a `ReceiveWithAuthorization` to the collector, and the two digests never
+  collide. The seller's
+  count and the withdrawal are bounded by what was charged and by the
+  escrow's balance.
+- **The phone shows what the chain binds.** Every field of the review is
+  bound to the signed mandate, to the pinned config hash (the config is
+  refused unless its hash is the mandate's) or to the build's facts; the
+  sellers, the longest life and the longest withdrawal delay shown are the
+  ones the decoder enforces, and the token is pinned by its code hash. A
+  seeded comparison of the phone's reader with the decoder on a local chain
+  (`the_phone_reads_a_channels_config_as_the_decoder_does`: 1500 configs on
+  both sides of each rule of the decoder's `checkConfig`, a third of them
+  with a byte changed) holds the two together, and the auditing side read
+  it as such.
+
+This is a statement about the source at `0f903d8e`. Nothing was tracked on
+the request issue as a finding.
+
+## The lock file against the advisory database
+
+The signer's lock file at the audited commit, read against the advisory
+database on 2026-12-30: the two pins the ninth audit's supplementary reading
+named as moving have moved in this range (`tiny_http` 0.12.2 by #757,
+`curve25519-dalek` 4.1.4 by #769), and the two it named as accepted stay
+accepted with their reasons, each Low and neither on a path the product
+exercises:
+
+| Package | Advisory | Where it stands |
+|---|---|---|
+| `crypto-bigint` 0.5.5 | RUSTSEC-2026-0387 | the ECDSA path through `elliptic-curve`; accepted since 2026-11-19 (#16) with the reason in `signer/.cargo/audit.toml`: the only key a host process holds is a hot key for gas alone; the fix is a major move of the RustCrypto stack, which the weekly step of `advisories.yml` (#769) watches for |
+| `rsa` 0.10.0-rc.19 | RUSTSEC-2023-0071 | pulled by `yubikey` alone; the hardware backends sign with elliptic-curve keys and no RSA decryption runs; accepted since 2026-11-03 |
+
+The report's one recommendation, a standing check of the lock files in CI,
+is in place since #402 (`advisories.yml`, on every pull request and weekly)
+and grew by the weekly step of #769 in this range.
+
+## Two notes of scope, not findings
+
+- **The escrow.** The channel's safety against a replayed or an over-claimed
+  voucher rests on the scheme's escrow at
+  `0x4020074e9dF2ce1deE5A9C1b5c3f541D02a10003` and its collector at
+  `0x4020806089470a89826cB9fB1f4059150b550004` being correct custodians of
+  a payment channel. The decoder checks them at construction (the channel
+  id, the voucher digest and the collector's link to the escrow), their code
+  hashes are pinned, and the contracts' tests run a second time on the code
+  of both read from Base Sepolia; the escrow itself is outside this range,
+  and the owner's choice when a mandate pins the venue
+  ([`THIRD_PARTIES.md`](../../docs/THIRD_PARTIES.md)).
+- **Not run on a network.** The two new contracts have no proof and no
+  instance on a network; the channel's tests ran on a local chain, against
+  stand-ins and against the escrow's and the collector's code read from Base
+  Sepolia. This is a verdict on a reading, not on a run.
+
+## What was read, file by file
+
+| What | Result |
+|---|---|
+| `VoucherValidator.sol` (new) | the operation path refuses everything; the voucher path's bound (`_charged`), the window, the pinned decoder, the pause and the nonce floor, the epoch of the pending deposits, the install and the uninstall: clean |
+| `X402ChannelDecoder.sol` (new), `IVenueChannel.sol` (new) | the deposit judged as a venue call and charged whole; a withdrawal judged as a call that charges nothing; the escrow and the collector checked at construction; `checkConfig`: clean |
+| `channel.rs` (new), `main.rs`, `agent.rs`, `chain.rs`, `abi.rs`, `x402.rs`, `job.rs`, `order.rs` | the seller's count against what was charged, the withdrawal against the escrow's balance, the refusals before the key signs; the starter tests of #771: clean |
+| `phone.rs`, `Cargo.toml`, `Cargo.lock` | the dropped request's body (#757) and the two pins: clean |
+| `review.rs`, `facts.rs`, `kernel.rs`, `tests/channels.rs` (owner-core) | what the owner is shown against what the decoder enforces, the module's name on install and removal: clean |
+| `tests/anvil_cli.rs`, `tests/fixtures/trading-code.json` | the comparison of the phone's reader with the decoder read as evidence; the fixture held to the build by CI |
+
+## What was not checked
+
+- The Foundry tests that skip themselves without a fork, and the Kontrol and
+  Halmos proofs, which the reading did not run itself; CI's runs on the
+  range's pull requests are the ones relied on: #752's 20 checks green at
+  its head and run 52666150319 of `ci` green at its merge `[V]`. No proof
+  covers the two new contracts (a note of the request, #663): the proofs
+  merged in this range (#760, #761, #763, with #764's limits) are of
+  `P256Validator`, `P256Signer` and `TimelockedP256RecoveryValidator`, and
+  those of the recovery key (#767) and the gas sponsor (#773) came after the
+  audited commit.
+- Physical TPM, Secure Enclave, YubiKey, Android and iOS: read as source and
+  run by their authors on hardware; the audit ran none.
+- Live networks, bundlers, sellers, the escrow and its collector as deployed:
+  the reading used the repository's tests, local stand-ins and the code read
+  from Base Sepolia.
+- The remainder of third-party `contracts/lib`, unchanged in the range.
+- The experiment tree and the feature-gated hybrid code, outside the product
+  read-set by the rule.
+
+## The deployment
+
+No contract of the audited commit is on a network as an instance of record;
+the channels in particular are on none, and nobody can use them until the
+next deployment ([`X402_CHANNELS.md`](../../docs/X402_CHANNELS.md), "Where
+it stands"). The instances of record on the five test networks are of
+2026-12-24, from `e43ff74dccabb8be9e9c46a72bed673f30c915d6` (the eighth
+audit's fixes); the contracts of the ninth audit's range ran once on Arc
+testnet as a trial on 2026-12-28 (its record). The redeploy of the five
+networks and the release `v0.1.0-pre.6` follow this audit, in the order
+agreed in #747: the release is made on what the networks then carry, and
+its notes name both audits and the commit the tag goes on
+(`docs/releases/v0.1.0-pre.6.md`). What the instances lack until then is on
+the deployments page ([`DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)).
