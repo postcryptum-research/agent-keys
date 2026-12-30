@@ -1101,13 +1101,18 @@ fn billed(named: Vec<(Address, Address, u128)>, limited: Vec<Address>) -> Vec<(A
 pub(crate) fn answer<T>(result: std::result::Result<T, alloy::contract::Error>) -> Result<Option<T>> {
     match result {
         Ok(v) => Ok(Some(v)),
-        Err(alloy::contract::Error::ZeroData(..)) => Ok(None),
-        Err(alloy::contract::Error::TransportError(e))
-            if e.as_error_resp().is_some_and(|r| r.code == 3 || r.message.contains("revert")) =>
-        {
-            Ok(None)
-        }
+        Err(e) if answered_no(&e) => Ok(None),
         Err(e) => Err(e.into()),
+    }
+}
+
+/// Whether a failed call is the contract's own word (it reverted, or gave no
+/// data) and not a failure to ask it.
+fn answered_no(e: &alloy::contract::Error) -> bool {
+    match e {
+        alloy::contract::Error::ZeroData(..) => true,
+        alloy::contract::Error::TransportError(e) => e.as_error_resp().is_some_and(|r| r.code == 3 || r.message.contains("revert")),
+        _ => false,
     }
 }
 
@@ -1321,6 +1326,7 @@ impl Session {
         // The venues: the mandate pins each decoder's code as it is now, and
         // the decoder says where the venue is and who takes the tokens.
         let mut venues = std::collections::HashMap::new();
+        let mut install_refusal = None;
         for v in &cfg.policy.venues {
             let code = provider.get_code_at(v.decoder).await?;
             if code.is_empty() {
@@ -1350,6 +1356,9 @@ impl Session {
             // for done, so an order that buys such a "token" gives the sold
             // amount away.
             if let Err(e) = d.checkConfig(v.config()?).call().await {
+                if !answered_no(&e) {
+                    return Err(anyhow::Error::from(e).context(format!("asking the venue decoder {} about this config's terms (`checkConfig`)", v.decoder)));
+                }
                 let what = match v.kind {
                     VenueKind::Rules => "no function or more than eight, a function twice, more than sixteen words, a rule it does not know, two charged words, or a charged token address without code",
                     VenueKind::Cowswap | VenueKind::OneInch | VenueKind::Uniswap => "a pair without two tokens or a price, a pair twice, no order lifetime, or a token address without code",
@@ -1358,7 +1367,12 @@ impl Session {
                     VenueKind::Jobs => "a life of five minutes or less, no provider or no evaluator, more than sixteen of either, a zero address or one twice in its list, or an escrow now paid in another token",
                     VenueKind::Channels => "no time for a deposit to be taken in, a withdrawal delay outside the escrow's 15 minutes to 30 days, no receiver or more than sixteen, or a zero address or one twice among them",
                 };
-                bail!("the venue decoder {} refuses this config's terms for it (`checkConfig`): {what} ({e})", v.decoder);
+                // Said on every command, and refused where it would be installed. The rest runs: terms
+                // the decoder took once can stop holding (a job escrow's admin changes its token), and
+                // the owner has to be able to remove that mandate, and to take a job's price back (#780)
+                let why = format!("the venue decoder {} refuses this config's terms for it (`checkConfig`): {what} ({e})", v.decoder);
+                eprintln!("venue:          {why}");
+                install_refusal = Some(why);
             }
             let ctx = |what: &str| format!("reading {what}() of the venue decoder {}", v.decoder);
             venues.insert(
@@ -1405,7 +1419,6 @@ impl Session {
         // longer change (EIP-6780). A policy from before the division has no
         // guardian, and installs such a mandate without a judge.
         let mut judge_missing = None;
-        let mut install_refusal = None;
         // A period of one second has no window (#568): the policy cuts an operation's window to
         // the period's first and last second and refuses one whose first second is its last, so
         // the mandate would install and never validate. What installs it is refused; the other
@@ -3947,9 +3960,14 @@ impl Session {
     /// read from the config whose terms have that hash: this one, or the one
     /// the permission was installed from (`old`). When neither has them, a
     /// rotation (`strict`) is refused rather than done with the allowance
-    /// left standing. A revocation is not: it removes the permission, zeroes
-    /// what the chain shows for the tokens the configs at hand name, and
-    /// says which venue's allowances it could not determine.
+    /// left standing. A revocation is not: it removes the permission and
+    /// zeroes what the chain shows for every token the installed mandate
+    /// limits, and a venue can sell no other. Where that mandate could not be
+    /// read, for the tokens the configs at hand name, and it says which
+    /// venue's allowances it could not determine.
+    ///
+    /// A read that fails ends the removal: what was not read is not known to
+    /// be nothing (#780).
     ///
     /// With them, what the chain shows the removed mandate's paymasters still
     /// hold of the tokens it limits (#561).
@@ -3997,7 +4015,7 @@ impl Session {
         let mut calls = Vec::new();
         for decoder in decoders {
             // a policy from before venues answers nothing: it pins none
-            let Ok(pin) = policy.venue(self.account, id32, decoder).call().await else { continue };
+            let Some(pin) = answer(policy.venue(self.account, id32, decoder).call().await)? else { continue };
             if pin.configHash.is_zero() {
                 continue;
             }
@@ -4015,26 +4033,34 @@ impl Session {
                 keep.iter().any(|k| k.0 == token && k.1 == spender) || calls.iter().any(|c| c.0 == token && c.2[16..36] == *spender.as_slice())
             };
             if terms.is_none() && !strict {
-                // The terms are not at hand, so the tokens sold there are not known. The
-                // removal goes ahead all the same; of the tokens the configs at hand name,
-                // those with an allowance to the venue's spender on the chain are zeroed,
-                // and the owner is told what could not be looked at.
+                // The terms are not at hand, so which tokens are sold there is not known. The
+                // removal goes ahead all the same: of the tokens the installed mandate limits and
+                // those the configs at hand name, the ones with an allowance to the venue's
+                // spender on the chain are zeroed. Where the install could not be read, the owner
+                // is told what could not be looked at.
                 let mut tokens: Vec<Address> = self.cfg.policy.tokens.iter().map(|t| t.token).collect();
                 tokens.extend(old.iter().flat_map(|c| c.policy.tokens.iter().map(|t| t.token)));
                 tokens.extend(known.iter().flat_map(|v| v.sold_tokens()));
+                tokens.extend(installed.iter().flat_map(|terms| terms.tokens.iter().map(|t| t.0)));
                 tokens.sort();
                 tokens.dedup();
                 for token in &tokens {
-                    let left = crate::abi::IERC20Allowance::new(*token, self.provider.clone()).allowance(self.account, spender).call().await;
-                    if matches!(left, Ok(a) if !a.is_zero()) && !taken(&calls, *token) {
+                    if !taken(&calls, *token) && !self.allowance_left(*token, spender).await?.is_zero() {
                         calls.push(approve_call(*token, spender, U256::ZERO));
                     }
                 }
+                let checked = if tokens.is_empty() { "no token".to_string() } else { tokens.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ") };
                 eprintln!(
-                    "allowances:     permission {perm} trades at the venue of decoder {decoder} under terms no config at hand holds, so the tokens it sold there are not known. \
-                     Checked for an allowance to its spender {spender}: {}. An allowance of any other token to {spender} is left standing: \
-                     clear it with the owner key (`approve({spender}, 0)` on that token), or give the config the permission was installed from with --old-config",
-                    if tokens.is_empty() { "no token (the configs at hand name none)".to_string() } else { tokens.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ") }
+                    "allowances:     permission {perm} trades at the venue of decoder {decoder} under terms no config at hand holds. Checked for an \
+                     allowance to its spender {spender}: {checked}. {}",
+                    if installed.is_some() {
+                        "Every token the installed mandate limits is among them, and a venue sells no other".to_string()
+                    } else {
+                        format!(
+                            "An allowance of any other token to {spender} is left standing: clear it with the owner key (`approve({spender}, 0)` on \
+                             that token), or give the config the permission was installed from with --old-config"
+                        )
+                    }
                 );
                 continue;
             }
@@ -5372,17 +5398,27 @@ where
 }
 
 /// The parts of the env's URLs that can carry a key: each whole URL, and
-/// each part of its user, password, path and query long enough to be one.
-/// The longest first, so that a URL goes before its parts.
+/// each part of its user, password, path and query long enough to be one,
+/// but a test network's id. As the env gives them and as the HTTP client
+/// prints them: it drops what stands around a URL and writes some characters
+/// as their codes (#780). The longest first, so that a URL goes before its
+/// parts.
 pub(crate) fn secrets_of<'a>(urls: impl IntoIterator<Item = Option<&'a str>>) -> Vec<String> {
     let mut secrets = Vec::new();
-    for url in urls.into_iter().flatten() {
+    let forms = urls.into_iter().flatten().flat_map(|url| {
+        let url = url.trim();
+        [url.to_string(), url.parse::<reqwest::Url>().map(String::from).unwrap_or_default()]
+    });
+    // an empty text is in every other
+    for url in forms.filter(|url| !url.is_empty()) {
+        let url = url.as_str();
         secrets.push(url.to_string());
         let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
         let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
         let user = authority.rsplit_once('@').map_or("", |(user, _)| user);
         let parts = user.split(':').chain(tail.split(['/', '?', '&', '=', '#', ';']));
-        secrets.extend(parts.filter(|p| p.len() >= 6).map(str::to_string));
+        let names_a_network = |p: &str| p.parse().is_ok_and(is_test_network);
+        secrets.extend(parts.filter(|p| p.len() >= 6 && !names_a_network(p)).map(str::to_string));
     }
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
     secrets.dedup();
@@ -5414,8 +5450,30 @@ mod tests {
         let plain = "v2 of node.example as user, x=1, f=fives, rpc at 127.0.0.1:4337";
         assert_eq!(redact(plain), plain);
         assert_eq!(redact("sixsix is six characters long, fives five"), "<redacted> is six characters long, fives five");
-        // no URL, nothing to take out
+        // no URL, nothing to take out; and an empty one is no URL
         assert_eq!(super::redact(&super::secrets_of([None, None]), node), node);
+        assert_eq!(super::redact(&super::secrets_of([Some(""), Some(" \n")]), node), node);
+        // a variable that holds spaces alone names nothing: the lines of a text stay as they are
+        assert_eq!(super::redact(&super::secrets_of([Some(" \n")]), "one line \nand another"), "one line \nand another");
+    }
+
+    /// #780: the HTTP client prints a URL as it parsed it, and not as the env gave it.
+    #[test]
+    fn a_key_is_taken_out_of_a_url_the_client_wrote_anew() {
+        for given in ["https://node.example/v2/0123456789abcdef\n", " https://node.example/v2/0123456789abcdef", "HTTPS://Node.Example/v2/0123456789abcdef"] {
+            let printed = given.parse::<reqwest::Url>().unwrap();
+            let said = super::redact(&super::secrets_of([Some(given)]), &format!("error sending request for url ({printed}): the key 0123456789abcdef"));
+            assert_eq!(said, "error sending request for url (<redacted>): the key <redacted>", "{given:?}");
+        }
+        // a character the client writes as its code, and the same key as the provider names it
+        let odd = "https://node.example/v2/0123\"456?key=abc def";
+        let secrets = super::secrets_of([Some(odd)]);
+        assert_eq!(super::redact(&secrets, "at 0123%22456 with abc%20def"), "at <redacted> with <redacted>");
+        assert_eq!(super::redact(&secrets, "at 0123\"456 with abc def"), "at <redacted> with <redacted>");
+        // a test network's id in a bundler's URL is no key; another number is
+        let bundler = super::secrets_of([Some("https://bundler.example/v2/421614/rpc?apikey=1234567890&chain=11155111")]);
+        let said = "chain: 421614 (Arbitrum Sepolia), eip155:11155111, 1234567890";
+        assert_eq!(super::redact(&bundler, said), "chain: 421614 (Arbitrum Sepolia), eip155:11155111, <redacted>");
     }
 
     #[test]

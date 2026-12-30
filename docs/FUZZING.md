@@ -1992,6 +1992,30 @@ time [V]:
 | a named call carries no warning | the same two |
 | a permit of the largest number is shown as a number, not "unlimited" | `a_direct_permit_is_named_with_its_holder` |
 
+### A removal that cannot read what it leaves behind (#780)
+
+`permission revoke` and `permission rotate` take a venue's allowance back, or
+refuse to leave it standing. That rests on reads, and a read that fails is no
+answer: the operation ends there with nothing sent. `trading_orders_under_a_mandate`
+puts a node in front of the chain that fails one question at a time (which venue the
+installed mandate has, what allowance is left, what the decoder says of the config),
+revokes with a config that names neither the venue's terms nor its token, and gives
+the decoder terms it no longer takes: they stop what installs them, and the mandate
+is still read and removed. `jobs_paid_through_an_escrow_under_a_mandate` holds the
+last for another decoder. What is taken out of a printed text as a key is held by a
+unit test beside `redact` in `chain.rs`: a URL with a line break or a space around it,
+one the HTTP client writes anew, an empty one, and a test network's id, which is no
+key.
+
+Each rule was broken once, alone, on 2026-12-30 (UTC), and a test failed each time,
+14 breaks [V]: a failed read of a venue, or of an allowance, counts as none; the
+installed mandate's tokens are not looked at; an allowance is said to be left where
+none is; refused terms stop every command, are installed, or are not said; a node
+that does not answer is a refusal of the terms; a URL's surroundings are kept; a URL
+is taken out only as the environment gives it, or only as the client prints it; an
+empty URL is taken out of every text; a test network's id is taken for a key, and
+any number for a network's id.
+
 ### A budget period of one second (#568)
 
 The policy cuts an operation's window to its period's first and last

@@ -961,6 +961,17 @@ standing, which the command says `[V anvil_cli:
 calls_with_rules_under_a_mandate]`. The option's earlier name,
 `--leave-paymaster-allowances`, is still taken.
 
+Which tokens a venue takes is in its terms, and the chain has their hash. A
+revoke with a config that does not hold the terms looks at every token the
+installed mandate limits, since a venue can take no other, and takes back
+each allowance it finds; a rotation asks for the terms (`--old-config`). A
+read that fails ends either with nothing sent: a node that did not answer
+whether a venue is there, or how much of an allowance is left, has not said
+that there is none. And terms that the venue's decoder no longer takes (a job
+escrow's admin can bring that about by changing its token) are said on every
+command and refused where they would be installed; the mandate still comes off
+(#780) `[V anvil_cli: trading_orders_under_a_mandate]`.
+
 ### Choosing the window and the budget
 
 A cap per operation bounds one operation, not an incident. An agent reached
