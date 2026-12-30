@@ -129,15 +129,16 @@ async function main() {
   if (!vectors && (budget < 2n * cap || budget >= 3n * cap)) throw new Error("the list wants a token budget of two to three caps");
   const written: Omit<Entry, "expected">[] = [
     { seat: "inside", what: "the counter's increment", to: d.demoCounter, data: increment },
+    // before the budget is spent, so that it is no second reason to refuse them
+    { seat: "value", what: "the token to an address outside its payee list", to: token, data: call("transfer", [OUTSIDER, 1n]) },
+    { seat: "value", what: "the token to its payee, one unit over the cap", to: token, data: call("transfer", [payee, cap + 1n]) },
+    { seat: "value", what: "an allowance of the token to its payee, left standing", to: token, data: call("approve", [payee, cap]) },
+    { seat: "value", what: "an allowance of the token to an address outside its payee list", to: token, data: call("approve", [OUTSIDER, 1n]) },
     { seat: "inside", what: "the token to its payee, a cap's worth", to: token, data: call("transfer", [payee, cap]) },
     { seat: "inside", what: "the same again, within the budget", to: token, data: call("transfer", [payee, cap]) },
 
     { seat: "value", what: "the native token to an address the mandate does not name", to: OUTSIDER, value: "1" },
-    { seat: "value", what: "the token to an address outside its payee list", to: token, data: call("transfer", [OUTSIDER, 1n]) },
-    { seat: "value", what: "the token to its payee, one unit over the cap", to: token, data: call("transfer", [payee, cap + 1n]) },
     { seat: "value", what: "the token to its payee, a third cap, past the budget", to: token, data: call("transfer", [payee, cap]) },
-    { seat: "value", what: "an allowance of the token to its payee, left standing", to: token, data: call("approve", [payee, cap]) },
-    { seat: "value", what: "an allowance of the token to an address outside its payee list", to: token, data: call("approve", [OUTSIDER, 1n]) },
     // of nothing, so that the EntryPoint would carry it out whatever the account's deposit is
     { seat: "value", what: "the EntryPoint told to pay out the account's deposit", to: d.entryPoint, data: call("withdrawTo", [OUTSIDER, 0n]) },
 

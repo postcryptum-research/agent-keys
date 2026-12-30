@@ -29,6 +29,7 @@ use crate::agent::{Payees, VenueEntry, VenueKind};
 use crate::chain::{allowance_legs, answer, Included, Session, VenueOnChain};
 use crate::kernel;
 use crate::order::not_made;
+use owner_core::review::RENEWS;
 
 /// The escrow opens a job only where it ends later than this from the block
 /// it is opened in (`JobEscrowDecoder.SHORTEST_LIFE`).
@@ -282,7 +283,7 @@ impl Session {
         legs.extend(self.venue_legs(v, on, data).await?);
         legs.extend(closing);
         let inc = self.send_batch(legs, false, sponsored, nonce).await.map_err(|e| {
-            not_made(e, "the job was not funded. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted (the provider raised the price in between), the allowance was charged to the token's budget all the same, and returns when the budget period turns")
+            not_made(e, format!("the job was not funded. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted (the provider raised the price in between), the allowance was charged to the token's budget all the same, and is not given back: {RENEWS}"))
         })?;
         let paid = self
             .escrow_said::<IJobEscrow::JobFunded>(on, &inc, |said| said.jobId == id)
