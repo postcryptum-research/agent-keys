@@ -41,6 +41,13 @@ of them in what the contracts, the tool or the phone decide.
 - `contracts`: the comment of `JobEscrowDecoder` on what its rules do not
   hold names the token among what a new code of the escrow may change; no
   code changed (AK9-03, nit).
+- `agent-signer`: the advisories on the locked crates, scanned by the audit
+  beside its report (Low). `curve25519-dalek` under the TROPIC01 backend is
+  4.1.4, the 4.1 release with the fix of RUSTSEC-2026-0620; the bug is in a
+  backend that a stable compiler does not build and in a multiplication
+  x25519 does not use. Two stay accepted with their reasons
+  (`signer/.cargo/audit.toml`), and CI asks once a week whether a fix for
+  one of them is within reach.
 
 Beside the audit:
 
@@ -52,8 +59,9 @@ Beside the audit:
   (`tiny_http` 0.12.0, fixed in its 0.12.1), and a request to a wrong path,
   or one that is no answer, held the session past its timeout. No key and
   no signature was in reach. `tiny_http` is 0.12.2, which also closes
-  RUSTSEC-2026-0729; that one did not reach the session, whose answers
-  carry nothing of a request in their headers.
+  RUSTSEC-2026-0729 and RUSTSEC-2026-0730; neither reached the session,
+  whose answers carry nothing of a request in their headers and which no
+  proxy stands before.
 
 ### Changed
 

@@ -175,8 +175,8 @@ for every locked crate and the Android and npm packages, and GitHub's
 advisories [V]. CI repeats the `cargo audit` check on every pull request
 and once a week (`.github/workflows/advisories.yml`, #402). The check of 2026-12-10 found advisories published since the one
 before it: `serde_json` 1.0.154 (RUSTSEC-2026-0650, -0649, -0659; moved to
-1.0.157), `curve25519-dalek` (RUSTSEC-2026-0620; 5.0.0 moved to 5.1.0, and
-4.1.3 accepted with its reason in `signer/.cargo/audit.toml`), and versions
+1.0.157), `curve25519-dalek` (RUSTSEC-2026-0620; 5.0.0 moved to 5.1.0, and 4.1.3 to
+4.1.4 on 2026-12-30, once a 4.1 release had the fix), and versions
 yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
 0.2.17; moved to 0.17.1, 1.0.230 and 0.2.19).
 
@@ -184,7 +184,7 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
 |---|---|---|---|---|---|
 | `p256` / `ecdsa` / `elliptic-curve` (RustCrypto) | P-256 keys and signatures in software and in checks | 0.14.0 / 0.17.1, and 0.16.9 through alloy's secp256k1 / 0.14.3, and 0.13.8 through alloy | the same [V] | zkSecurity for NEAR, [2025-04-07](https://reports.zksecurity.xyz/reports/near-p256/), `p256` 0.14.0-pre.2, **verification only**; signing and constant time out of scope [V]. The READMEs say "never been independently audited" [V] | none [V] |
 | `aes-gcm`, `scrypt`, `sha2`, `hmac`, `zeroize`, `rand_core`, `getrandom` | the cold recovery key file, hashing, secrets | 0.10.3, 0.11.0, 0.11.1, 0.13.0, 1.9.1, 0.6/0.9/0.10, 0.2/0.3/0.4 | `aes-gcm` 0.11.1, `scrypt` 0.12.0, `sha2` 0.11.2, `zeroize` 1.9.2; the rest current [V] | `aes-gcm`: NCC Group, 2020, version 0.3.0 [V]. The others: no public audit found | none (`aes-gcm`'s RUSTSEC-2023-0096 is fixed in 0.10.3) [V] |
-| `x25519-dalek` | the secure channel to TROPIC01 | 2.0.1, and 3.0.0 through `yubikey` | 3.0.0 [V] | Quarkslab, 2019, version 0.5.2, a quick look only [V] | none on it [V]. Under 2.0.1, `curve25519-dalek` 4.1.3 is named by RUSTSEC-2026-0620 (the AVX-512 backend), which says x25519's multiplication is not affected: accepted, with the reason, in `signer/.cargo/audit.toml` [V] |
+| `x25519-dalek` | the secure channel to TROPIC01 | 2.0.1, and 3.0.0 through `yubikey` | 3.0.0 [V] | Quarkslab, 2019, version 0.5.2, a quick look only [V] | none on it [V]. Under 2.0.1, `curve25519-dalek` is 4.1.4, which has the fix of RUSTSEC-2026-0620 (the AVX-512 backend; x25519's multiplication was not affected) [V] |
 | `aws-lc-rs` / `aws-lc-sys` | TLS crypto under `rustls` | 1.18.2 / 0.46.0 | 1.19.0 / 0.47.0 [V] | FIPS 140-3 certificates cover the separate FIPS build, **not the `aws-lc-sys` we link** [V]; no third-party report found | none (GHSA-xv35-xp83-5wrf is fixed in our version) [V] |
 | `rustls` | TLS to RPC nodes | 0.23.46 | the same [V] | Cure53, 2020, version 0.16 or newer [V] | none [V] |
 | `alloy` | Ethereum RPC, ABI, the CLI's chain access | 2.5.0 (`alloy-primitives` 1.7.3) | 2.6.1 [V] | no public audit found | none directly. Through it, **`crypto-bigint` 0.5.5: RUSTSEC-2026-0387** (timing in constant-time code), with no 0.5 fix; alloy 2.6.1 still needs it. Our P-256 path uses `crypto-bigint` 0.7.x, which is fixed [V]. `url` is 2.5.9, which has the fix of RUSTSEC-2026-0592 (a crash in `Url::origin()`) [V `signer/Cargo.lock`] |
@@ -251,7 +251,7 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
      ERC-7562 check loads one file, the tracer's result parser, and what
      it imports (viem, zod, pino, prom-client, the OpenTelemetry API);
      the server, the job queue and the telemetry are not run [V];
-   - the four `Cargo.lock` files hold the three advisories accepted in the
+   - the four `Cargo.lock` files hold the two advisories accepted in the
      `.cargo/audit.toml` files and five "unmaintained" notices: `chrono`,
      `derivative` and `pin-utils` are in the lock files through an optional
      or target-specific dependency that nothing we build compiles, `paste`
@@ -299,7 +299,10 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
   the advisory, move the pinned version (`cargo update -p <crate>`), or
   accept it in that directory's `.cargo/audit.toml` with the reason and the
   date, and in its `osv-scanner.toml` the same, which the Scorecard's check
-  reads (#737); the two files say the same things.
+  reads (#737); the two files say the same things. An accepted advisory is
+  silent from then on, so once a week CI also runs
+  `scripts/accepted-advisories.sh`: it fails, naming the entry, where a
+  version within reach has the fix.
 - The examples' and tools' packages: `osv-scanner scan source -r .`, which
   reads the `osv-scanner.toml` next to each lock file and says what it
   filtered and why. An advisory with no fix in the ranges a package accepts
