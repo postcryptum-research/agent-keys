@@ -123,7 +123,7 @@ impl Session {
     }
 
     /// Whether `policy.allow` has this function of this contract.
-    fn allows(&self, target: Address, function: [u8; 4]) -> bool {
+    pub(crate) fn allows(&self, target: Address, function: [u8; 4]) -> bool {
         let named = |selector: &str| hex::decode(selector.trim_start_matches("0x")).is_ok_and(|s| s == function);
         self.cfg.policy.allow.iter().any(|a| a.target == target && named(&a.selector))
     }
@@ -200,20 +200,29 @@ impl Session {
         }))
     }
 
-    /// The escrow's token, where this mandate can pay a job in it: a token it
-    /// limits, without a payee list, that the agent may approve.
-    async fn job_token(&self, v: &VenueEntry) -> Result<Address> {
+    /// The token a venue of jobs or of channels is paid in, where this mandate
+    /// can pay in it: a token it limits, without a payee list.
+    pub(crate) async fn token_paid_in(&self, v: &VenueEntry) -> Result<Address> {
+        // the channels' decoder answers the same `token()`
         let token = IJobEscrowDecoder::new(v.decoder, self.provider.clone())
             .token()
             .call()
             .await
             .with_context(|| format!("reading token() of the venue decoder {}", v.decoder))?;
+        let what = if v.kind == VenueKind::Jobs { "jobs" } else { "channels" };
         let Some(entry) = self.cfg.policy.tokens.iter().find(|t| t.token == token) else {
-            bail!("jobs at this escrow are paid in {token}, and the mandate sets no limit for it (`policy.tokens`), so it can fund none: the owner adds it and rotates");
+            bail!("{what} at this escrow are paid in {token}, and the mandate sets no limit for it (`policy.tokens`), so it can fund none: the owner adds it and rotates");
         };
         if matches!(entry.payees, Some(Payees::Only(_))) {
-            bail!("jobs at this escrow are paid in {token}, which this mandate pays to a list alone (`payees`), and a venue takes no such token: the owner gives jobs a permission of their own, with \"payees\": \"none\"");
+            bail!("{what} at this escrow are paid in {token}, which this mandate pays to a list alone (`payees`), and a venue takes no such token: the owner gives {what} a permission of their own, with \"payees\": \"none\"");
         }
+        Ok(token)
+    }
+
+    /// The escrow's token, where this mandate can pay a job in it
+    /// ([`Session::token_paid_in`]) and the agent may approve it.
+    pub(crate) async fn job_token(&self, v: &VenueEntry) -> Result<Address> {
+        let token = self.token_paid_in(v).await?;
         if !self.allows(token, APPROVE) {
             bail!("a job is funded through an allowance the agent gives for one operation, and `policy.allow` has no entry {{\"target\": \"{token}\", \"selector\": \"0x{}\"}}: the owner adds it and rotates", hex::encode(APPROVE));
         }

@@ -143,19 +143,7 @@ impl State {
 
     /// Written whole beside the file and put in its place, so that a run cut short leaves the last state.
     fn save(&self) -> Result<()> {
-        use std::io::Write;
-        let fresh = self.path.with_extension("new");
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let written = (|| -> std::io::Result<()> {
-            let mut file = options.open(&fresh)?;
-            file.write_all(&serde_json::to_vec_pretty(&self.book)?)?;
-            file.sync_all()?;
-            std::fs::rename(&fresh, &self.path)
-        })();
-        written.with_context(|| format!("writing the channels' state {}", self.path.display()))
+        crate::agent::put_in_place(&self.path, &serde_json::to_vec_pretty(&self.book)?, None).context("the channels' state")
     }
 
     fn channel(&mut self, id: B256) -> Result<&mut Channel> {
