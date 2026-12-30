@@ -2611,11 +2611,35 @@ scripts/erc8004-fixture.py <RPC URL>     # the fixture against a chain; --write 
 **What it does not cover.** No registration and no binding was made on a
 real network: both are the owner's steps. The agent's id is taken from the
 registry's event for this account, and a transaction with several
-registrations, as a bundler's bundle can be, is not among the tests. The
-owner app's review of the registry's calls was not run. The commands were
+registrations, as a bundler's bundle can be, is not among the tests. An
+owner's key on a phone is refused for these calls, so the owner app's review
+of them is not among the tests either. The commands were
 not fuzzed: their inputs are the owner's own command line, and the one
 thing read from outside, the registry's answers, is compared field by field
 in the tests above.
+
+**A step that succeeded is not reported as failed (#783).** An RPC is often many
+machines behind one address, and the one asked next may be a block behind the one that
+had the transaction. In `the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_mandate`,
+`the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof` and
+`jobs_paid_through_an_escrow_under_a_mandate` a node stands a block behind once an
+operation is in: the first request of each kind after that is answered as of the block
+before. The registration, the feedback and the job are named all the same, and where the
+node never catches up the error says what was done and in which transaction. The same
+tests hold a file that is there already, a registry whose code this build has not read,
+the policy an account's permission is really installed with, a nonce that was used and a
+job too short to land; unit tests hold JSON that gives a name twice.
+
+Each rule was broken once, alone, on 2026-12-30 (UTC), and a test failed each time, 30
+breaks [V]: a receipt, or a view at the operation's block, is asked for once; the owner,
+the wallet, the URI or the feedback is read at the latest block; an error after the
+registration does not name it; a registration or a new URI waits for a phone; an unread
+registry is said only after the operation, or a read one twice; the file names the
+deployments' policy or an id in another form; a feedback's file is written over; a payment
+not found is said to be further back alone; a name given twice is taken, in each of the
+four places a file is read, in an inner object or in a list; a used nonce is said to be a
+job not opened; a job ends too soon to land, or the shortest that lands is refused; and a
+policy from before refunds is not said to be one.
 
 ### Feedback in the ERC-8004 reputation registry (#672)
 

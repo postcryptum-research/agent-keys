@@ -123,7 +123,8 @@ Of an automated review of everything since `v0.1.0-pre.5`:
 - `identity register` could end in an error after the account was registered, with
   no agent named, and a second try registers a second agent (#783). What the
   registry holds is read at the registration's own block, asked again where a node
-  has not seen it, and an error after that says what was done; `identity uri`,
+  has not seen it, as is the receipt of every transaction the CLI sends, and an error
+  after that says what was done; `identity uri`,
   `identity feedback` and `job open` read the same way, and `job open` with a used
   `--nonce` no longer says that no job was opened. `identity feedback --out` writes
   over no file; `identity file` names the policy that holds the permission; JSON

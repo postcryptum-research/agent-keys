@@ -1771,7 +1771,7 @@ impl Session {
     pub async fn paymaster_deposit(&self, amount: U256) -> Result<B256> {
         self.require_gas_wallet("paymaster deposit")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        done("paymaster deposit", &paymaster.deposit().value(amount).send().await?.get_receipt().await?)
+        done("paymaster deposit", &self.mined(paymaster.deposit().value(amount).send().await?).await?)
     }
 
     /// List (or delist) this account for sponsorship. Only the paymaster's
@@ -1779,7 +1779,7 @@ impl Session {
     pub async fn sponsor(&self, budget: u128, max_per_op: u128) -> Result<B256> {
         self.require_gas_wallet("paymaster sponsor")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        done("paymaster sponsor", &paymaster.setSponsored(self.account, budget, max_per_op).send().await?.get_receipt().await?)
+        done("paymaster sponsor", &self.mined(paymaster.setSponsored(self.account, budget, max_per_op).send().await?).await?)
     }
 
     /// Stake the paymaster in the EntryPoint so public bundlers relay its
@@ -1787,7 +1787,7 @@ impl Session {
     pub async fn paymaster_stake(&self, amount: U256, unstake_delay_sec: u32) -> Result<B256> {
         self.require_gas_wallet("paymaster stake")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        done("paymaster stake", &paymaster.addStake(unstake_delay_sec).value(amount).send().await?.get_receipt().await?)
+        done("paymaster stake", &self.mined(paymaster.addStake(unstake_delay_sec).value(amount).send().await?).await?)
     }
 
     pub async fn counter(&self) -> Result<U256> {
@@ -1884,7 +1884,7 @@ impl Session {
         if simulated != self.account {
             bail!("the account-creation simulation returned {simulated}, expected {}", self.account);
         }
-        let created = done("account create", &create.send().await?.get_receipt().await?)?;
+        let created = done("account create", &self.mined(create.send().await?).await?)?;
         for owed in self.creation_allowances().await? {
             eprintln!("allowances:     {owed}");
         }
@@ -1916,7 +1916,7 @@ impl Session {
             }
         }
         let tx = TransactionRequest::default().with_to(self.account).with_value(amount);
-        done("account fund", &self.provider.send_transaction(tx).await?.get_receipt().await?)
+        done("account fund", &self.mined(self.provider.send_transaction(tx).await?).await?)
     }
 
     /// Build, sign in hardware, and submit one `execute(single)` operation.
@@ -5124,7 +5124,7 @@ impl Session {
                 return Err(if answered { failed } else { failed.context(MayBeIncluded { user_op_hash, nonce }) });
             }
         };
-        let receipt = pending.get_receipt().await.context(MayBeIncluded { user_op_hash, nonce })?;
+        let receipt = self.mined(pending).await.context(MayBeIncluded { user_op_hash, nonce })?;
         if !receipt.status() {
             bail!("handleOps transaction {} reverted", receipt.transaction_hash);
         }
@@ -5243,7 +5243,22 @@ impl Session {
         ask_again(|| self.provider.get_transaction_receipt(tx), |r| matches!(r, Ok(Some(_))), ASK_AGAIN, ASK_EVERY)
             .await
             .with_context(|| format!("reading the chain's receipt of tx {tx}"))?
-            .with_context(|| format!("the operation is said to be in tx {tx}, and the chain's node has no receipt of that transaction"))
+            .with_context(|| format!("tx {tx} is said to be in a block, and the chain's node has no receipt of it"))
+    }
+
+    /// The receipt of a transaction this wallet sent, once it is in a block.
+    /// Where one node has it and the next has not seen that block, alloy ends
+    /// with an empty answer; the receipt is then asked for again (#783).
+    pub(crate) async fn mined(
+        &self,
+        pending: alloy::providers::PendingTransactionBuilder<alloy::network::Ethereum>,
+    ) -> Result<alloy::rpc::types::TransactionReceipt> {
+        use alloy::providers::PendingTransactionError::TransportError;
+        let tx = *pending.tx_hash();
+        match pending.get_receipt().await {
+            Err(TransportError(alloy::transports::RpcError::NullResp)) => self.receipt_of(tx).await,
+            receipt => Ok(receipt?),
+        }
     }
 
     /// How the operation ended in `tx`, by the chain's own receipt of it.
