@@ -3839,7 +3839,7 @@ A payment channel is money the account has put into an escrow, out of which a se
 | `check_config` | of a list of two, `checkConfig` takes exactly a config with a life, a delay from 15 minutes to 30 days, and receivers that are neither zero nor the same |
 | `check_config_length` | it takes a list of one and of 16 receivers and refuses one of none or 17, and it looks at the last of 16 too; the receivers are known words here, the life and the delay any |
 
-RUNS
+**What the runs took** [V 2026-12-30]. Kontrol 1.0.255 with two workers on 24 cores, after a build of 2 min 10 s each: the eight of the vouchers in 37 min 23 s, the longest `check_voucher`, 34 min; the nine of the deposits in 127 min 45 s, the longest `check_deposit`, 81 min, then `check_voucher_form`, 54 min. Halmos 0.3.3 passes the seventeen, no loop cut at the bound, and fails the proof named for each of the 52 breaks with a counterexample it calls valid.
 
 The account, the policy, the decoder, the escrow and the token are stand-ins, and each answers one question: the one about this account, this permission, this decoder, this channel. To every other it says what the real one says of what it does not know. So a contract that asked about the wrong account would fail its proof, and not only one that misread the answer. A refusal has to be an answer: a prover passes over a path that reverts, and before the harness asserted that none does, two of the breaks went by unnoticed.
 
@@ -3876,6 +3876,10 @@ The account, the policy, the decoder, the escrow and the token are stand-ins, an
 | `channel-used-deposit`, `channel-call-untouched`: a deposit brought in and said to be untouched, or a call | `check_untouched` |
 | `channel-config-no-life`, `channel-config-short-delay`, `channel-config-long-delay`, `channel-config-receiver-zero`, `channel-config-receiver-twice` | `check_config` |
 | `channel-config-no-receiver`, `channel-config-many-receivers` | `check_config_length` |
+
+**A third theorem for Kontrol**, for the deposits' harness alone: `WORD-DECREASE` of `contracts/test/P256Lemmas.k`. A word less a constant that is no larger than it is the difference of the two, and a number of so many bytes less something not negative stays below the number's own bound. Kontrol has no rule for either. A deposit can be taken from the owner's life before its end until the second before it, and the decoder answers both times in 48 bits. Without the rules, "this time does not fit 48 bits" stays open beside an end that does fit: `check_deposit` fails at the later time, and with the first rule alone at the earlier one, on paths no execution takes [V 2026-12-30].
+
+The harness follows the compiled code in two places for the same reason. It asks for a word's width by cutting the word and comparing, as the decoder does. And it takes the digest over the end cut to 48 bits as well as over the whole word: the decoder's code hashes the one or the other by the branch it took, and where a deposit passes they are one number.
 
 **What they do not prove.**
 - **The real neighbours.** That `AgentPolicy` answers so of what it charged, and Kernel of what is installed, that the escrow pays what a voucher says and the token takes what an authorization says: `contracts/test/X402Channel.t.sol` runs the real policy and Kernel, and its deployed-code test the escrow's own code from Base Sepolia.

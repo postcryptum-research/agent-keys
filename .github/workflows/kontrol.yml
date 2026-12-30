@@ -247,7 +247,11 @@ jobs:
   # of their own with the assumption. Their breaks are among those below.
   modules:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # The channel decoder's nine proofs are the longest: about 130 min with two
+    # workers on 24 cores, and a hosted runner took 1.7 times as long as that
+    # machine for the gas sponsor's (29 min, run 52671282610). A timeout fails
+    # the job, never passes it.
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
