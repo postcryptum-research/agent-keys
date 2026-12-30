@@ -1292,7 +1292,7 @@ on the code of Kernel deployed there.
 | `test_channel_whatTheSignatureSays`, `..._noVoucherIsGoodOnEveryChain` | each field of the signature changed; a hash that is no voucher; another escrow; every shorter form; Kernel's form for every chain, with the key's own signature of it |
 | `test_channel_aRevokeStopsVouchersAndTheOwnerWithdraws`, `..._aPauseStopsVouchersAlreadyGiven`, `..._aVoucherLivesInTheMandatesWindow`, `..._anInvalidatedPermissionVouchesForNothing`, `..._aPermissionOfAnotherSignerOrPolicy`, `..._theDecodersCodeIsPinned` | what ends a voucher already given |
 | `test_channel_theAgentWithdraws`, `..._theSellerRefunds`, `..._theRecordOfADepositIsNotGivenBack`, `..._aDepositNeverBroughtIn`, `..._depositsOfTwoPeriods` | what comes back, and that no charge does before the period turns |
-| `test_vouchers_*` (3) | the module lets no operation through, the owner takes it out, and what its constructor refuses |
+| `test_vouchers_*` (4) | the module lets no operation through, and as root none of the owner's; the owner takes it out, and what its constructor refuses |
 
 ```sh
 cd contracts
@@ -2035,7 +2035,7 @@ shows what that document says, and these rules hold what it shows
   number for the laptop and both apps): a longer one is refused where it is
   built, before a review or a QR code.
 
-The tests are `mobile/owner-core/tests/app_data.rs` (15, with the hashes
+The tests are `mobile/owner-core/tests/app_data.rs` (16, with the hashes
 CoW's library gives five documents and the one CoW's order book on Sepolia
 returned a sixth for), three unit tests in `agent-signer/src/agent.rs`, and
 three local-chain tests: two of `order app-data`, one of them against a
@@ -2109,6 +2109,48 @@ on 2026-12-27 (UTC), and a test failed each time [V]:
 | the laptop's cap on a request is another number than the apps' | core, local chain |
 
 The reader also has a fuzz target, `app_data`, in the table below.
+
+### What the owner is shown before a signature (#774)
+
+Five rules of the phone's review, each against a laptop that is no longer the
+owner's:
+
+- **Control goes to what can hold it.** A handover of the root to a contract the
+  build knows and that checks no owner's key is refused. The validator of
+  vouchers refuses every operation, so with it as root the owner acts no more and
+  the agent goes on (`test_vouchers_asRootTheOwnerActsNoMore`, on Kernel).
+- **The signing domain decides which token is paid.** A token the build does not
+  know is refused under the domain of one it does. A domain it cannot place is in
+  bold and warned of.
+- **A name from a document is not the build's.** It stands in quotes, marked as
+  unverified, at most 32 characters.
+- **The owner's withdrawal from a payment channel is read,** for a channel of
+  this account's, at the escrow of a venue the build knows.
+- **What becomes of a charge that is not given back** is said of a budget and of
+  a total.
+
+The tests are in `mobile/owner-core/tests/`: `channels.rs`, `signing_domain.rs`,
+`app_data.rs`, `jobs.rs`. Each failed on
+`a5433a53633301d895e3edf2c6bc4a1cc1d304b8`. Each rule was then broken once,
+alone, on 2026-12-30 (UTC), and a test failed each time [V]:
+
+| The rule, broken | The tests that failed |
+|---|---|
+| a known contract that checks no key is taken as root | `control_is_not_handed_to_a_module_that_holds_no_key` |
+| a recovery validator is refused as root | the same |
+| a contract the build does not know is refused as root, not shown in bold | the same |
+| an unknown token under a known token's domain is shown | `an_unknown_token_under_another_tokens_domain_is_refused_with_that_tokens_name` |
+| only the first known token's domain is compared | the same |
+| a domain the build cannot place is not in bold | `a_domain_the_build_cannot_place_is_a_warning` |
+| such a domain is not warned of | the same |
+| a document's name stands without quotes | `a_documents_names_are_never_the_builds_own`, `the_document_behind_the_hash_is_shown_with_its_fee` |
+| a document's name is not marked as unverified | `a_documents_names_are_never_the_builds_own` |
+| a document's name is shown whatever its length | the same |
+| a withdrawal from another account's channel is shown | `the_owner_takes_back_what_is_in_a_channel` |
+| a withdrawal that sends value is shown | the same |
+| a withdrawal with bytes beside its own is shown | the same |
+| the two calls are read at any address | the same |
+| the owner is not told what the seller may still claim | the same |
 
 ### A mandate read from the chain without its config (#671)
 

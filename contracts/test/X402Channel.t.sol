@@ -28,7 +28,7 @@ import {
     VALIDATION_MODE_DEFAULT,
     VALIDATION_TYPE_VALIDATOR
 } from "kernel/src/types/Constants.sol";
-import {IValidator} from "kernel/src/interfaces/IERC7579Modules.sol";
+import {IHook, IValidator} from "kernel/src/interfaces/IERC7579Modules.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
 import {deployed} from "./Deployed.sol";
@@ -1383,6 +1383,24 @@ contract X402ChannelTradingTest is TradingTest {
         assertFalse(_good(c, 1e6));
         _registerUnder(TRD_ID, _deposit(c, 10e6));
         assertEq(_usdSpent(), 70e6, "the agent's permission works as before");
+    }
+
+    /// With it as root the owner acts no more, the revocation included, and the agent goes on: the owner's
+    /// phone signs no such handover (#774).
+    function test_vouchers_asRootTheOwnerActsNoMore() public {
+        _withChannels();
+        bytes memory out = abi.encodeCall(Kernel.uninstallValidation, (_validatorId(), "", ""));
+        _send(
+            _rootOp(
+                _singleCall(
+                    acct, 0, abi.encodeCall(Kernel.changeRootValidator, (_validatorId(), IHook(address(1)), "", ""))
+                )
+            )
+        );
+        _expectRefused(_rootOp(_singleCall(acct, 0, out)));
+        assertTrue(vouchers.isInitialized(acct));
+        _registerUnder(TRD_ID, _deposit(_channel(1), 10e6));
+        assertEq(_usdSpent(), 10e6);
     }
 
     function test_vouchers_whatItIsBuiltOn() public {

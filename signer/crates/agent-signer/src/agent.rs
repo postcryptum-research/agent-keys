@@ -685,15 +685,11 @@ impl VenueEntry {
             Some(document) => match read(document) {
                 Err(why) => format!("appData {pinned}: this build does not read its document: {why}. As written: {}", as_written(document)),
                 Ok(read) => {
-                    let application = match (&read.app_code, &read.environment) {
-                        (Some(code), Some(environment)) => format!("{code} ({environment})"),
-                        (Some(code), None) => code.clone(),
-                        (None, _) => "not named".to_string(),
-                    };
                     let before = read.pre_hooks.iter().map(|hook| format!("before an order, {}", hook.text()));
                     let after = read.post_hooks.iter().map(|hook| format!("after an order, {}", hook.text()));
                     format!(
-                        "appData {pinned}: application {application}; partner fee: {}; calls around an order: {}",
+                        "appData {pinned}: application {}; partner fee: {}; calls around an order: {}",
+                        read.application(),
                         or_none(read.partner_fees.iter().map(|fee| fee.text()).collect()),
                         or_none(before.chain(after).collect())
                     )
