@@ -103,6 +103,23 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   as the HTTP client prints the URL too (#780). In `0.1.0-pre.5` a line break at
   the end of the variable was enough for the key to stay readable in the answer
   of a tool of the MCP server.
+- `x402 fetch` and `pay_x402`: a seller's answer no longer has a payment booked
+  for a request the server did not price (#781). A URL with a user or a password
+  is refused, and a POST that a redirect would make a GET of is not sent on. More
+  than 64 options or signed offers are refused, where comparing them could stall
+  the client for minutes; of two signed offers of one option the one in force
+  counts; and a server's text cannot end a line of the output or turn its
+  writing around.
+- `x402 reclaim` returns to the budget what it can find where a node does not
+  serve a failed operation or refuses the search for them, and says what it did
+  not look at, in the MCP server's result too; `x402 payments` lists the payments
+  of a token that does not answer, and those of a permission that was removed
+  (#781). In the record of payments a line that was not written whole no longer
+  spoils the next one, and a payment that failed keeps its id, its status and
+  its settlement.
+- A config whose mandate can no longer be installed, and which names no
+  `account`, finds the account it made: the mandate can be read and revoked with
+  it (#781).
 
 ### Changed
 

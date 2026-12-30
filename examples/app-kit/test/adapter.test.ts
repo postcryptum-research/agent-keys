@@ -410,6 +410,15 @@ describe("the strategy", () => {
     assert.ok(started().every((run) => !run.includes("--nonce")));
   });
 
+  it("declines what the CLI refuses for the native budget before the key signs, and not after it signed once", () => {
+    // the CLI's words, as `an_operation_the_native_budget_does_not_cover_is_refused_with_its_figures` gets them on a
+    // local chain (signer/crates/agent-signer/tests/anvil_cli.rs)
+    const budget = "Error: the mandate's native budget does not cover this operation, and nothing is signed. Its gas can cost 12 wei, 6 gas at the 2 wei per gas it offers\n";
+    assert.equal(refusedForGood(`nonce:          0x7\n${budget}`, false), true);
+    // the bundler took the first signature and wanted a higher price, which the budget does not cover: it holds the first
+    assert.equal(refusedForGood(`${signedAndSent("0x7", "").replace(/delivery:.*\n/, "")}bundler wants maxPriorityFeePerGas ≥ 2 wei: repricing and signing once more\n${budget}`, false), false);
+  });
+
   it("does not decline a bundler's refusal of the signed operation: the bundler holds it, and the retry reuses the nonce", async () => {
     const s = strategy();
     const p = payload([{ to: MESSENGER, data: burn() }]);

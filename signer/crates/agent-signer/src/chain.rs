@@ -366,11 +366,6 @@ pub(crate) enum EntryKey {
     IdTotal(Address, U256),
 }
 
-/// What reads an account's installs from a chain: a provider, the account
-/// and the chain's EntryPoint. No config and no deployments file, so that
-/// `permission read` (#671) reads another account's mandate the way
-/// `permission show --installed` reads this one's; a [`Session`] has one for
-/// its own account ([`Session::reader`]).
 /// The closing note of a list of an install's entries: what it rests on
 /// that the install read is the permission's last.
 pub(crate) fn install_note(from_block: Option<u64>, (start, end): (u64, u64)) -> String {
@@ -402,6 +397,11 @@ pub(crate) async fn pause_line(provider: &DynProvider, policy: Address, account:
     Ok(Some(format!("PAUSE module          {module}: the policy refuses its calls until the pause is lifted{by}")))
 }
 
+/// What reads an account's installs from a chain: a provider, the account
+/// and the chain's EntryPoint. No config and no deployments file, so that
+/// `permission read` (#671) reads another account's mandate the way
+/// `permission show --installed` reads this one's; a [`Session`] has one for
+/// its own account ([`Session::reader`]).
 pub(crate) struct Reader {
     pub provider: DynProvider,
     pub chain_id: u64,
@@ -1550,12 +1550,16 @@ impl Session {
                 let Some(init_data) = &init_data else {
                     bail!("the config neither pins `account` nor gives `ownerPublicKey`: cannot derive the account");
                 };
-                // the account's address follows from its first mandate
-                if let Some(why) = &install_refusal {
-                    bail!("{why}");
-                }
                 let factory = IKernelFactory::new(dep.kernel_factory, provider.clone());
-                (factory.getAddress(init_data.clone(), cfg.salt()?).call().await?, false)
+                let account = factory.getAddress(init_data.clone(), cfg.salt()?).call().await?;
+                // The account's address follows from its first mandate: one that cannot be installed
+                // creates no account. One that is there was created with it, and is read and revoked
+                if let Some(why) = &install_refusal {
+                    if provider.get_code_at(account).await?.is_empty() {
+                        bail!("{why}");
+                    }
+                }
+                (account, false)
             }
         };
 
@@ -3791,7 +3795,7 @@ impl Session {
     }
 
     /// The policy a permission of this account is installed with, if it is.
-    async fn policy_if_installed(&self, perm: PermissionId) -> Result<Option<Address>> {
+    pub(crate) async fn policy_if_installed(&self, perm: PermissionId) -> Result<Option<Address>> {
         let pc = IKernel::new(self.account, self.provider.clone()).permissionConfig(perm).call().await?;
         Ok(pc.policyData.first().filter(|d| d.len() >= 22).map(|d| Address::from_slice(&d[2..22])))
     }
@@ -4315,8 +4319,12 @@ impl Session {
             .try_fold(U256::ZERO, |sum, call| sum.checked_add(call.1))
             .context("the value the operation's calls send is past 2^256")?;
         let charged = cost.checked_add(sent).context("what the operation is charged is past 2^256")?;
-        let policy = self.mandates_policy().await?;
-        let id32 = B256::right_padding_from(self.cfg.permission_id()?.as_slice());
+        let id = self.cfg.permission_id()?;
+        // without the mandate there is no budget to speak of, and a rotation has nothing to replace
+        let Some(policy) = self.policy_if_installed(id).await? else {
+            bail!("the permission {id} is not installed on the account {}, and nothing is signed: the owner installs it with `permission add`", self.account);
+        };
+        let id32 = B256::right_padding_from(id.as_slice());
         // configs(account, id): validUntil, epoch, maxValuePerOp, budget, spent[, validAfter]
         let raw = self.provider.call(self.configs_request(policy, id32)).await?;
         let word = |i: usize| raw.chunks_exact(32).nth(i).map(U256::from_be_slice).unwrap_or_default();
@@ -4925,7 +4933,8 @@ impl Session {
         // The reason, before the agent's key signs what the policy would refuse without one (#615).
         // An account not yet created has nothing spent and no count to read: its first operation
         // is the policy's to judge
-        if deployed && sign_as == SignAs::Agent && op.paymasterAndData.is_empty() {
+        let budget_judged = deployed && sign_as == SignAs::Agent && op.paymasterAndData.is_empty();
+        if budget_judged {
             self.native_budget_covers(&op, period).await?;
         }
         let mut user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
@@ -4963,6 +4972,15 @@ impl Session {
                     // prices): lift both fees to it and sign once more. The
                     // one case that costs a second touch, and it says so.
                     Some(floor) => {
+                        // what ends here ends after one signature, which the bundler holds
+                        let held = || {
+                            format!(
+                                "the bundler refused operation {user_op_hash} for its price, and it is not signed again at a higher one. The \
+                                 bundler was given the signed operation all the same: one that does not keep its word could still deliver it \
+                                 while EntryPoint nonce {nonce:#x} is unused. A retry passes `--nonce {nonce:#x}` (op send, op batch, order \
+                                 call), so that the two cannot both run"
+                            )
+                        };
                         // the bundler's word sets a field the agent signs: held to the
                         // same bound as any fee it names (#305)
                         let floor = crate::bundler::bounded_fee(
@@ -4970,7 +4988,8 @@ impl Session {
                             U256::from(floor),
                             node_max_fee,
                             fee_floor,
-                        )?;
+                        )
+                        .with_context(held)?;
                         let (priority, max_fee) = crate::bundler::split_gas(op.gasFees);
                         let bump = floor.saturating_sub(priority);
                         let max_fee = crate::bundler::bounded_fee(
@@ -4978,13 +4997,15 @@ impl Session {
                             U256::from(max_fee.saturating_add(bump)),
                             node_max_fee,
                             fee_floor,
-                        )?;
+                        )
+                        .with_context(held)?;
                         if let Some(ceiling) = ceiling.filter(|c| max_fee > *c) {
-                            bail!(
+                            return Err(anyhow!(
                                 "the bundler wants {max_fee} wei per gas, above the mandate's ceiling of {ceiling} (#514), which the policy \
                                  holds the agent's operations to: nothing is signed. The owner raises it with a rotation to a config \
                                  whose policy.maxFeePerGas is higher"
-                            );
+                            )
+                            .context(held()));
                         }
                         op.gasFees = kernel::pack_gas(floor, max_fee);
                         if floor_lifts && !floor_said {
@@ -4993,6 +5014,10 @@ impl Session {
                         eprintln!("bundler wants maxPriorityFeePerGas ≥ {floor} wei: repricing and signing once more");
                         if signer.needs_request() {
                             eprintln!("the owner will see a second QR: the same operation with the higher fee, a new userOpHash");
+                        }
+                        // a higher price is a higher charge
+                        if budget_judged {
+                            self.native_budget_covers(&op, period).await.with_context(held)?;
                         }
                         user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
                         op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as, &beside)?, Some(user_op_hash))?;

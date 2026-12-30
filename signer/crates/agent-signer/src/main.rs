@@ -893,7 +893,8 @@ enum X402Cmd {
         /// token said, and the seller's signed offer and receipt with who
         /// signed each. The file is opened before anything is registered
         /// (created for its owner alone where it is not there): no payment
-        /// is made where its record cannot be written.
+        /// is made where the file cannot be opened. A line that cannot be
+        /// written after the payment is printed.
         #[arg(long)]
         record: Option<PathBuf>,
     },
@@ -2997,17 +2998,14 @@ async fn run() -> Result<()> {
                 // the person names the URL here: any address, the whole body, and the first request
                 // follows redirects. The paid one follows none: the payment goes where the price was asked
                 let timeout = std::time::Duration::from_secs(timeout);
-                let http = alloy::transports::http::reqwest::Client::builder()
-                    .timeout(timeout)
-                    .build()
-                    .context("building the HTTP client")?;
+                let http = request.client(timeout)?;
                 let paid = s.x402_fetch(&http, &gateway::client(timeout)?, None, &request, option, within_max(max), sponsored, record.as_deref()).await?;
                 eprintln!("status:         {}", paid.status);
                 if let Some(a) = &paid.authorization {
                     eprintln!("authorization:  nonce {} (valid before {})", a.nonce, a.valid_before);
                 }
                 if let Some(r) = &paid.settlement {
-                    eprintln!("settlement:     {r}");
+                    eprintln!("settlement:     {}", x402::json_line(r));
                 }
                 // registered and not known to be paid (#405, #417): the exit code alone does not
                 // say that the amount is booked, or what returns it. The token is what was asked.
@@ -3052,10 +3050,7 @@ async fn run() -> Result<()> {
                 let s = session(&agent).await?;
                 let max = max_amount.map(|m| m.parse::<U256>()).transpose().context("--max-amount")?;
                 // the client of `x402 fetch`'s first request: it follows redirects, so the quote is of the URL a payment would go to
-                let http = alloy::transports::http::reqwest::Client::builder()
-                    .timeout(std::time::Duration::from_secs(timeout))
-                    .build()
-                    .context("building the HTTP client")?;
+                let http = request.client(std::time::Duration::from_secs(timeout))?;
                 let quote = s.x402_quote(&http, &request, within_max(max)).await?;
                 if json {
                     println!("{}", quote.json());
@@ -3065,7 +3060,7 @@ async fn run() -> Result<()> {
             }
             X402Cmd::Reclaim { agent, from_block, sponsored } => {
                 let s = session(&agent).await?;
-                let x402::Reclaim { done, kept, blocks: (from, to), chain_time } = s.x402_reclaim(from_block, sponsored).await?;
+                let x402::Reclaim { done, kept, blocks: (from, to), chain_time, unread: _, cut_short } = s.x402_reclaim(from_block, sponsored).await?;
                 // each registration found and left, with its reason (#405)
                 for (a, why) in &kept {
                     let what = format!("{} of {} to {}, nonce {}", a.value, a.token, a.to, a.nonce);
@@ -3076,6 +3071,7 @@ async fn run() -> Result<()> {
                             a.valid_before,
                             a.valid_before.saturating_sub(U256::from(chain_time))
                         ),
+                        x402::Kept::Silent => println!("not known:      {what}: the token does not say whether it was used, and the policy returns nothing without its word"),
                     }
                 }
                 // the blocks looked at, so that 0 is not read as "nothing is booked" (issue #116)
@@ -3085,6 +3081,10 @@ async fn run() -> Result<()> {
                     String::new()
                 };
                 println!("reclaimed {} expired authorization(s), looking at blocks {from} to {to}{older}", done.len());
+                // what the events show was returned; the rest was not looked for, and a script has to see it
+                if let Some(why) = cut_short {
+                    bail!("the search for registrations of the account's failed operations did not end, and one such may still be booked: {why}");
+                }
             }
             X402Cmd::Payments { agent, from_block, json, csv, record } => {
                 let s = session(&agent).await?;
@@ -3286,7 +3286,7 @@ async fn run() -> Result<()> {
                 let s = session(&agent).await?;
                 // as for `x402 fetch`: the paid request follows no redirect
                 let timeout = std::time::Duration::from_secs(timeout);
-                let http = alloy::transports::http::reqwest::Client::builder().timeout(timeout).build().context("building the HTTP client")?;
+                let http = request.client(timeout)?;
                 let asked = channel::Paying { venue, option, max_amount, deposit, sponsored };
                 let (status, body) = s.channel_pay(&http, &gateway::client(timeout)?, &request, &asked).await?;
                 eprintln!("status:         {status}");

@@ -5657,6 +5657,401 @@ fn a_registration_whose_operation_failed(chain: &Chain, in_execution: bool) {
     }
 }
 
+/// A seller that asks `required` of every request and answers the paid one with `answer`,
+/// written as it is and the connection closed: an empty answer hangs up.
+fn x402_seller_answering(required: Value, answer: String) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/quote", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut paying = false;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                paying |= line.split_once(':').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("payment-signature"));
+            }
+            let price = format!("HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", B64.encode(required.to_string()));
+            let _ = stream.write_all(if paying { answer.as_bytes() } else { price.as_bytes() });
+        }
+    });
+    url
+}
+
+/// #781: what a seller answers cannot stall the client, have it charged for a request it
+/// did not price, or put a line of its own on the terminal; and what is known of a payment
+/// that ends badly is in its record.
+#[test]
+fn x402_an_odd_answer_charges_nothing_and_a_failed_payment_keeps_what_was_known() {
+    let chain = chain_or_skip!("x402-odd-answers");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+    let option = |amount: u64| {
+        json!({"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc, "payTo": PAYEE,
+               "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}})
+    };
+    let lists = |accepts: &[Value], offers: &[Value]| {
+        json!({"x402Version": 2, "resource": {"url": "http://seller.example/quote"}, "accepts": accepts, "extensions": {"offer-receipt": {"info": {"offers": offers}}}})
+    };
+    let sells = || x402_seller(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(true)), true, { let listed = option(10_000); move |_| vec![listed.clone()] });
+    let ends = wall_clock() + 600;
+    let signed = |until: u64| seller_signs(10, &offer_payload("http://seller.example/quote", &option(10_000), until));
+
+    // ---- a list too long to compare is refused, whatever is asked of it; one of the most there may be is read
+    for (options, offers) in [(65, 0), (1, 65)] {
+        let url = x402_seller_answering(lists(&vec![option(10_000); options], &vec![signed(ends); offers]), String::new());
+        for asked in ["fetch", "quote"] {
+            let said = chain.fails(&["x402", asked, "--agent", &cfg, &url]);
+            assert!(said.contains(&format!("lists {options} options and {offers} signed offers, and this client reads at most 64 of each")), "{said}");
+        }
+    }
+    let url = x402_seller_answering(lists(&vec![option(10_000); 64], &vec![signed(ends); 64]), String::new());
+    let said = chain.ok(&["x402", "quote", "--agent", &cfg, &url]);
+    assert!(said.contains("answered 402: 64 payment option(s)") && said.contains("would pay option 0"), "{said}");
+
+    // ---- of two signed offers of one option the current one counts, wherever it stands; an ended one
+    // alone rules the option out, unless nobody signed it
+    let quoted = |offers: &[Value]| chain.ok(&["x402", "quote", "--agent", &cfg, &x402_seller_answering(lists(&[option(10_000)], offers), String::new())]);
+    let ended = signed(wall_clock() - 3_600);
+    let mut nobodys = ended.clone();
+    nobodys["signature"] = json!("0x00");
+    for offers in [[ended.clone(), signed(ends)], [signed(ends), ended.clone()]] {
+        let said = quoted(&offers);
+        assert!(said.contains("would pay option 0") && said.contains(&format!("valid until {ends}")), "{said}");
+    }
+    let said = quoted(&[ended]);
+    assert!(said.contains("not payable: its signed offer ended at") && said.contains("no option this account can pay"), "{said}");
+    assert!(quoted(&[nobodys]).contains("would pay option 0"));
+
+    // ---- a user and a password in the URL would reach the first request and not the paid one
+    let (url, heard) = sells();
+    let named = url.replace("http://", "http://user:a-word-of-mine@");
+    for asked in ["fetch", "quote"] {
+        let said = chain.fails(&["x402", asked, "--agent", &cfg, &named]);
+        assert!(said.contains("the URL carries a user or a password") && !said.contains("a-word-of-mine"), "{said}");
+    }
+    assert!(heard.lock().unwrap().is_empty() && spent(0));
+
+    // ---- a POST that a 301, 302 or 303 would turn into a GET is not sent on: the price would be the GET's.
+    // A 307 keeps the request, and a GET goes on as before. A fragment is no redirect
+    let moves = |code: u16, to: &str| {
+        let answer = format!("HTTP/1.1 {code} Moved\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        format!("{}/order", http_stub(move |_| Some(answer.clone())))
+    };
+    for code in [301, 302, 303] {
+        let said = chain.ok(&["x402", "fetch", "--agent", &cfg, "--method", "POST", "--data", "{\"n\":1}", &moves(code, &url)]);
+        assert!(said.contains(&format!("status:         {code}")) && said.contains("not followed: a POST would go on as a GET without its body"), "{said}");
+        let said = chain.ok(&["x402", "quote", "--agent", &cfg, "--method", "POST", "--data", "{\"n\":1}", &moves(code, &url)]);
+        assert!(said.contains(&format!("answered {code}: no price is asked")), "{said}");
+    }
+    assert!(heard.lock().unwrap().is_empty() && spent(0), "{heard:?}");
+    chain.ok(&["x402", "quote", "--agent", &cfg, "--method", "POST", "--data", "{\"n\":1}", &moves(307, &url)]);
+    let said = chain.ok(&["x402", "quote", "--agent", &cfg, &moves(303, &url)]);
+    assert!(said.contains(&format!("the price was asked at {url}, where ")), "{said}");
+    let seen: Vec<_> = heard.lock().unwrap().iter().map(|a| (a.method.clone(), a.body.clone())).collect();
+    assert_eq!(seen, [("POST".to_string(), "{\"n\":1}".to_string()), ("GET".to_string(), String::new())]);
+    let said = chain.ok(&["x402", "quote", "--agent", &cfg, &format!("{url}#part")]);
+    assert!(said.contains("answered 402: 1 payment option(s)") && !said.contains("redirected"), "{said}");
+
+    // ---- a server's text ends no line of ours and turns no writing around; the lines a program reads stay JSON
+    let hostile = "no\u{2028}status:         200\u{202e}\u{9b}31m \"q\" \\ \u{7f}";
+    let mut required = lists(&[option(10_000)], &[]);
+    required["accepts"][0]["maxTimeoutSeconds"] = json!(hostile);
+    required["extensions"]["payment-identifier"] = json!({"info": {"required": false, "id": hostile}});
+    let refusal = B64.encode(json!({"x402Version": 2, "error": hostile, "accepts": []}).to_string());
+    let settlement = json!({"success": false, "errorReason": hostile});
+    let url = x402_seller_answering(
+        required.clone(),
+        format!("HTTP/1.1 402 No\r\nPAYMENT-REQUIRED: {refusal}\r\nPAYMENT-RESPONSE: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", B64.encode(settlement.to_string())),
+    );
+    let said = chain.fails(&["x402", "fetch", "--agent", &cfg, &url]);
+    let mut booked = 10_000;
+    assert!(!said.contains(['\u{2028}', '\u{202e}', '\u{9b}', '\u{7f}']), "{said:?}");
+    let line = |name: &str| said.lines().find_map(|l| l.strip_prefix(name)).unwrap_or_else(|| panic!("no {name}: {said}")).trim().to_string();
+    assert_eq!(serde_json::from_str::<Value>(&line("refused:")).unwrap(), json!(hostile));
+    assert_eq!(serde_json::from_str::<Value>(&line("settlement:")).unwrap(), settlement);
+    assert!(said.contains("the option's maxTimeoutSeconds is \"no\\u{2028}") && said.contains("came with an id of its own (\"no\\u{2028}"), "{said}");
+    assert!(spent(booked));
+
+    // ---- the record: a line that was not written whole costs itself alone, and a payment that fails has in
+    // its line what was known when it did: its id, and the status and the settlement of an answer cut short
+    let record = chain.dir.join("payments.jsonl");
+    let cut = b"{\"time\":1,\"url\":\"http://seller.example/\xd0".to_vec();
+    std::fs::write(&record, &cut).unwrap();
+    let mut required = lists(&[option(10_000)], &[]);
+    required["extensions"]["payment-identifier"] = json!({"info": {"required": false}});
+    let success = B64.encode(json!({"success": true, "transaction": "0x01"}).to_string());
+    let answers = [String::new(), format!("HTTP/1.1 200 OK\r\nPAYMENT-RESPONSE: {success}\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort")];
+    let mut urls = Vec::new();
+    for answer in answers {
+        let url = x402_seller_answering(required.clone(), answer);
+        let said = chain.fails(&["x402", "fetch", "--agent", &cfg, "--record", record.to_str().unwrap(), &url]);
+        assert!(said.contains("with the payment registered in tx"), "{said}");
+        booked += 10_000;
+        urls.push(url);
+    }
+    let kept = std::fs::read(&record).unwrap();
+    assert!(kept.starts_with(&[&cut[..], b"\n{"].concat()), "the cut line is ended first");
+    let lines: Vec<Value> = kept[cut.len() + 1..].split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for (line, url) in lines.iter().zip(&urls) {
+        assert!(line["paymentId"].as_str().is_some_and(|id| id.starts_with("pay_") && id.len() == 36), "{line}");
+        assert!(line["error"].is_string() && line["url"] == json!(url), "{line}");
+    }
+    assert_eq!((&lines[0]["status"], &lines[0]["settlement"]), (&Value::Null, &Value::Null), "nothing was answered: {}", lines[0]);
+    assert_eq!((&lines[1]["status"], &lines[1]["settlement"]["success"]), (&json!(200), &json!(true)), "{}", lines[1]);
+    let listed = chain.ok(&["x402", "payments", "--agent", &cfg, "--from-block", "0", "--record", record.to_str().unwrap()]);
+    assert!(listed.contains("1 line(s) of the record are not a payment's line") && urls.iter().all(|url| listed.contains(url.as_str())), "{listed}");
+    // a record that takes no line (a full disk): the payment is made, and both the person and the model are told
+    #[cfg(target_os = "linux")]
+    {
+        let said = chain.ok(&["x402", "fetch", "--agent", &cfg, "--record", "/dev/full", &sells().0]);
+        assert!(said.contains("/dev/full could not be written") && said.contains("paid content"), "{said}");
+        let mut mcp = Mcp::start(&chain, &cfg, None, &["--allow-private-urls", "--x402-record", "/dev/full"]);
+        mcp.init();
+        let result: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": sells().0, "max_amount": "10000"}))).unwrap();
+        assert!(result["notRecorded"].as_str().is_some_and(|why| why.starts_with("the record could not be written")), "{result}");
+        assert_eq!(result["fromServer"]["status"], 200, "{result}");
+        booked += 20_000;
+    }
+    assert!(spent(booked));
+}
+
+/// #781, under a policy that announces a registration when the operation runs: a reclaim
+/// returns what it can find and names what it could not look at, and a list names what is
+/// not known. A node that does not serve one transaction, or refuses the search for failed
+/// operations; a token that does not answer; a node behind its own logs; a permission that
+/// was removed.
+#[test]
+fn x402_a_node_or_a_token_that_does_not_answer_hides_no_payment_and_stops_no_reclaim() {
+    use payments_666::*;
+    const REVERTS_WHEN_PAID: &str = "0x3a156008575f5ffd5b00";
+    let chain = chain_or_skip!("x402-silent");
+    chain.install_the_policy_that_announces_in_execution();
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let made = chain.send_from(FACILITATOR, None, hex::decode(chain.code["usdcEventsStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let token = made["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, account: Option<String>, tokens: Value| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens,
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let tokens = json!([{"token": token, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}]);
+    let account = chain.deploy(&cfg_for("agent.json", None, tokens.clone()));
+    let cfg = cfg_for("pinned.json", Some(account.clone()), tokens);
+    chain.send_from(FACILITATOR, Some(&token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("5000000 budget (spent {n})"));
+    let register = |value: u64, valid_before: u64, nonce: u8| {
+        let call = x402AuthorizeCall {
+            token: token.parse().unwrap(),
+            from: account.parse().unwrap(),
+            to: PAYEE.parse().unwrap(),
+            value: U256::from(value),
+            validAfter: U256::ZERO,
+            validBefore: U256::from(valid_before),
+            nonce: B256::repeat_byte(nonce),
+        };
+        format!("{policy}:0:0x{}", hex::encode(call.abi_encode()))
+    };
+    let increment = format!("{counter}:0:{INCREMENT}");
+    let end = chain.now() + 600;
+
+    // one payment settled at the token, one registered, and one whose operation failed
+    let (url, _) = x402_seller(chain.url.clone(), token.clone(), Arc::new(AtomicBool::new(true)), true, {
+        let listed = json!({"scheme": "exact", "network": "eip155:31337", "amount": "50000", "asset": token, "payTo": PAYEE, "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}});
+        move |_| vec![listed.clone()]
+    });
+    chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+    chain.ok(&["op", "batch", "--agent", &cfg, "--call", &register(100_000, end, 0x01), "--call", &increment]);
+    chain.rpc("anvil_setCode", json!([counter, REVERTS_WHEN_PAID]));
+    let failed = chain.fails(&["op", "batch", "--agent", &cfg, "--call", &register(300_000, end, 0x03), "--call", &increment]);
+    let failed_tx = failed.split("was included in tx ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or_else(|| panic!("{failed}")).to_string();
+    chain.advance(700);
+    assert!(spent(450_000));
+
+    let selector = |signature: &str| hex::encode(&alloy::primitives::keccak256(signature)[..4]);
+    let asks = |request: &Value, selector: &str| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+        request["method"] == "eth_call" && data.trim_start_matches("0x").starts_with(selector)
+    };
+    let reverts = || json!({"error": {"code": 3, "message": "execution reverted", "data": "0x"}});
+    let through = |url: &str, args: &[&str]| {
+        let out = chain.output_through(url, args);
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
+    };
+    let listed = |url: &str, config: &str| -> Vec<Value> {
+        let (ok, stdout, stderr) = through(url, &["x402", "payments", "--agent", config, "--from-block", "0", "--json"]);
+        assert!(ok, "{stderr}");
+        let all: Value = serde_json::from_str(&stdout).unwrap();
+        all["payments"].as_array().unwrap().clone()
+    };
+    let states = |rows: &[Value]| -> Vec<(String, String)> { rows.iter().map(|p| (p["amount"].as_str().unwrap().to_string(), p["state"].as_str().unwrap().to_string())).collect() };
+    let row = |amount: &str, state: &str| (amount.to_string(), state.to_string());
+    let reclaim = ["x402", "reclaim", "--agent", &cfg, "--from-block", "0"];
+    let by_tool = |url: &str| -> Value {
+        let env = chain.dir.join("tool.env");
+        std::fs::write(&env, format!("RPC_URL={url}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display())).unwrap();
+        let mut mcp = Mcp::start(&chain, &cfg, Some(&env), &[]);
+        mcp.init();
+        serde_json::from_str(&mcp.ok("x402_reclaim", json!({"from_block": 0}))).unwrap()
+    };
+    let undone = |f: &dyn Fn()| {
+        let snapshot = chain.rpc("evm_snapshot", json!([]));
+        f();
+        assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+    };
+
+    // ---- a node without the failed operation's transaction: named, and the rest is returned
+    let hash = failed_tx.to_lowercase();
+    let without_it = node_with(&chain, move |request| {
+        (request["method"] == "eth_getTransactionByHash" && request["params"][0].as_str().is_some_and(|h| h.to_lowercase() == hash)).then(|| json!({"result": null}))
+    });
+    undone(&|| {
+        let (ok, stdout, stderr) = through(&without_it, &reclaim);
+        assert!(ok && stdout.contains("reclaimed 1 expired") && stderr.contains(&failed_tx), "{stdout}\n{stderr}");
+        assert!(spent(350_000));
+    });
+    undone(&|| {
+        let result = by_tool(&without_it);
+        assert_eq!((result["reclaimed"].as_array().unwrap().len(), &result["failedOperationsNotRead"], &result["searchCutShort"]), (1, &json!([failed_tx]), &Value::Null), "{result}");
+    });
+    assert_eq!(states(&listed(&without_it, &cfg)), [row("50000", "settled"), row("100000", "expired")]);
+
+    // ---- a node that refuses the search for failed operations: what the events show comes back first,
+    // and the command ends with the reason, so that a script sees that it did not look at all
+    let entry_point = chain.addr("entryPoint").to_lowercase();
+    let refuses = node_with(&chain, move |request| {
+        let of = request["params"][0]["address"].to_string().to_lowercase();
+        (request["method"] == "eth_getLogs" && of.contains(&entry_point)).then(|| json!({"error": {"code": -32000, "message": "no logs of that contract here"}}))
+    });
+    undone(&|| {
+        let (ok, stdout, stderr) = through(&refuses, &reclaim);
+        assert!(!ok && stdout.contains("reclaimed 1 expired"), "{stdout}\n{stderr}");
+        assert!(stderr.contains("the search for registrations of the account's failed operations did not end") && stderr.contains("no logs of that contract here"), "{stderr}");
+        assert!(spent(350_000));
+    });
+    undone(&|| {
+        let result = by_tool(&refuses);
+        assert_eq!((result["reclaimed"].as_array().unwrap().len(), &result["failedOperationsNotRead"]), (1, &json!([])), "{result}");
+        assert!(result["searchCutShort"].as_str().is_some_and(|why| why.contains("no logs of that contract here")), "{result}");
+    });
+
+    // ---- a token that does not say whether a payment was used: the list keeps the payments and says
+    // so, and a reclaim passes them over, since the policy asks the token the same
+    let used = selector("authorizationState(address,bytes32)");
+    let silent = node_with(&chain, { let used = used.clone(); move |request| asks(request, &used).then(reverts) });
+    let rows = listed(&silent, &cfg);
+    assert_eq!(states(&rows), [row("50000", "expired"), row("100000", "expired"), row("300000", "expired")]);
+    assert!(rows.iter().all(|p| p["note"].as_str().is_some_and(|n| n.contains("the token does not say whether it was used"))), "{rows:?}");
+    let (ok, stdout, stderr) = through(&silent, &reclaim);
+    assert!(ok && stdout.contains("reclaimed 0 expired") && stdout.matches("not known:      ").count() == 3, "{stdout}\n{stderr}");
+    assert!(by_tool(&silent)["left"].as_array().unwrap().iter().all(|p| p["why"] == "the token does not say whether it was used"));
+    // a node that fails is no silent token: the command ends, and names the token it asked
+    let failing = node_with(&chain, { let used = used.clone(); move |request| asks(request, &used).then(|| json!({"error": {"code": -32000, "message": "busy"}})) });
+    for args in [&["x402", "payments", "--agent", &cfg, "--from-block", "0"][..], &reclaim[..]] {
+        let (ok, stdout, stderr) = through(&failing, args);
+        assert!(!ok && stderr.to_lowercase().contains(&format!("asking the token {}", token.to_lowercase())), "{stdout}\n{stderr}");
+    }
+    // a node behind its own logs: it has the token's event of a payment, and says for a while that it was not used
+    let answers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let behind = node_with(&chain, { let (used, answers) = (used.clone(), answers.clone()); move |request| {
+        (asks(request, &used) && answers.fetch_add(1, Ordering::SeqCst) == 0).then(|| json!({"result": format!("0x{:064x}", 0)}))
+    }});
+    let rows = listed(&behind, &cfg);
+    assert_eq!((states(&rows), answers.load(Ordering::SeqCst)), (vec![row("50000", "settled"), row("100000", "expired"), row("300000", "expired")], 4), "asked once more");
+
+    // ---- a token the config no longer names, which gives no signing domain: listed, and the gap is said
+    let bare = cfg_for("bare.json", Some(account.clone()), Value::Null);
+    let domainless = node_with(&chain, { let domain = selector("DOMAIN_SEPARATOR()"); move |request| asks(request, &domain).then(reverts) });
+    let rows = listed(&domainless, &bare);
+    assert_eq!(states(&rows), [row("50000", "settled"), row("100000", "expired"), row("300000", "expired")]);
+    assert!(rows[1]["note"].as_str().is_some_and(|n| n.contains("the token does not give its signing domain")), "{rows:?}");
+
+    // ---- the permission removed: its payments are listed as before, and an operation of the agent's is
+    // refused for what is wrong, with no rotation named that has nothing to replace
+    let before = listed(&chain.url, &cfg);
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x74657331"]);
+    assert_eq!(listed(&chain.url, &cfg), before);
+    let said = chain.fails(&["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    assert!(said.contains("the permission 0x74657331 is not installed on the account") && said.contains("nothing is signed") && !said.contains("permission rotate"), "{said}");
+}
+
+/// #781: a config whose mandate can no longer be installed, and that names no account, still
+/// finds the account it made: it is read, and the mandate removed. Before the account is
+/// there such a config makes none.
+#[test]
+fn a_config_that_can_no_longer_be_installed_finds_the_account_it_made() {
+    let chain = chain_or_skip!("unpinned");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["policy"]["total"] = v["policy"]["budget"].clone();
+    v["policy"]["period"] = json!(86_400);
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    // the policy as if it predated totals, which it would refuse at install
+    let total = hex::encode(&alloy::primitives::keccak256("total(address,bytes32)")[..4]);
+    let earlier = node_with(&chain, move |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+        (request["method"] == "eth_call" && data.starts_with(&total)).then(|| json!({"error": {"code": 3, "message": "execution reverted", "data": "0x"}}))
+    });
+    let through = |args: &[&str]| {
+        let out = chain.output_through(&earlier, args);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let (ok, said) = through(&["account", "status", "--agent", &cfg]);
+    assert!(!ok && said.contains("does not answer `total`"), "{said}");
+    let account = chain.deploy(&cfg);
+    for args in [&["account", "status", "--agent", &cfg][..], &["permission", "show", "--agent", &cfg][..]] {
+        let (ok, said) = through(args);
+        assert!(ok && said.to_lowercase().contains(&account.to_lowercase()), "{said}");
+    }
+    // a rotation asks for the account in the config, and is refused for the policy as before
+    v["account"] = json!(account);
+    let pinned = chain.dir.join("pinned.json");
+    std::fs::write(&pinned, v.to_string()).unwrap();
+    let (ok, said) = through(&["permission", "rotate", "--agent", pinned.to_str().unwrap(), "--old-id", "0x74657331"]);
+    assert!(!ok && said.contains("does not answer `total`"), "{said}");
+    let (ok, said) = through(&["permission", "revoke", "--agent", &cfg, "--id", "0x74657331"]);
+    assert!(ok, "{said}");
+    let gone = chain.fails(&["demo", "--agent", &cfg]);
+    assert!(gone.contains("is not installed on the account"), "{gone}");
+}
+
 /// A node in front of the chain that answers `eth_getLogs` with each log of the EntryPoint's
 /// `UserOperationEvent` as `alter` leaves it, and everything else as the chain does.
 fn altering_operation_events(chain: &Chain, alter: impl Fn(&mut Value) + Send + 'static) -> String {
@@ -5802,7 +6197,7 @@ fn x402_a_failed_operation_is_read_as_it_was_handed_over_and_said_when_it_is_not
     assert!(not_read.len() == 1 && not_read[0].as_str().unwrap().eq_ignore_ascii_case(&tx_through), "{all}");
     let said = format!(
         "1 operation(s) of the account that failed in execution could not be read from a call of the EntryPoint (`handleOps`, `handleAggregatedOps`), \
-         or their calldata is not an `execute` this reads: a registration one of them made is booked and not found here. Their transactions: {tx_through}"
+         or their calldata is not an `execute` this reads, or the node does not serve their transaction: a registration one of them made is booked and not found here. Their transactions: {tx_through}"
     );
     let text = chain.ok(&["x402", "payments", "--agent", &cfg, "--from-block", "0"]);
     assert!(text.to_lowercase().contains(&format!("not read:       {said}").to_lowercase()), "{text}");
@@ -14962,6 +15357,39 @@ fn an_operation_the_native_budget_does_not_cover_is_refused_with_its_figures() {
     // and at the chain's own price the total has room for it
     chain.ok(&increment);
     assert_eq!(chain.counter(), before + U256::from(2));
+
+    // a bundler whose floor moved has the operation priced again, a wei higher: a budget of what it cost
+    // before is judged again, and the key signs no second time (#781)
+    let mut budget_of = |wei: u128| {
+        // for the mandate's life: this bundler takes no placeholder with a period in it
+        for whole in ["total", "period"] {
+            v["policy"].as_object_mut().unwrap().remove(whole);
+        }
+        v["policy"]["budget"] = json!(wei.to_string());
+        std::fs::write(&pinned, v.to_string()).unwrap();
+        chain.ok(&["permission", "rotate", "--agent", &pinned, "--old-id", "0x74657331", "--no-carry"]);
+    };
+    let strict = || fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::FeeFloor);
+    let bundled = |bundler: &str| {
+        let out = chain.output_through(&naming(20), &[&increment[..], &["--bundler", bundler]].concat());
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    budget_of(1);
+    let (ok, said) = bundled(&strict());
+    let cost: u128 = said.split("Its gas can cost ").nth(1).and_then(|s| s.split(' ').next()).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{said}"));
+    assert!(!ok && !said.contains("repricing"), "{said}");
+    budget_of(cost);
+    let (ok, said) = bundled(&strict());
+    assert!(!ok && said.contains("repricing and signing once more") && said.contains("the mandate's native budget does not cover this operation"), "{said}");
+    // the first signature is with the bundler, and the refusal says how a retry cannot run beside it
+    assert!(said.contains("for its price, and it is not signed again at a higher one") && said.contains("A retry passes `--nonce 0x"), "{said}");
+    assert!(said.contains(&format!("The native budget has {cost} wei left of {cost}")) && said.matches("userOpHash:").count() == 1, "{said}");
+    assert_eq!(chain.counter(), before + U256::from(2));
+    // a budget with the room: priced again, signed again, and done
+    budget_of(cost * 2);
+    let (ok, said) = bundled(&strict());
+    assert!(ok && said.contains("repricing and signing once more"), "{said}");
+    assert_eq!(chain.counter(), before + U256::from(3));
 }
 
 /// #470 through the CLI: a total over the mandate's life beside its budget per period, for

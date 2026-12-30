@@ -137,7 +137,10 @@ agent-signer channel withdraw --agent agent.json
 channel, it pays from the channel with that seller and sends the request again;
 the body goes to standard output. Where there is no channel, or no room in it,
 it pays in what `--deposit` names, and without that option it refuses and says
-how much is missing: how much money is tied up is not the server's to say.
+how much is missing: how much money is tied up is not the server's to say. A
+URL with a user or a password in it is refused, and a request that is not a GET
+is not sent on where a redirect would make a GET of it, as for `x402 fetch`
+([`ERC1271.md`](ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6)).
 
 **One run charges one deposit at most.** The deposit is signed first and then
 registered, which charges it. Whatever goes wrong after that, the message names the
