@@ -169,15 +169,26 @@ files held when the release was cut.
 
 | Issue | Fix | Merge on `master` | In the range |
 |---|---|---|---|
-| #774 | #775 | `50030be34ee12032cb3df3c8bb55140aef2128ac` | the CLI's reading of a mandate and of the channels (`chain.rs`, `channel.rs`) |
-| #776 | #778 | `f62ebfca23f2de40e3e1d83cacb2112fea19318e` | `owner remove-vouchers` takes off every instance of a voucher module, withdrawn ones included; `add-vouchers` and `channel pay` ask the module whether it is installed |
-| #777 | #782 | `60231195ecb473f528c0198baff1c979183a29c9` | `channel pay` charges one deposit a run, reads the channel's state at one block and asks a node behind again; `channel withdraw` holds the state lock |
-| #785, two of its parts | #790 | `20515ba21be84091c66cbd956740d3191c585c56` | the phone session's answers, put on threads of their own by #756, are counted and capped (the loop's part is older than the range); a channels mandate that could never pay is refused before the owner signs, and the channels' state file is written by the function the config is written with |
+| #774 | #775 | `50030be34ee12032cb3df3c8bb55140aef2128ac` | the phone's review (`owner-core`: `review.rs`, `abi.rs`, `app_data.rs`): a handover of the root to a contract that checks no owner's key is refused, an x402 token whose signing domain is another known token's is refused, the sentence on a charge that is not given back says that a budget without a period and a total never renew, and a channel's withdrawal is shown as the owner's own |
+| #776 | #778 | `f62ebfca23f2de40e3e1d83cacb2112fea19318e` | `owner remove-vouchers` takes off every instance of the voucher module, withdrawn and superseded ones included; `add-vouchers` and `channel pay` ask the module itself whether it is installed on the account; the signer compared is the one the installed permission names on chain |
+| #777 | #782 | `60231195ecb473f528c0198baff1c979183a29c9` | `channel pay` charges one deposit a run, reads the channel's state at one block, refuses to go on where the node has not seen the registering transaction at that block, and reuses a deposit the seller did not take; `channel withdraw` holds the state lock; the state is written whole |
+| #785, two of its parts | #790 | `20515ba21be84091c66cbd956740d3191c585c56` | the phone session's answers, put on threads of their own by #756, are counted and capped at 200 (the loop's part is older than the range); a channels mandate that could never pay is refused before the owner signs, and the channels' state file is written by the function the config is written with |
 
 The rest of #785, and the other issues of that day (#779, #780, #781, #783,
 #786), lie in files before or outside the range.
 
-<!-- RE-READ: the auditing side re-read these fixes at `HEAD` on DATE; fill before the pull request -->
+The auditing side re-read the four at `e40c7903c970024cb7e8b8f6421e4b1b9fc60ceb`
+on 2026-12-30 (UTC), the four merges alone and no new reading of the range
+`[V]`: none widens what an agent may do or weakens a refusal of the audited
+commit; each is a tightening, a correctness or a resilience fix. The one
+loosening by form, that a mandate for jobs or channels passes the check of
+the venue's terms at the install (`comes_with_none`), is a correction, since
+those venues carry their terms with each operation and not up front, and it
+comes with the refusal of a mandate that could never pay. `contracts/src`,
+`contracts/script`, `contracts/lib` and the Cargo lock files are byte for
+byte the same from `0f903d8e` to `e40c7903`, checked by both sides: the
+invariant the vouchers rest on is untouched, and no fix reached the chain's
+refusal.
 
 ## What was read, file by file
 
