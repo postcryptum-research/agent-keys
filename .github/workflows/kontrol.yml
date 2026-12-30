@@ -242,8 +242,8 @@ jobs:
   # the payment channels (VoucherProof.t.sol, ChannelDecoderProof.t.sol),
   # issue #663: contracts of their own, built apart from the policy's
   # harnesses, with a name for the curve's equation and two theorems, on
-  # shifts and on differences
-  # (contracts/test/P256Lemmas.k), and those of P256_OFFSET_PROOFS in a build
+  # shifts and on differences (the channel decoder's with a third, on a word
+  # less a constant; contracts/test/P256Lemmas.k), and those of P256_OFFSET_PROOFS in a build
   # of their own with the assumption. Their breaks are among those below.
   modules:
     runs-on: ubuntu-latest
@@ -280,6 +280,7 @@ jobs:
           cp contracts/test/P256Lemmas.k contracts/test/VenueCallLemmas.k contracts/test/NativeFaceLemmas.k "$dir/"
           modules="'$HARNESS:CURVE-EQUATION', '$HARNESS:SHIFTED-OUT', '$HARNESS:WORD-DIFFERENCE'"
           [[ "$OFFSETS" == false ]] || modules+=", '$HARNESS:FACE-OFFSETS'"
+          [[ "$HARNESS" != ChannelDecoderProof ]] || modules+=", '$HARNESS:WORD-DECREASE'"
           printf "[build.default]\nrequire = ['P256Lemmas.k', 'VenueCallLemmas.k', 'NativeFaceLemmas.k']\nmodule-import = [%s]\n" "$modules" > "$dir/kontrol.toml"
           scripts/deployed-code.py "$dir"
           chmod -R a+rwX "$dir"
@@ -420,6 +421,7 @@ jobs:
             cp contracts/test/P256Lemmas.k contracts/test/VenueCallLemmas.k contracts/test/NativeFaceLemmas.k "$dir/"
             modules="'${proof%%.*}:CURVE-EQUATION', '${proof%%.*}:SHIFTED-OUT', '${proof%%.*}:WORD-DIFFERENCE'"
             [[ ! "$proof" =~ ^($P256_OFFSET_PROOFS)$ ]] || modules+=", '${proof%%.*}:FACE-OFFSETS'"
+            [[ "$proof" != ChannelDecoderProof.* ]] || modules+=", '${proof%%.*}:WORD-DECREASE'"
             printf "[build.default]\nrequire = ['P256Lemmas.k', 'VenueCallLemmas.k', 'NativeFaceLemmas.k']\nmodule-import = [%s]\n" "$modules" > "$dir/kontrol.toml"
           else
             # as the job `prove` builds them, the venue call's lemma included

@@ -182,8 +182,10 @@ contract ChannelDecoderProof {
         return address(decoder).staticcall(abi.encodeCall(decoder.judge, (account, config, order)));
     }
 
+    // A word is of its type where it is what the type keeps of it. Said by a shift, a prover that keeps the
+    // decoder's own masked word beside it is left with a path that no word takes.
     function _isAddress(uint256 word) internal pure returns (bool) {
-        return word >> 160 == 0;
+        return word == uint160(word);
     }
 
     function _channelOf(Words memory o) internal view returns (bytes32) {
@@ -235,12 +237,19 @@ contract ChannelDecoderProof {
         assert(j.most == o.amount);
         assert(j.validTo == o.validBefore - 1);
         assert(j.notBefore == (o.validBefore > c.maxLife ? o.validBefore - c.maxLife : 0));
-        assert(j.digest == _authorization(account, o.amount, o.validBefore, _channelOf(o), o.depositSalt));
+        // The amount fits 128 bits and the end 48, or `ok` were false: cut to them, each is the same number. The
+        // decoder's code hashes the amount cut and the end either way, by the branch it took, and a prover holds
+        // the two ways of writing one number for different texts.
+        (uint128 amount, bytes32 channel) = (uint128(o.amount), _channelOf(o));
+        assert(
+            j.digest == _authorization(account, amount, o.validBefore, channel, o.depositSalt)
+                || j.digest == _authorization(account, amount, uint48(o.validBefore), channel, o.depositSalt)
+        );
     }
 
     function _isDeposit(Words memory o, address account, Owner memory c) internal view returns (bool) {
         // each word of its type; the addresses not named here are compared with one below
-        if (!_isAddress(o.receiverAuthorizer) || o.amount >> 128 != 0 || o.validBefore >> 48 != 0) return false;
+        if (!_isAddress(o.receiverAuthorizer) || o.amount != uint128(o.amount) || o.validBefore != uint48(o.validBefore)) return false;
         // the account's own channel, in this token
         if (o.payer != uint160(account) || o.payerAuthorizer != 0 || o.token != uint160(address(token))) return false;
         // to a receiver of the owner's, within the owner's delay
@@ -269,13 +278,13 @@ contract ChannelDecoderProof {
 
     function check_withdrawal(Terms memory t, uint256 amount, address account, bytes32 config) public view {
         bool typed = _isAddress(t.payerAuthorizer) && _isAddress(t.receiver) && _isAddress(t.receiverAuthorizer)
-            && _isAddress(t.token) && t.withdrawDelay >> 40 == 0;
+            && _isAddress(t.token) && t.withdrawDelay == uint40(t.withdrawDelay);
         bool own = t.payer == uint160(account);
         _assertCall(
             account,
             config,
             abi.encodePacked(IX402BatchSettlement.initiateWithdraw.selector, abi.encode(t, amount)),
-            typed && own && amount >> 128 == 0
+            typed && own && amount == uint128(amount)
         );
         _assertCall(
             account,
@@ -377,7 +386,7 @@ contract ChannelDecoderProof {
         // the words of `abi.encode(Config)` with two receivers, whatever is in them
         bytes memory config = abi.encode(uint256(0x20), maxLife, maxDelay, uint256(0x60), uint256(2), r1, r2);
         (bool ok, bytes memory answer) = address(decoder).staticcall(abi.encodeCall(decoder.checkConfig, (config)));
-        bool bounds = maxLife != 0 && maxLife >> 32 == 0 && maxDelay >= 15 minutes && maxDelay <= 30 days;
+        bool bounds = maxLife != 0 && maxLife == uint32(maxLife) && maxDelay >= 15 minutes && maxDelay <= 30 days;
         assert(ok == (bounds && r1 != 0 && r2 != 0 && r1 != r2 && _isAddress(r1) && _isAddress(r2)));
         if (ok) assert(abi.decode(answer, (bool)));
     }
