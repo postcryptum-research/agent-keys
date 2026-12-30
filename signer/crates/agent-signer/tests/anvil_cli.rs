@@ -6040,7 +6040,11 @@ fn a_config_that_can_no_longer_be_installed_finds_the_account_it_made() {
         let (ok, said) = through(args);
         assert!(ok && said.to_lowercase().contains(&account.to_lowercase()), "{said}");
     }
-    let (ok, said) = through(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    // a rotation asks for the account in the config, and is refused for the policy as before
+    v["account"] = json!(account);
+    let pinned = chain.dir.join("pinned.json");
+    std::fs::write(&pinned, v.to_string()).unwrap();
+    let (ok, said) = through(&["permission", "rotate", "--agent", pinned.to_str().unwrap(), "--old-id", "0x74657331"]);
     assert!(!ok && said.contains("does not answer `total`"), "{said}");
     let (ok, said) = through(&["permission", "revoke", "--agent", &cfg, "--id", "0x74657331"]);
     assert!(ok, "{said}");
@@ -8219,7 +8223,7 @@ fn one_inch_orders_under_a_mandate() {
     // the terms are put to the decoder itself before a mandate is made of them:
     // a pair that buys an address without code would give the sold amount away
     let codeless = mandate("codeless.json", &|v| v["policy"]["venues"][0]["pairs"][0]["buyToken"] = json!("0x00000000000000000000000000000000000c0de5"));
-    let why = chain.fails(&["permission", "show", "--agent", &codeless]);
+    let why = chain.fails(&["permission", "add", "--agent", &codeless]);
     assert!(why.contains("refuses this config's terms") && why.contains("without code"), "{why}");
     // a 1inch order has no appData; and CoW Swap's has one
     let with_app_data = mandate("app-data.json", &|v| v["policy"]["venues"][0]["appData"] = json!(format!("0x{}", "00".repeat(32))));
@@ -8467,7 +8471,7 @@ fn a_seaport_mandate_is_made_shown_and_revoked() {
     // the terms are put to the decoder itself before a mandate is made of them: Seaport moves
     // an item and an amount by the same call, so a token listed as a collection would be paid for by the unit
     let no_collection = mandate("no-collection.json", &|v| v["policy"]["venues"][0]["pairs"][0]["buyToken"] = json!(usd));
-    let why = chain.fails(&["permission", "show", "--agent", &no_collection]);
+    let why = chain.fails(&["permission", "add", "--agent", &no_collection]);
     assert!(why.contains("refuses this config's terms") && why.contains("does not say it is an ERC-721"), "{why}");
     // a bid has no appData, and it has a lifetime
     let with_app_data = mandate("app-data.json", &|v| v["policy"]["venues"][0]["appData"] = json!(format!("0x{}", "00".repeat(32))));
@@ -10604,7 +10608,7 @@ fn swaps_under_a_mandate() {
 
     // the terms are put to the decoder itself before a mandate is made of them
     let codeless = mandate("codeless.json", &|v| v["policy"]["venues"][0]["pairs"][0]["buyToken"] = json!("0x00000000000000000000000000000000000c0de5"));
-    let why = chain.fails(&["permission", "show", "--agent", &codeless]);
+    let why = chain.fails(&["permission", "add", "--agent", &codeless]);
     assert!(why.contains("refuses this config's terms") && why.contains("without code"), "{why}");
     // a swap is made at once: a lifetime for it is refused
     let with_life = mandate("life.json", &|v| v["policy"]["venues"][0]["maxLife"] = json!(600));
@@ -10794,7 +10798,7 @@ fn calls_with_rules_under_a_mandate() {
         let f = v["policy"]["venues"][0]["functions"][0].clone();
         v["policy"]["venues"][0]["functions"].as_array_mut().unwrap().push(f);
     });
-    let why = chain.fails(&["permission", "show", "--agent", &twice]);
+    let why = chain.fails(&["permission", "add", "--agent", &twice]);
     assert!(why.contains("refuses this config's terms") && why.contains("a function twice"), "{why}");
     // a venue of rules has no pairs
     let with_pairs = mandate("pairs.json", &|v| {
@@ -16660,7 +16664,7 @@ fn gateway_transfers_under_a_mandate() {
 
     // the terms go to the decoder's own `checkConfig`: no vouching for more than an hour
     let long = mandate("long.json", &|v| v["policy"]["venues"][0]["maxLife"] = json!(3601));
-    let why = chain.fails(&["permission", "show", "--agent", &long]);
+    let why = chain.fails(&["permission", "add", "--agent", &long]);
     assert!(why.contains("refuses this config's terms") && why.contains("one above an hour"), "{why}");
     // routes belong to a Gateway venue only
     let rules = mandate("rules.json", &|v| v["policy"]["venues"][0]["kind"] = json!("rules"));
@@ -17038,7 +17042,7 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
         ("gateway.json", &|v: &mut Value| v["kind"] = json!("gateway"), "only a venue of kind `jobs` has them"),
         ("unpinned.json", &|v: &mut Value| { v.as_object_mut().unwrap().remove("codeHash"); }, "jobEscrowDecoder"),
     ] {
-        let why = chain.fails(&["permission", "show", "--agent", &venue(name, change)]);
+        let why = chain.fails(&["permission", "add", "--agent", &venue(name, change)]);
         assert!(why.contains(said), "{name}: {why}");
     }
     // the deployments file's decoder is taken without its code hash
@@ -17886,7 +17890,7 @@ fn requests_paid_through_a_payment_channel() {
         ("data.json", &|v: &mut Value| v["appData"] = json!(B256::ZERO.to_string()), "an `appData`"),
         ("unpinned.json", &|v: &mut Value| { v.as_object_mut().unwrap().remove("codeHash"); }, "x402ChannelDecoder"),
     ] {
-        let why = chain.fails(&["permission", "show", "--agent", &venue(name, change)]);
+        let why = chain.fails(&["permission", "add", "--agent", &venue(name, change)]);
         assert!(why.contains(said), "{name}: {why}");
     }
 
