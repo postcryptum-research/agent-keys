@@ -1,0 +1,25 @@
+{
+  "deployments": "<DEPLOYMENTS_FILE>",
+  "owner": "<OWNER_KEY>",
+  "agent": "<AGENT_KEY>",
+  "account": "<ACCOUNT>",
+  "permissionId": "0x746f7031",
+  "policy": {
+    "allow": [
+      { "target": "<TOKEN>", "selector": "0xa9059cbb" }
+    ],
+    "maxValuePerOp": "0",
+    "budget": "<GAS_BUDGET_PER_WEEK>",
+    "period": 604800,
+    "validUntil": "<VALID_UNTIL>",
+    "tokens": [
+      {
+        "token": "<TOKEN>",
+        "maxPerOp": "<CAP_PER_TRANSFER>",
+        "budget": "<BUDGET_PER_WEEK>",
+        "total": "<TOTAL>",
+        "payees": ["<DEPOSIT_ADDRESS>"]
+      }
+    ]
+  }
+}

@@ -2534,6 +2534,33 @@ with `op send`, going through. Nothing stops a second statement about one
 payment. `--sponsored` was not run for this command. A reader's side, which
 checks a file's proof against the chain, is not built.
 
+### The starter mandate for a capped allowance
+
+`examples/mandates/capped-allowance.json`, the mandate of
+[`CAPPED_ALLOWANCE.md`](CAPPED_ALLOWANCE.md): one token, to one address, with a
+cap a transfer, a budget a week and a total. The unit tests of the starter
+files hold its shape: one allow-list entry, one payee, a period of a week, a
+total. The run on a local chain, `a_starter_mandate_tops_up_one_address_within_its_allowance`,
+installs the file with its values filled in and sends through the CLI.
+
+Each break of the file fails both:
+
+| Break | Caught by |
+|---|---|
+| a second address among the payees | unit, local chain |
+| a day in place of the week | unit, local chain |
+| `transferFrom` on the allow-list | unit, local chain |
+
+```sh
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --bin agent-signer starter_tests::
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli a_starter_mandate_tops_up
+```
+
+**What it does not cover.** No deposit at a real exchange: what an exchange
+does with a transfer from a smart account is its own matter, and the guide asks
+for a small one first.
+
 ### A mandate read by an agent's id (#695)
 
 `permission read --agent-id` starts the read at an ERC-8004 identity

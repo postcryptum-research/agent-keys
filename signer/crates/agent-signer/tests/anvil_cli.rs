@@ -17896,6 +17896,112 @@ fn a_starter_mandate_pays_listed_x402_sellers_within_its_limits() {
     assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was included");
 }
 
+/// `examples/mandates/capped-allowance.json` on a local chain, its placeholders
+/// filled and nothing else changed: the agent sends one token to one address,
+/// a transfer of exactly the cap among them. The policy refuses a unit over the
+/// cap, any other recipient, the account's own among them, every other function
+/// that moves the token, a call elsewhere and native value. A week's budget ends
+/// the week's transfers and money that comes back does not renew it; the next
+/// week does; the total ends them for good though the week has room; and a unit
+/// the total still had cannot be sent after the mandate's end.
+#[test]
+fn a_starter_mandate_tops_up_one_address_within_its_allowance() {
+    use starter_gas_669::{approveCall, transferFromCall};
+    const WEEK: u64 = 604_800;
+    const PERMISSION: &str = "0x746f7031";
+    const OUTSIDER: &str = "0x00000000000000000000000000000000000d15c0";
+    let chain = chain_or_skip!("starter-allowance");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    // a token with every function the mandate is to refuse: a call that would fail by itself says nothing of the policy
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let code = hex::decode(fixture["mockTokenInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let usdc = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let acct: Address = account.parse().unwrap();
+    let mint = |amount: u64| chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: acct, amount: U256::from(amount) }.abi_encode());
+    mint(10_000_000);
+
+    // a second into a week, with the end two weeks and a day after it
+    chain.to_period_start(WEEK);
+    let until = chain.now() + 2 * WEEK + 86_400;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<GAS_BUDGET_PER_WEEK>", json!("1000000000000000000")),
+        ("<TOKEN>", json!(usdc)),
+        ("<CAP_PER_TRANSFER>", json!("100000")),
+        ("<BUDGET_PER_WEEK>", json!("300000")),
+        ("<TOTAL>", json!("500000")),
+        ("<DEPOSIT_ADDRESS>", json!(PAYEE)),
+    ]);
+    let cfg = starter(&chain, "capped-allowance.json", &with);
+    install_starter(&chain, &cfg, true);
+    let spent = || starter_spent(&chain, &account, PERMISSION, &usdc);
+    let arrived = || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
+
+    let transfer = |to: &str, amount: u64| Bytes::from(transferCall { to: to.parse().unwrap(), amount: U256::from(amount) }.abi_encode()).to_string();
+    let sent = |amount: u64| chain.ok(&["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer(PAYEE, amount)]);
+    let not_sent = |to: &str, amount: u64| refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer(to, amount)]);
+
+    // exactly the cap arrives; a unit over it, and one unit to anyone else, does not leave
+    sent(100_000);
+    assert_eq!((arrived(), spent()), (U256::from(100_000u64), 100_000));
+    not_sent(PAYEE, 100_001);
+    not_sent(OUTSIDER, 1);
+    not_sent(&account, 1);
+    // so that the account's own `transferFrom` would go through but for the policy
+    let own = Bytes::from(approveCall { spender: acct, amount: U256::from(1u64) }.abi_encode()).to_string();
+    chain.ok(&["op", "send", "--root", "--agent", &cfg, "--target", &usdc, "--data", &own]);
+    // no other way to move the token, no other contract, no native value, to the listed address either
+    let approve = Bytes::from(approveCall { spender: PAYEE.parse().unwrap(), amount: U256::from(1u64) }.abi_encode()).to_string();
+    let from = Bytes::from(transferFromCall { from: acct, to: PAYEE.parse().unwrap(), amount: U256::from(1u64) }.abi_encode()).to_string();
+    for data in [&approve, &from] {
+        refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &usdc, "--data", data]);
+    }
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", PAYEE, "--wei", "1"]);
+    assert_eq!((arrived(), spent()), (U256::from(100_000u64), 100_000), "a refusal charges nothing");
+
+    // the week's budget, to the unit; what comes back to the account does not renew it, nor do three days
+    sent(100_000);
+    sent(100_000);
+    assert_eq!(spent(), 300_000);
+    not_sent(PAYEE, 1);
+    mint(300_000);
+    not_sent(PAYEE, 1);
+    chain.advance(3 * 86_400);
+    not_sent(PAYEE, 1);
+    // the next week, until the total is reached with the week's budget not used up
+    chain.to_period_start(WEEK);
+    sent(100_000);
+    sent(99_999);
+    let one_unit_left = chain.rpc("evm_snapshot", json!([]));
+    sent(1);
+    assert_eq!((arrived(), spent()), (U256::from(500_000u64), 200_000));
+    not_sent(PAYEE, 1);
+    let said = chain.ok(&["permission", "spent", "--agent", &cfg]);
+    assert!(said.contains("spent 200000 of 300000 (66%)") && said.contains("total: spent 500000 of 500000 (100%) over the mandate's life"), "{said}");
+    // the week after: the total still holds
+    chain.to_period_start(WEEK);
+    assert!(chain.now() < until, "the mandate has not ended");
+    not_sent(PAYEE, 1);
+
+    // from the chain where a unit of the total was left: the owner's revoke stops it, and so does the end alone
+    assert_eq!(chain.rpc("evm_revert", json!([one_unit_left])), json!(true));
+    let one_unit_left = chain.rpc("evm_snapshot", json!([]));
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", PERMISSION]);
+    chain.fails(&["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer(PAYEE, 1)]);
+    assert_eq!(arrived(), U256::from(499_999u64), "revoked");
+    assert_eq!(chain.rpc("evm_revert", json!([one_unit_left])), json!(true));
+    chain.advance(until - chain.now() + 1);
+    let late = chain.fails(&["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer(PAYEE, 1)]);
+    assert!(late.contains("AA22 expired or not due"), "{late}");
+    assert_eq!(arrived(), U256::from(499_999u64), "after the end");
+}
+
 /// What the test of gas in the token asks of the stand-in beside its payments.
 mod starter_gas_669 {
     alloy::sol! {
@@ -17903,6 +18009,7 @@ mod starter_gas_669 {
         function depositTo(address account) external payable;
         function allowance(address owner, address spender) external view returns (uint256);
         function approve(address spender, uint256 amount) external returns (bool);
+        function transferFrom(address from, address to, uint256 amount) external returns (bool);
     }
 }
 
