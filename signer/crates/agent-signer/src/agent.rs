@@ -685,15 +685,11 @@ impl VenueEntry {
             Some(document) => match read(document) {
                 Err(why) => format!("appData {pinned}: this build does not read its document: {why}. As written: {}", as_written(document)),
                 Ok(read) => {
-                    let application = match (&read.app_code, &read.environment) {
-                        (Some(code), Some(environment)) => format!("{code} ({environment})"),
-                        (Some(code), None) => code.clone(),
-                        (None, _) => "not named".to_string(),
-                    };
                     let before = read.pre_hooks.iter().map(|hook| format!("before an order, {}", hook.text()));
                     let after = read.post_hooks.iter().map(|hook| format!("after an order, {}", hook.text()));
                     format!(
-                        "appData {pinned}: application {application}; partner fee: {}; calls around an order: {}",
+                        "appData {pinned}: application {}; partner fee: {}; calls around an order: {}",
+                        read.application(),
                         or_none(read.partner_fees.iter().map(|fee| fee.text()).collect()),
                         or_none(before.chain(after).collect())
                     )
@@ -2262,18 +2258,18 @@ mod payee_tests {
         let said = |document: &str| venue("cowswap", Some(hash(document)), Some(document)).order_data().unwrap().unwrap();
         assert_eq!(
             said(WITH_FEE),
-            "appData 0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c: application agent-keys; \
+            "appData 0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c: application \"agent-keys\" (from the document, unverified); \
              partner fee: 0.5% of each order's volume, to 0x2222222222222222222222222222222222222222; calls around an order: none"
         );
         assert_eq!(
             said(PLAIN),
-            "appData 0xff35b27d3becf5bedb50f018665d69bb556d9c86ac4b9250808701ad70f5977f: application agent-keys; partner fee: none; calls around an order: none"
+            "appData 0xff35b27d3becf5bedb50f018665d69bb556d9c86ac4b9250808701ad70f5977f: application \"agent-keys\" (from the document, unverified); partner fee: none; calls around an order: none"
         );
         // every fee and every call, each as the phone says it, the calls before an order ahead of those after it
         assert_eq!(
             said(CALLS),
             format!(
-                "appData {}: application x (staging); partner fee: 0.5% of each order's volume, to 0x2222222222222222222222222222222222222222; \
+                "appData {}: application \"x\", environment \"staging\" (from the document, unverified); partner fee: 0.5% of each order's volume, to 0x2222222222222222222222222222222222222222; \
                  20% of what an order gets above its own limit price, at most 0.3% of its volume, to 0x52908400098527886E0F7030069857D2E4169EE7; \
                  calls around an order: before an order, call 0x52908400098527886E0F7030069857D2E4169EE7 with 0x, gas 21000; \
                  after an order, call 0x2222222222222222222222222222222222222222 with 0x0202, gas 2",

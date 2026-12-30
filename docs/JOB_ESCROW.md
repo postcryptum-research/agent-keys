@@ -83,7 +83,7 @@ shows it. For the mandate above, the rows of this venue are:
 | **Judges the work** (bold, one for each evaluator) | the address; a job opened under this mandate is paid on its word, or the money comes back |
 | What is asked | the agent writes what a job asks for, and nothing reads it |
 | A job ends | at most 7 days after it is opened |
-| A job is charged | its price, when it is paid into the escrow; what comes back when the agent asks for it can be spent again, and any other charge returns when budgets renew. Without `venueReclaim` in the mandate: not given back, also when the money comes back |
+| A job is charged | its price, when it is paid into the escrow; what comes back when the agent asks for it can be spent again, and any other charge is not given back: a budget is whole again when it renews, and a total counts it for good. Without `venueReclaim` in the mandate: not given back, also when the money comes back |
 | Earlier jobs | one opened before can be paid under this mandate until it ends |
 | Your allowance | none is needed, and none should be left to the escrow |
 | **Money in escrow** (bold) | the escrow holds it, and its administrator can replace its rules; a revoke or a pause stops the next job, not one already paid in |

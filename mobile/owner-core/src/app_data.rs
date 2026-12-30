@@ -104,6 +104,24 @@ pub struct AppData {
     pub post_hooks: Vec<Hook>,
 }
 
+impl AppData {
+    /// The application the document names, by the rules for a text the build
+    /// does not vouch for (docs/MOBILE_OWNER_DESIGN.md, 6.3): in quotes,
+    /// marked as unverified, at most 32 characters. No text of a document
+    /// that is read holds a quote, so none can end its own.
+    pub fn application(&self) -> String {
+        let quoted = |name: &str| match crate::review::clean_label(name) {
+            Some(name) => format!("\"{name}\""),
+            None => format!("a name of {} characters, not shown", name.len()),
+        };
+        match (&self.app_code, &self.environment) {
+            (Some(code), Some(environment)) => format!("{}, environment {} (from the document, unverified)", quoted(code), quoted(environment)),
+            (Some(code), None) => format!("{} (from the document, unverified)", quoted(code)),
+            (None, _) => "not named".into(),
+        }
+    }
+}
+
 /// A document as it is shown where it is not read: as written, its first
 /// [`SHOWN`] characters. One with a character that is not plain text is not
 /// shown at all.
