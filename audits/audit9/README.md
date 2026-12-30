@@ -7,8 +7,8 @@ since its base. It was asked for in
 [#747](https://github.com/postcryptum-research/agent-keys/issues/747), with
 the release `v0.1.0-pre.6`. It is not an external audit.
 
-- **Date:** 2026-12-28 (UTC); the request was opened at about 12:40, the
-  report came in at about 12:50 and was filed at about 13:05. The fixes were
+- **Date:** 2026-12-28 (UTC); the request was opened at 12:19, the report
+  came in at about 12:50 and was filed at about 13:05. The fixes were
   made as one set the same day
   ([#749](https://github.com/postcryptum-research/agent-keys/pull/749)); the
   auditing side re-read them at the pull request's head,
@@ -50,7 +50,9 @@ the release `v0.1.0-pre.6`. It is not an external audit.
   commit of the range after which `contracts/src`, `contracts/foundry.toml`
   and `contracts/lib` did not change; that is the one difference from the
   rule's "after a redeploy", said in the request. The redeploy of all five
-  networks follows the release.
+  networks comes after the channels' range (#752) and its audit, and the
+  release `v0.1.0-pre.6` is made on what the networks then carry: the
+  order agreed in #747 on 2026-12-28.
 - **The range of the fixes, re-read:** from the audited commit to
   `725a3f89bb377ca7fefb5a1ca3abe151b6ae1f55`, `master` after #749. In the
   product paths that difference is five files, 23 lines added and 7
@@ -139,8 +141,8 @@ before the first tag that fixes versions `[V]`.
 
 **No Critical, no High, no Medium. 2 Low and 1 nit in the report; all three
 fixed and re-read. The supplementary reading of the lock file found four
-advisories of dependencies, each Low: one pin already moved, three accepted
-with their reasons before the audit.** Nothing in the range opens a path by which a venue, a
+advisories of dependencies, each Low: one pin had moved before it (#757),
+one moves in #769, and two stay accepted with their reasons.** Nothing in the range opens a path by which a venue, a
 seller, a node or the agent could take funds past the mandate's budget on
 chain, and none of the three findings is in what the contracts, the tool or
 the phone decide: one is a check in CI that read one spelling of a form and
@@ -254,8 +256,8 @@ reached, and each is Low. The verdict above is unchanged. The state on
 | Advisory | Pin at the fix merge | The reading | On `master` |
 |---|---|---|---|
 | RUSTSEC-2026-0729 and RUSTSEC-2026-0730: `tiny_http` 0.12.0, a CR or LF in a header value, and request smuggling through `Transfer-Encoding`; fixed in 0.12.2 | 0.12.0 | the only use is the one-shot phone session (`phone.rs`): the response header is a constant, no request value is copied into a header, the session's MAC is verified and never reflected; the link (`adb reverse`, the local network) has no intermediary that reads a body's length differently, and a request without a valid MAC is refused. No money or signature path. Recommended: 0.12.2 or later | 0.12.2 since #757 (2026-12-29), the fix of #756 in the same session code |
-| RUSTSEC-2026-0620: `curve25519-dalek` 4.1.3, a scalar multiplication bug of the AVX-512 backend; fixed in 4.1.4 and 5.1.0 | 4.1.3 beside 5.1.0 | the crate is in the X25519 path of the TROPIC01 backend; the defect is of a backend nothing in the tree selects (no `curve25519_dalek_backend` cfg, no `rustflags`), so a stable build compiles the serial one. Recommended: 4.1.4 or later | 4.1.3 still, under `x25519-dalek` 2, which the TROPIC01 library pins; accepted in `signer/.cargo/audit.toml` and `signer/osv-scanner.toml` with that reason since 2026-12-10 (#402), when 4.x had no fix. 4.1.4 was published on 2026-12-26, so the pin moves within 4.1 and the acceptance goes: a pull request of its own |
-| RUSTSEC-2026-0387: `crypto-bigint` 0.5.5, timing variability in operations meant to be constant-time; fixed in 0.7.6 | 0.5.5 beside 0.7.10 | reached through `elliptic-curve` 0.13 and `rfc6979` in the secp256k1 path of `alloy`; a local signing tool gives no remote timing oracle, and the fix is a major step the RustCrypto stack has to take first. Track | accepted in the two files with that reason since 2026-11-19 (#16); our own P-256 code is on `crypto-bigint` 0.7, and the secp256k1 key the old one touches is the gas wallet's, a hot key with a few dollars |
+| RUSTSEC-2026-0620: `curve25519-dalek` 4.1.3, a scalar multiplication bug of the AVX-512 backend; fixed in 4.1.4 and 5.1.0 | 4.1.3 beside 5.1.0 | the crate is in the X25519 path of the TROPIC01 backend; the defect is of a backend nothing in the tree selects (no `curve25519_dalek_backend` cfg, no `rustflags`), so a stable build compiles the serial one. Recommended: 4.1.4 or later | accepted in `signer/.cargo/audit.toml` and `signer/osv-scanner.toml` with that reason since 2026-12-10 (#402), when 4.x had no fix; 4.1.4 came out on 2026-12-26, and #769 moves the pin to it under `x25519-dalek` 2, which the TROPIC01 library pins, with the acceptance gone from both files. #769 also adds a weekly step that says when a fix for an accepted advisory comes within reach, which the standing scan cannot: an accepted advisory is silent in it |
+| RUSTSEC-2026-0387: `crypto-bigint` 0.5.5, timing variability in operations meant to be constant-time; fixed in 0.7.6 | 0.5.5 beside 0.7.10 | reached through `elliptic-curve` 0.13 and `rfc6979` in the secp256k1 path of `alloy`; a local signing tool gives no remote timing oracle, and the fix is a major step the RustCrypto stack has to take first. Track | accepted in the two files with that reason since 2026-11-19 (#16); our own P-256 code is on `crypto-bigint` 0.7, and the secp256k1 key the old one touches is the gas wallet's, a hot key for gas alone |
 | RUSTSEC-2023-0071: `rsa` 0.10.0-rc.19, the Marvin timing side channel | 0.10.0-rc.19 | pulled by the `yubikey` crate only; the backend opens P-256 slots and never decrypts with RSA. Informational | accepted in the two files with that reason since 2026-11-03 |
 
 The reading recommended a standing `cargo audit` step in CI. It is
@@ -307,7 +309,8 @@ the budget, an x402 payment settled
 ([`DEPLOYMENTS.md`, "A trial of the source after `v0.1.0-pre.5`"](../../docs/DEPLOYMENTS.md#a-trial-of-the-source-after-v010-pre5-2026-12-28)).
 Between that commit and the audited one no file of `contracts/src`,
 `contracts/foundry.toml` or `contracts/lib` changed `[V]`, and the fixes
-change a comment, so the trial ran the code the audit read and the release
-carries. The redeploy of the five networks from the release's commit is the
-plan's next step (#675, step 4) and is recorded on the deployments page when
-it is done.
+change a comment, so the trial ran the code the audit read; the release adds
+the channels (#752) and what the next range holds. The redeploy of the five
+networks comes after that range and its audit, and the release is tagged on
+what the networks then carry (#675; the order of #747); the deployments page
+records it when it is done.
