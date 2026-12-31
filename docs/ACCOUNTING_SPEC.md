@@ -13,7 +13,7 @@ properties of section 5 proven, is in
 [`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md), with the replay of its
 histories on the contract. The rules are those the
 docs give for the policy deployed to the test networks on 2026-12-24 `[V
-CONTRACTS.md, "AgentPolicy", Instances]`, and one the source has since: a
+CONTRACTS.md, "AgentPolicy", Instances]`, and one the policy of 2026-12-31 has besides: a
 venue's refund (4.12, #674), which the model has as well. Sections 2 to 9
 but for 4.12 are that reading and were written without the code; section 10
 holds them against the contract and was written with it open.

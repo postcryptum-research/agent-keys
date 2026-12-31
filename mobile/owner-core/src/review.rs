@@ -6485,7 +6485,7 @@ mod tests {
         let policy = f.trading_policy_modules[0];
         let signer = f.signer_modules[0];
         // CoW Swap's venue among those the build knows there
-        let decoder = address!("42F62bF7134F5eF6d46d4BC07d806E77D1Df641a");
+        let decoder = address!("AEF952C21B998D595e49Fc2ee8b3835405076DA0");
         let venue = f.venues[&decoder].clone();
         let usdc = address!("1c7D4B196Cb0C7B01d743Fbc6116a902379C7238");
         let weth = address!("fFf9976782d46CC05630D1f6eBAb18b2324d6B14");
@@ -6525,7 +6525,7 @@ mod tests {
         let t = r.text();
         assert_eq!(r.verdict, Verdict::Sign, "{t}");
         for needed in [
-            "Trading on: CoW Swap (decoder 0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a verified in this build)",
+            "Trading on: CoW Swap (decoder 0xAEF952C21B998D595e49Fc2ee8b3835405076DA0 verified in this build)",
             "never for less than 0.0002 WETH per 1 USDC",
             "Orders live: at most 30 minutes",
             "Tokens are taken by: 0xC92E8bdf79f0507f65a392b0ab4667716BFE0110 — CoW Swap vault relayer (verified in this build)",
@@ -6547,8 +6547,7 @@ mod tests {
         refused(show(84532, base.trading_policy_modules[0], venue.code_hash), "pins other code");
     }
 
-    /// The venues deployed on 2026-11-27, on Base Sepolia, under the current
-    /// policy of 2026-12-24: a mandate with a swap venue at Uniswap's router,
+    /// The venues on Base Sepolia under the current policy: a mandate with a swap venue at Uniswap's router,
     /// with 1inch's limit orders, or with rules for Aave's pool or for CCTP's
     /// messenger is shown from the build's facts and can be signed; with
     /// another code for the decoder it is refused, and so it is on the policy
@@ -6557,7 +6556,7 @@ mod tests {
     fn the_venues_deployed_with_the_current_policy_are_read_from_the_build_facts() {
         let f = crate::facts::for_chain(84532);
         let policy = f.trading_policy_modules[0];
-        assert_eq!(policy, address!("6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37"));
+        assert_eq!(policy, address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3"));
         let signer = f.signer_modules[0];
         let usdc = address!("036CbD53842c5426634e7929541eC2318f3dCF7e");
         let weth = address!("4200000000000000000000000000000000000006");
@@ -6624,7 +6623,7 @@ mod tests {
         let cases: [(Address, Bytes, &str, &[&str]); 5] = [
             (
                 // one item of a collection for at most 20 USDC
-                address!("713165a6157a4B2952A775A9D1C9948D9a703128"),
+                address!("5E79B32F4173C3a6F933f7e0a0b79de4bc564194"),
                 kernel::seaport_config(1800, &[(usdc, Address::with_last_byte(0x21), U256::from(1u8), U256::from(20_000_000u64))]),
                 "Seaport",
                 &[
@@ -6635,13 +6634,13 @@ mod tests {
                 ],
             ),
             (
-                address!("B29a80662d989c1C0E73dB824cD82d5890e795bC"),
+                address!("8E41C8078Ad38A93C3cCC8BE16730fdFfa40b730"),
                 kernel::swap_config(&price),
                 "Uniswap",
                 &["A swap is: made by the account itself, at once", "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4 — Uniswap router (verified in this build)"],
             ),
             (
-                address!("AD754dA240f27dCe0cF79F6d323e56d5C29D08E6"),
+                address!("31874ceCB1772ef309AE608960699a29e17fCf04"),
                 kernel::one_inch_config(1800, &price),
                 "1inch",
                 &["Orders live: at most 30 minutes", "0x111111125421cA6dc452d289314280a0f8842A65 — 1inch router (verified in this build)"],
@@ -6660,7 +6659,7 @@ mod tests {
             ),
         ];
         // the instance the current policy replaced: a name, and no module the build reads
-        let replaced = address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17");
+        let replaced = address!("6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37");
         for (decoder, config, name, needed) in cases {
             let code = f.venues[&decoder].code_hash;
             let r = show(policy, decoder, code, &config);
@@ -6695,7 +6694,7 @@ mod tests {
     fn the_usyc_mandate_on_arc_is_read_from_the_build_facts() {
         let f = crate::facts::for_chain(5042002);
         let policy = f.trading_policy_modules[0];
-        assert_eq!(policy, address!("6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37"));
+        assert_eq!(policy, address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3"));
         let signer = f.signer_modules[0];
         let usdc = address!("3600000000000000000000000000000000000000");
         let teller = address!("9fdF14c5B14173D74C08Af27AebFf39240dC105A");

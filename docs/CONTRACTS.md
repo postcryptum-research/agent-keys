@@ -12,46 +12,46 @@ versioned names. Each contract answers `VERSION()`: 0.1.0 for every
 contract in development, until the commit given to the first external
 audit or deployed first to a mainnet is tagged; from then on a change to a
 contract's bytecode raises it (house rule 9). The instances listed are as
-commit `e43ff74dccabb8be9e9c46a72bed673f30c915d6` builds them, the commit
-of the redeploy of 2026-12-24; every contract is at 0.1.0, and Sepolia, Arc testnet, BNB
+commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` builds them, the commit
+of the redeploy of 2026-12-31; every contract is at 0.1.0, and Sepolia, Arc testnet, BNB
 Smart Chain testnet and Arbitrum Sepolia have them at the same addresses,
 but the decoders that read a chain's venues
 ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 
 | Contract | What it is | Who calls it | Base Sepolia |
 |---|---|---|---|
-| `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e` |
-| `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` |
-| `TimelockedP256RecoveryValidator` | the recovery key behind a delay, granted only `changeRootValidator` | Kernel, from the account; any wallet, to start a recovery | `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860` |
-| `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0x45bEDc30Fa5096c71A989006aB96d3268974538F` |
-| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37` |
+| `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0xb273D9a23DaAa333E64db1ab19777E10bAC621D1` |
+| `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4` |
+| `TimelockedP256RecoveryValidator` | the recovery key behind a delay, granted only `changeRootValidator` | Kernel, from the account; any wallet, to start a recovery | `0x197D696d5f8001ECFFA033B6c90f5Df5398290Be` |
+| `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0xDe183670683619450b54123e5E922a8A59750493` |
+| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3` |
 | `P256Point` | the on-curve check (library) | the key modules, at install | none: compiled into them |
-| `SafeNonceAssert` | the replay guard of an agent's Safe transaction | the account, in a batch | `0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219` |
+| `SafeNonceAssert` | the replay guard of an agent's Safe transaction | the account, in a batch | `0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0` |
 | `IShapeJudge` | what a shape judge is to the policy (interface, #251) | the policy; `PolicyInstall` | none: an interface |
-| `SafeShapes` | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie (#251) | the policy, in validation; `PolicyInstall`, at install | `0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad` |
+| `SafeShapes` | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie (#251) | the policy, in validation; `PolicyInstall`, at install | `0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14` |
 | `PolicyStorage` | the policy's storage, one layout (library) | the policy and its fixed parts | none: compiled into them |
 | `PolicyRules` | the keys and rules the policy's validation and its parts share (library) | the policy and its fixed parts | none: compiled into them |
 | `PolicyLedger` | the per-operation sums, notes and charges the policy's validation and `PolicyRecords` share (abstract contract, #251) | the policy and `PolicyRecords` | none: compiled into them |
-| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0x33Ea6608713c08197CD604008eFBF11f6399253E` |
-| `PolicyViews` | the views of a mandate, as fixed code of the policy (#251) | the policy's fallback, by DELEGATECALL, for anyone who reads the policy | `0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660` |
-| `PolicyRecords` | the registration of x402 authorizations and of a venue's orders, the reclaim of an authorization and a venue's refund, as fixed code of the policy (#251) | the policy, by DELEGATECALL: in validation, and through its fallback for the two reclaims | `0x931204F9968676DcBd6F458eBb31b24CCb4bE1F4` |
+| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0x505E7d9Cd593995F97830be300E71F719d5397EB` |
+| `PolicyViews` | the views of a mandate, as fixed code of the policy (#251) | the policy's fallback, by DELEGATECALL, for anyone who reads the policy | `0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b` |
+| `PolicyRecords` | the registration of x402 authorizations and of a venue's orders, the reclaim of an authorization and a venue's refund, as fixed code of the policy (#251) | the policy, by DELEGATECALL: in validation, and through its fallback for the two reclaims | `0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F` |
 | `IAgentPolicy` | the whole interface at the policy's address: its own functions and those its fallback sends to its parts (interface) | the tests; `PolicyInstall`, asking a predecessor | none: an interface |
-| `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
+| `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x38Ee9954eF664b6B5CEA0106bba6392E0551410a` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
 | `IVenueRefund` | what the decoder of a venue that can give a payment back adds to it (interface, #674) | the policy; the owner's tools | none: an interface |
 | `IVenueChannel` | what the decoder of a venue that pays out by vouchers adds to it (interface, #673) | `VoucherValidator` | none: an interface |
-| `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a` |
+| `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0xAEF952C21B998D595e49Fc2ee8b3835405076DA0` |
 | `VenuePairs` | the listed pairs and their lowest prices (library) | the 1inch and swap decoders | none: compiled into them |
-| `OneInchLimitOrderDecoder` | plain 1inch limit orders under that interface | the policy; the owner's tools | `0xAD754dA240f27dCe0cF79F6d323e56d5C29D08E6` |
+| `OneInchLimitOrderDecoder` | plain 1inch limit orders under that interface | the policy; the owner's tools | `0x31874ceCB1772ef309AE608960699a29e17fCf04` |
 | `VenueCalls` | how a call is named between a decoder and the policy (library) | the policy; the decoders that judge a call | none: compiled into them |
-| `SwapRouter02Decoder` | a swap at Uniswap's SwapRouter02, as a call the account makes | the policy; the owner's tools | `0xB29a80662d989c1C0E73dB824cD82d5890e795bC` |
+| `SwapRouter02Decoder` | a swap at Uniswap's SwapRouter02, as a call the account makes | the policy; the owner's tools | `0x8E41C8078Ad38A93C3cCC8BE16730fdFfa40b730` |
 | `CallRulesDecoder` | calls at one contract, each argument word held to a rule | the policy; the owner's tools | one per contract it speaks for: `0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887` for Aave V3's pool, `0xC5135aC6A911B692173F2626dD57ff1D80d16F62` for CCTP's messenger, `0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438` for USYC's Teller (Arc testnet) |
-| `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0x713165a6157a4B2952A775A9D1C9948D9a703128` |
-| `GatewayIntentDecoder` | a transfer at Circle's Gateway (a burn intent), and a deposit into its wallet, under that interface | the policy; the owner's tools | `0x2404898Ca32b6c05EB3F0f33cA6a034F69661099` (Sepolia, Base Sepolia, Arc testnet and Arbitrum Sepolia) |
-| `JobEscrowDecoder` | a job paid through an ERC-8183 escrow, as calls the account makes as its client | the policy; the owner's tools | none of record; a trial on Arc testnet: `0x63C043e2C40E708a92277c080E86Bdd327fa5596` |
-| `X402ChannelDecoder` | a deposit into a payment channel of x402's `batch-settlement` scheme, and its withdrawal, under that interface | the policy; `VoucherValidator`; the owner's tools | none yet |
-| `VoucherValidator` | the account's answer for the vouchers its agent signs on such channels, as a validator beside the permission (#673) | Kernel, from the account, when a seller claims or asks | none yet |
-| `DemoCounter` | a demo target | anyone; the agent in demos | `0x29da894F3E456CAC92b3EC76710524E74411E99f` |
+| `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194` |
+| `GatewayIntentDecoder` | a transfer at Circle's Gateway (a burn intent), and a deposit into its wallet, under that interface | the policy; the owner's tools | `0x3a125c17660468F6f9F6F5757865dF26899bCdf9` (Sepolia, Base Sepolia, Arc testnet and Arbitrum Sepolia) |
+| `JobEscrowDecoder` | a job paid through an ERC-8183 escrow, as calls the account makes as its client | the policy; the owner's tools | on Arc testnet only: `0x63C043e2C40E708a92277c080E86Bdd327fa5596` |
+| `X402ChannelDecoder` | a deposit into a payment channel of x402's `batch-settlement` scheme, and its withdrawal, under that interface | the policy; `VoucherValidator`; the owner's tools | `0x7e20036d0fA06E975AF51a729f2C7370f61029e3` |
+| `VoucherValidator` | the account's answer for the vouchers its agent signs on such channels, as a validator beside the permission (#673) | Kernel, from the account, when a seller claims or asks | `0x06ba489DDe06CAc102082aC6a769F3906AC4597a` |
+| `DemoCounter` | a demo target | anyone; the agent in demos | `0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3` |
 
 The addresses are the file's current entries [V `contracts/deployments/84532.json`].
 
@@ -115,14 +115,13 @@ Sepolia), refuses only shorter data and ignores bytes past the 64 [V source,
 [#577](https://github.com/postcryptum-research/agent-keys/issues/577): the curve has two such points, and a key
 with x = 0 would be stored and read as none, so that it verifies nothing and
 a second install writes over it [V source,
-`test_install_refusesThePointWithXZero`]. The instance below has the rule;
-the one it replaced on 2026-12-24 was built before it and takes such a key
+`test_install_refusesThePointWithXZero`]. The instance below has the rule,
+as the one before it does; those from before 2026-12-24 take such a key
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md), "The modules that hold keys, as they
 were before").
 
-**Base Sepolia.** `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e`
-(`p256Validator`); earlier, `p256ValidatorV1`, `p256ValidatorV2` and
-`p256ValidatorV3` [V `contracts/deployments/84532.json`].
+**Base Sepolia.** `0xb273D9a23DaAa333E64db1ab19777E10bAC621D1`
+(`p256Validator`); earlier, `p256ValidatorV1` to `p256ValidatorV4` [V `contracts/deployments/84532.json`].
 
 ## P256RecoveryValidator
 
@@ -148,9 +147,9 @@ installed validator to check one without looking at the selectors granted
 to it, so a recovery key that could sign messages would sign permits for the
 account without ever becoming root [V source; `docs/RESILIENCE.md` §0, item 5].
 
-**Base Sepolia.** `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4`
-(`p256RecoveryValidator`); earlier, `p256RecoveryValidatorV1`,
-`p256RecoveryValidatorV2` and `p256RecoveryValidatorV3` [V
+**Base Sepolia.** `0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`
+(`p256RecoveryValidator`); earlier, `p256RecoveryValidatorV1` to
+`p256RecoveryValidatorV4` [V
 `contracts/deployments/84532.json`].
 
 ## TimelockedP256RecoveryValidator
@@ -296,11 +295,11 @@ per (permission id, account) [V source,
 since [#577](https://github.com/postcryptum-research/agent-keys/issues/577): such a key would be stored and
 read as none, verify nothing, and count in `usedIds` for good, because its
 uninstall finds no key and reverts before the count is lowered [V source,
-`test_signerRefusesThePointWithXZero`]. The instance below has the rule; the
-one it replaced on 2026-12-24 was built before it and takes such a key.
+`test_signerRefusesThePointWithXZero`]. The instance below has the rule,
+as the one before it does; those from before 2026-12-24 take such a key.
 
-**Base Sepolia.** `0x45bEDc30Fa5096c71A989006aB96d3268974538F`
-(`p256Signer`); earlier, `p256SignerV1`, `p256SignerV2` and `p256SignerV3`
+**Base Sepolia.** `0xDe183670683619450b54123e5E922a8A59750493`
+(`p256Signer`); earlier, `p256SignerV1` to `p256SignerV4`
 [V `contracts/deployments/84532.json`].
 
 ## AgentPolicy
@@ -478,8 +477,8 @@ canonical encodings only [V source].
     `tokenIds[].total`, and `permission show`, `spent` and `review` read
     the views ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
   - Deployed: the instance of 2026-12-17 on Base Sepolia, Sepolia and Arc
-    testnet was the first with totals, and the current one, which replaced
-    it on 2026-12-18, has them. An instance from before 2026-12-17 refuses
+    testnet was the first with totals, and every one since has them. An
+    instance from before 2026-12-17 refuses
     the form at install and has none of these views
     ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
   - Gas: a mandate without totals reads and writes nothing more. With them,
@@ -750,7 +749,7 @@ refused registration has none, and neither has a call of `x402Authorize` or
 they stand before the EntryPoint's `BeforeExecution`, not beside their
 operation's own `UserOperationEvent`. Both name `msg.sender`, so an account
 can only emit them for itself. `X402Reclaimed` is emitted in execution. The
-instances on the test networks emit the first two in execution
+instances from before 2026-12-31 emit the first two in execution
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)): there an operation that fails in
 execution is charged and leaves no event.
 Errors: `InvalidConfig`, `ForbiddenTarget(target, selector)` (selector 0
@@ -1215,24 +1214,40 @@ which refuses the operation all the same [I].
   the CLI builds the plain form only; a hook needs those two, not a new
   policy.
 
-**Instances.** The current one, `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`,
+**Instances.** The current one, `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`,
 is `agentPolicy` on the five test networks: the divided policy (#251), built
-from commit `e43ff74dccabb8be9e9c46a72bed673f30c915d6` and deployed on
-2026-12-24, with every rule of this section and its parts at
-`0x33Ea6608713c08197CD604008eFBF11f6399253E` (`PolicyInstall`),
-`0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660` (`PolicyViews`) and
-`0x931204F9968676DcBd6F458eBb31b24CCb4bE1F4` (`PolicyRecords`) [V the files in
+from commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` and deployed on
+2026-12-31 (on Arc testnet on 2026-12-28, by a trial whose commit builds the same
+code), with every rule of this section and its parts at
+`0x505E7d9Cd593995F97830be300E71F719d5397EB` (`PolicyInstall`),
+`0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b` (`PolicyViews`) and
+`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F` (`PolicyRecords`) [V the files in
 `contracts/deployments/`, `docs/DEPLOYMENTS.md`]. The instances it replaced
-stay recorded, each with the commit named in `docs/DEPLOYMENTS.md`.
+stay recorded, each with the commit named in `docs/DEPLOYMENTS.md`; each
+lacks what the one after it lacks, and what its own entry says.
 
+- On the five chains: `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`
+  (`agentPolicyV19` on Base Sepolia, `agentPolicyV12` on Sepolia,
+  `agentPolicyV7` on Arc testnet, `agentPolicyV3` on BNB Smart Chain testnet
+  and Arbitrum Sepolia), built from
+  `e43ff74dccabb8be9e9c46a72bed673f30c915d6`: the instance of 2026-12-24,
+  with its parts at `0x33Ea6608713c08197CD604008eFBF11f6399253E`
+  (`policyInstallV5`, and `policyInstallV2` on the last two),
+  `0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660` (`policyViewsV1`) and
+  `0x931204F9968676DcBd6F458eBb31b24CCb4bE1F4` (`policyRecordsV2`). It
+  announces a payment, an order or a judged call when the operation runs and
+  not where it is booked (#702), and has no refund from a venue (#674): no
+  `venueReclaim` and no `venuePaid`, and a call that names no amount is
+  refused. It answers its counts and totals, so a rotation off it carries
+  them.
 - On the five chains: `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`
   (`agentPolicyV18` on Base Sepolia, `agentPolicyV11` on Sepolia,
   `agentPolicyV6` on Arc testnet, `agentPolicyV2` on BNB Smart Chain testnet
   and Arbitrum Sepolia), built from
   `fd7833891db5a21163feeb7060dca434ccfb4d82`: the instance of 2026-12-22,
   with its records code at `0xBd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008`
-  (`policyRecordsV1`) and the current one's other two parts. It has every
-  rule of this section but one: a reclaimed x402 payment in the native
+  (`policyRecordsV1`) and the other two parts of the instance of 2026-12-24.
+  One thing more is missing in it: a reclaimed x402 payment in the native
   token's face returns its charge to the token's budget and not to the
   native one (AK8-11). It answers its counts and totals, so a rotation off
   it carries them.
@@ -1603,9 +1618,9 @@ execution, where the validation rules of ERC-7562 do not apply [V source].
 **Function.** `check(safe, expected)` (view): returns if `safe.nonce()` is
 `expected`, else reverts `SafeNonceMismatch(safe, expected, actual)`.
 
-**Base Sepolia.** `0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219`
+**Base Sepolia.** `0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0`
 (`safeNonceAssert`), the one the current `AgentPolicy` names; earlier,
-`safeNonceAssertV1` [V `contracts/deployments/84532.json`].
+`safeNonceAssertV1` and `safeNonceAssertV2` [V `contracts/deployments/84532.json`].
 
 ## WhitelistPaymaster
 
@@ -1657,9 +1672,9 @@ paymaster stake [I, the source's own comment]; `paymaster stake` exists for
 bundlers that ask for one all the same (`docs/ARCHITECTURE.md`, roadmap
 item 3.5).
 
-**Base Sepolia.** `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb`
+**Base Sepolia.** `0x38Ee9954eF664b6B5CEA0106bba6392E0551410a`
 (`whitelistPaymaster`; its owner is `paymasterOwner` in the same file);
-earlier, `whitelistPaymasterV1` and `whitelistPaymasterV2` [V
+earlier, `whitelistPaymasterV1` to `whitelistPaymasterV3` [V
 `contracts/deployments/84532.json`].
 
 ## IVenueDecoder
@@ -1783,7 +1798,7 @@ untouched [V source]. `checkConfig(config)` (pure) returns true or reverts
 and distinct tokens, a price in both terms, no pair twice; `judge` does not
 rely on it having been asked.
 
-**Base Sepolia.** `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a`
+**Base Sepolia.** `0xAEF952C21B998D595e49Fc2ee8b3835405076DA0`
 (`cowSwapDecoder`), the address it has on Sepolia too, with other code: the
 domain separator it keeps names the chain [V
 `contracts/deployments/84532.json`, `docs/DEPLOYMENTS.md`]. Sepolia's
@@ -2237,16 +2252,18 @@ Gateway wallet of this chain debits and Gateway's minter on another chain
 mints [V source]. It judges an order: the account vouches for the intent's
 EIP-712 digest when Circle asks (ERC-1271), as for a CoW or a Seaport
 order. It also judges one call, a deposit into the wallet. **Deployed on
-Base Sepolia, Arc testnet and Arbitrum Sepolia** on 2026-12-19 and on
-Sepolia on 2026-12-22, at
-`0x2404898Ca32b6c05EB3F0f33cA6a034F69661099` on each
+Base Sepolia, Sepolia, Arc testnet and Arbitrum Sepolia,** at
+`0x3a125c17660468F6f9F6F5757865dF26899bCdf9` on each; the instance before it,
+`0x2404898Ca32b6c05EB3F0f33cA6a034F69661099`, of 2026-12-19 (on Sepolia
+2026-12-22), has the same source
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 `script/Deploy.s.sol` deploys it where the wallet is
 (`0x0077777d7EBA4688BDeF3E311b846F25870A19B9` on each of the four), and records it as `gatewayIntentDecoder`. The CLI's `gateway`
 commands use it ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)); the phone's core
 reads its config from 0.3.17 on and knows the deployed instances, each
-by its code hash: Base Sepolia's and Arc testnet's from 0.3.18 on, Arbitrum
-Sepolia's from 0.3.20 and Sepolia's from 0.3.24. Circle's service takes the account's
+by its code hash: today's from 0.4.4 on, and the one before it, up to core
+0.4.3, on Base Sepolia and Arc testnet from 0.3.18, on Arbitrum
+Sepolia from 0.3.20 and on Sepolia from 0.3.24. Circle's service takes the account's
 70-byte signature for an intent the policy registered, and attests exactly
 that intent [V the live transfer from Base Sepolia into Arc testnet of
 2026-12-19: Circle's attestation, the mint and Circle's burn of the
@@ -2379,9 +2396,10 @@ through a job escrow of [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183)
 (a draft standard) [V source]. A client opens a job for a provider and names an
 evaluator; the client's money waits in the escrow; the evaluator's word
 releases it to the provider or sends it back. The account is the client, and
-the decoder judges the calls it makes as one. **No instance of record yet**, and
-for test networks only; three jobs were run through it on Arc testnet on
-2026-12-28, with a policy of the trial's own
+the decoder judges the calls it makes as one. **On Arc testnet**, at
+`0x63C043e2C40E708a92277c080E86Bdd327fa5596`, and for test networks only;
+three jobs were run through it there on 2026-12-28, in the trial that
+deployed it
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md#a-trial-of-the-source-after-v010-pre5-2026-12-28)). The CLI's `job` commands make these calls
 ([`JOB_ESCROW.md`](JOB_ESCROW.md)), and the phone's review reads the mandate
 that allows them.
@@ -2507,7 +2525,9 @@ description in 20,560 gas, of the 150,000 the policy gives a decoder [V
 [V source]. The account pays an amount into the scheme's escrow for one seller
 and pays each request with a voucher; the seller claims from the channel what
 the vouchers allow. The decoder judges the deposit and the two calls of a
-withdrawal. **No instance yet.** The CLI's `channel` commands use it
+withdrawal. **On four test networks** since 2026-12-31, at an address of its own
+on each, since it holds the chain's USDC
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The CLI's `channel` commands use it
 ([`X402_CHANNELS.md`](X402_CHANNELS.md)), and the phone's review reads the
 mandate that allows it. `script/Deploy.s.sol` deploys it where the chain has the
 escrow, its collector and a USDC that takes EIP-3009 signatures of any length
@@ -2590,7 +2610,8 @@ none twice, a `maxLife` above zero, and a `maxWithdrawDelay` within the escrow's
 but vouchers ([#673](https://github.com/postcryptum-research/agent-keys/issues/673)).
 A seller claims with a voucher the agent signed off chain, the escrow asks the
 account about it by ERC-1271, and Kernel hands the question to this module, which
-the signature names. **No instance yet.** The owner installs it once an account
+the signature names. **On the same four test networks** since 2026-12-31, at
+`0x06ba489DDe06CAc102082aC6a769F3906AC4597a` on each. The owner installs it once an account
 (`owner add-vouchers`), and `script/Deploy.s.sol` records it as
 `voucherValidator`.
 
@@ -2658,8 +2679,9 @@ Value sent to it stays: it has no way to send it out [V source].
 `Incremented(by, count)`. `receive()`: accepts plain transfers. `count()`:
 the getter.
 
-**Base Sepolia.** `0x29da894F3E456CAC92b3EC76710524E74411E99f`
-(`demoCounter`) [V `contracts/deployments/84532.json`]. The earlier one,
+**Base Sepolia.** `0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3`
+(`demoCounter`) [V `contracts/deployments/84532.json`]. The one before it is
+`demoCounterV2`. The first,
 `demoCounterV1` (`0xD2Adc331B867435b82Ceba1D4f7f715eeF9FdbC1`), has code
 that ends in the compiler metadata of an earlier build (solc 0.8.34), so it
 is not byte-equal to what commit `175acbf3a3127e804a45a3e4dd097165f0a4c922`

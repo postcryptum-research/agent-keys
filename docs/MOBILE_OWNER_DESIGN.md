@@ -349,7 +349,7 @@ integers that can exceed 2^53 are decimal strings.
   "laptop": {
     "userOpHash": "0x…",
     "command": "owner operation (root)",
-    "labels": { "0x29da894F3E456CAC92b3EC76710524E74411E99f": "demo counter" },
+    "labels": { "0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3": "demo counter" },
     "agentVersion": "0.1.0",
     "epoch": 4
   }

@@ -215,18 +215,17 @@ fn a_config_the_decoder_refuses_is_refused() {
 #[test]
 fn the_deployed_decoder_is_read_from_the_build_facts() {
     use owner_core::review::open_request_with_build_facts;
-    let decoder = address!("2404898Ca32b6c05EB3F0f33cA6a034F69661099");
+    let decoder = address!("3a125c17660468F6f9F6F5757865dF26899bCdf9");
     let (base_usdc, arc_usdc) = (address!("036CbD53842c5426634e7929541eC2318f3dCF7e"), address!("3600000000000000000000000000000000000000"));
     let arbitrum_usdc = address!("75faf114eafb1BDbe2F0316DF893fd58CE46AA4d");
     let (base_code, arbitrum_code) =
-        (b256!("4377ac63cec36dd886588beee0a02e3614e9651a5816516128913df2df27ffee"), b256!("5f80091121e6d6d26b3e567f89870ea3a509fc38ea8f4b15a9d374f9265a3484"));
+        (b256!("8b8edca83989d1314aca3646673ea3c2b4e8ea3a8d30e6617a0a988734d9cb38"), b256!("3eb8d937464199de63048e9170011adbc83688431525b8fbccbe5594c1e08289"));
     let (sepolia_usdc, sepolia_code) =
-        (address!("1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"), b256!("ed6dd477a88ebdfa69280b3bcfb3b165ff186aba1d871b5dd484c3b3ce6de75f"));
-    // and Arbitrum Sepolia, deployed on 2026-12-19 (Circle's domain 3), and Sepolia, deployed on
-    // 2026-12-22 (domain 0): for each a route out of it, and one into it
+        (address!("1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"), b256!("fada94e3220b8c8fe7eacf3fea5049c5c10f8c8c416ae72677b2b908a000c5e5"));
+    // and Arbitrum Sepolia (Circle's domain 3), and Sepolia (domain 0): for each a route out of it, and one into it
     for (chain, usdc, there, there_usdc, there_name, code) in [
         (84532, base_usdc, 26, arc_usdc, "Arc testnet", base_code),
-        (5042002, arc_usdc, 6, base_usdc, "Base Sepolia", b256!("448d9a0e21013426322fbc6f370705c15c9174e2950b92a767f32e9b45d5f457")),
+        (5042002, arc_usdc, 6, base_usdc, "Base Sepolia", b256!("b1382ec12bca6811dfca9b84fda9ee95176f5592666b3c335e2a77162207b43d")),
         (421614, arbitrum_usdc, 6, base_usdc, "Base Sepolia", arbitrum_code),
         (84532, base_usdc, 3, arbitrum_usdc, "Arbitrum Sepolia", base_code),
         (11155111, sepolia_usdc, 6, base_usdc, "Base Sepolia", sepolia_code),
@@ -234,7 +233,7 @@ fn the_deployed_decoder_is_read_from_the_build_facts() {
     ] {
         let f = owner_core::facts::for_chain(chain);
         let (policy, signer) = (f.trading_policy_modules[0], f.signer_modules[0]);
-        assert_eq!(policy, address!("6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37"));
+        assert_eq!(policy, address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3"));
         let r = GatewayRoute { source_token: usdc, destination_domain: there, destination_contract: MINTER, destination_token: there_usdc, recipient: Address::ZERO, max_fee: U256::from(2_010_000) };
         let config = kernel::gateway_config(3600, true, &[r]);
         let show = |code_hash: B256| {

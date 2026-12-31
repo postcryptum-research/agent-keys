@@ -1858,8 +1858,8 @@ before; an order 154,037, 5,398 more; a call, a transfer and a Safe's
 transaction cost what they did [V 2026-12-27]. The two validations pass the rule checker of a bundler that enforces ERC-7562
 ([`scripts/erc7562`](../scripts/erc7562/README.md), traces 20 and 21).
 
-**What it does not cover.** The instances on the test networks, which emit
-the two events in execution until the next redeploy; and a node that leaves
+**What it does not cover.** The instances on the test networks from before
+2026-12-31, which emit the two events in execution; and a node that leaves
 events out of its answers.
 
 ### Who a token may be paid to (#514)

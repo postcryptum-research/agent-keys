@@ -20,9 +20,9 @@ testnet. On 2026-12-28 it was tried on that network, with a policy and a decoder
 deployed for the trial: one job done and paid, one left unanswered whose money
 came back to the account and to the budget, and a third paid from that budget
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md#a-trial-of-the-source-after-v010-pre5-2026-12-28)).
-The instances of record do not have it yet. The phone's review reads such a
-mandate, but a phone signs only for a decoder whose address and code its build
-knows: until one of record is in a build, it refuses.
+Since 2026-12-31 that policy and that decoder are the current ones on Arc
+testnet, and the phone's build knows them from its core 0.4.4 on: it reviews
+such a mandate and signs it. An earlier build refuses it.
 
 ## The mandate
 

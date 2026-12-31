@@ -10,7 +10,7 @@
   "policy": {
     "allow": [
       {
-        "target": "0x29da894F3E456CAC92b3EC76710524E74411E99f",
+        "target": "0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3",
         "selector": "0xd09de08a"
       }
     ],

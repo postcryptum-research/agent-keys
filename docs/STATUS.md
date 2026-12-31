@@ -145,7 +145,7 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-22)).
 - The fixes of the eighth audit on the test networks — on 2026-12-24 six
   contracts were deployed on all five from commit
-  `e43ff74dccabb8be9e9c46a72bed673f30c915d6`. The current `AgentPolicy`, at
+  `e43ff74dccabb8be9e9c46a72bed673f30c915d6`. That day's `AgentPolicy`, at
   `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37` on each, has a new
   `PolicyRecords`, which returns the native charge of a reclaimed x402
   payment (AK8-11). `P256Validator`, `P256RecoveryValidator` and
@@ -242,11 +242,16 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   2026-12-25:
   [`docs/MCP_SERVER.md`](MCP_SERVER.md).
 - Since the release `v0.1.0-pre.5`, on `master` and in no published version
-  yet. The policy's contracts have changed and wait for the next redeploy of the
-  test networks: what the instances above lack until then is listed in
-  [`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md). One contract is new, the job
-  escrow's decoder. The changed contracts and the new one were tried together
-  on Arc testnet on 2026-12-28, with an account of the trial's own
+  yet. The contracts are on the five test networks since 2026-12-31, every one of
+  them at a new address, from commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`: the
+  policy with a venue's refund, compiled through solc's IR, and for the first
+  time the job escrow's decoder (Arc testnet), the payment channels' decoder
+  and `VoucherValidator` (all but BNB Smart Chain testnet). The current
+  `AgentPolicy` is at `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3` on each. What the
+  instances before them lack is listed in
+  [`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md); the owner app 0.4.28 (core 0.4.4)
+  knows the new ones. The source without the channels was tried first on Arc
+  testnet on 2026-12-28, with an account of the trial's own
   ([the record](DEPLOYMENTS.md#a-trial-of-the-source-after-v010-pre5-2026-12-28)).
   Each is tested on a local chain; what was also run against a test network
   is on its page.
@@ -276,7 +281,8 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
     scheme): a venue decoder and a validator that answers for the agent's
     vouchers up to what the budget was charged for, the CLI's `channel`
     commands, and the phone's review of such a mandate. Tested on a local
-    chain, on no network yet ([`docs/X402_CHANNELS.md`](X402_CHANNELS.md)).
+    chain; its contracts are on four test networks
+    ([`docs/X402_CHANNELS.md`](X402_CHANNELS.md)).
   - The mandate's accounting proved in a model in Lean 4 for a history of
     any length, its histories replayed on the contract
     ([`docs/ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md)); and two lists of
