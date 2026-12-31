@@ -51,19 +51,23 @@ of 2026-12-18, `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), had it for four days, as permission
 `0x61726345`, and the agent's three deliveries of CCTP's messages under
 it: [2026-12-18](#cctp-into-arc-testnet-2026-12-18). The instance of
-2026-12-22, `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`, has it since that
-day, as permission `0x61726349`, and so have the mandates for Gateway and
+2026-12-22, `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`, had it from that
+day, as permission `0x61726349`, and so had the mandates for Gateway and
 USYC there and the one for CCTP on Base Sepolia. A run of each that day:
 [`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-22).
 The instance of 2026-12-24,
-`0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`, has them since 2026-12-25 on
-Arc testnet, the payments mandate as permission `0x6172634f`, and since
-2026-12-24 on Base Sepolia. A run of each, CCTP's on 2026-12-25 under
+`0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`, had them from 2026-12-25 on
+Arc testnet, the payments mandate as permission `0x6172634f`, and from
+2026-12-24 on Base Sepolia, until 2026-12-31. A run of each, CCTP's on 2026-12-25 under
 `0x61726350`, after the owner raised the total its mandate had arrived
 with used up:
 [`REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24).
 It is the first instance that returns a reclaimed x402 payment's native
-charge on Arc (AK8-11, [`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
+charge on Arc (AK8-11, [`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The current
+instance, `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`, has them since
+2026-12-31, the payments mandate as permission `0x61726351`, each with what
+it had spent carried over:
+[`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-instances-of-2026-12-31).
 
 **A payee list for USDC on Arc covers transfers, not gas.** The list holds
 the token's door: the recipient of a transfer, the spender of an approval,

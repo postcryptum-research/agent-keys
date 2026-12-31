@@ -250,7 +250,12 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   `AgentPolicy` is at `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3` on each. What the
   instances before them lack is listed in
   [`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md); the owner app 0.4.28 (core 0.4.4)
-  knows the new ones. The source without the channels was tried first on Arc
+  knows the new ones. The same day the owner of the test accounts moved the
+  mandates of nine of them to the new `P256Signer` and `AgentPolicy` in
+  fifteen operations, seven signed on the phone; their roots and recovery
+  keys stay on the validators of 2026-12-24
+  ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-instances-of-2026-12-31)).
+  The source without the channels was tried first on Arc
   testnet on 2026-12-28, with an account of the trial's own
   ([the record](DEPLOYMENTS.md#a-trial-of-the-source-after-v010-pre5-2026-12-28)).
   Each is tested on a local chain; what was also run against a test network

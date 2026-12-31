@@ -393,7 +393,9 @@ nodes differed more than the mandates: one answers for 200 blocks of logs,
 two had pruned the install's block, others limit the rate of requests; the
 reads above are the ones a node answered whole, and BNB Smart Chain
 testnet's mandate was read through none `[V the command's output for each,
-2026-12-27 05:00 to 05:10 UTC, a build of this change]`.
+2026-12-27 05:00 to 05:10 UTC, a build of this change]`. On 2026-12-31 the
+seven were rotated to the current instances, each under a new id
+([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-instances-of-2026-12-31)).
 
 ## Example
 
