@@ -19,8 +19,9 @@ audit.
   its fix, [#799](https://github.com/postcryptum-research/agent-keys/pull/799),
   was merged on 2026-12-31 at 06:02 as
   `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (below, "The supplementary
-  reading"). The fixes of issues opened the same day in the range's files,
-  and their re-read, are below ("After the reading").
+  reading"); the auditing side re-read the fix at that commit on
+  2026-12-31 and found it sound. The fixes of issues opened the same day in
+  the range's files, and their re-read, are below ("After the reading").
 - **One reading, in five parts.** The range was read by one auditing side
   as five readings of the surfaces that hold or move value in the range,
   each asked to exhibit an input that satisfies the policy and still pays,
@@ -94,8 +95,9 @@ ninth audit.
 **The reading: no Critical, no High, no Medium, no Low and no nit, nothing
 to fix. The supplementary reading: one Medium, `AK10-01`, in the CLI's
 accounting of a channel deposit, fixed by #799 and no finding in the
-contracts.** The headline concern of the request, a voucher answered outside an operation
-that releases value the per-operation policy never gated, is closed by the
+contracts.** The headline concern of the request, a voucher answered
+outside an operation that releases value the per-operation policy never
+gated, is closed by the
 contract's own accounting: every unit a voucher may release is tied to a
 deposit the policy judged and charged to the token's budget when it was
 registered, in ascending order with no repeat, in the channel's token, the
@@ -168,9 +170,9 @@ and grew by the weekly step of #769 in this range.
 - **Not run on a network.** At the audited commit the two new contracts
   had no proof (both are proven since #801, merged on 2026-12-31 as
   `d996f411ab50499f5a934eea9b84606902e8426e`, in this record's base) and
-  they have no instance on a network; the channel's tests ran on a local chain, against
-  stand-ins and against the escrow's and the collector's code read from Base
-  Sepolia. This is a verdict on a reading, not on a run.
+  they have no instance on a network; the channel's tests ran on a local
+  chain, against stand-ins and against the escrow's and the collector's code
+  read from Base Sepolia. This is a verdict on a reading, not on a run.
 
 ## The supplementary reading: a deposit kept without its transaction
 
@@ -213,7 +215,16 @@ read everything else in the range as reconciling with the reading above.
   in review: a registration the mandate refuses leaves the same entry, and
   that refusal held every payment to the seller for the deposit's life
   (`requests_paid_through_a_payment_channel` failed in CI at the first
-  commit of the pull request).
+  commit of the pull request). The auditing side re-read the fix as merged,
+  at `4f608cd8`, on 2026-12-31: the arm that lacked its sibling's guard now
+  carries the registration's nonce and resolves it at the block the channel
+  is read at; a nonce consumed by an operation whose inner call reverted is
+  skipped, since the arm fires only for a deposit the chain does not show
+  registered; the entries pinned are bounded by the deposit's life and
+  cleared once the nonce lands; and the deposit is never lost. Its verdict:
+  the fix is sound, the finding closed in code, a Medium of the accounting
+  reached by a run cut short and a node behind, not by an attacker; nothing
+  else owed on this record.
 - **Its tests**, broken once on purpose by each side: with the pin removed,
   `a_deposit_without_its_transaction_is_not_charged_again` fails at the
   refusal it expects, a second registration going through; against the code
