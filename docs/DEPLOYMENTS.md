@@ -11,7 +11,8 @@ its policy and signer, and an account its root validator and its recovery
 validator, until the owner moves them (`REDEPLOY.md`, "After: the owner's
 steps"). Until then the phone names those instances as superseded and reads
 no mandate on them, and a config written before that date names them too.
-An account set up or moved since 2026-12-24 is on the instances of that day:
+An account set up or moved between 2026-12-24 and 2026-12-31, and not moved
+since, is on the instances of that day:
 its keys on `P256Validator` `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e`,
 `P256RecoveryValidator` `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4`
 or `TimelockedP256RecoveryValidator`
@@ -107,6 +108,16 @@ paymaster and hold its bill to the mandate's USDC limits
 ([`REDEPLOY.md`](REDEPLOY.md#moving-two-accounts-on-base-sepolia-2026-12-26))
 [V each account's root, and `usedIds(account)` on every policy instance
 the chain's deployments file names, read on 2026-12-26 at 13:32 UTC].
+**On 2026-12-31 their owner moved the mandates of those nine accounts to the
+current `P256Signer` and `AgentPolicy`,** in fifteen operations, seven of
+them signed on the phone
+([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-instances-of-2026-12-31)).
+Each root and each recovery key stays on the validators of 2026-12-24. The
+instance of 2026-12-24 holds one mandate of those accounts since, the wrap
+mandate `0x62736335` on BNB Smart Chain testnet, which ends on 2027-01-31,
+and the instance of 2026-12-18 still the three first mandates
+[V each account's root, and `usedIds(account)` on every policy instance its
+chain's deployments file names, read on 2026-12-31 at 16:21 UTC].
 
 **The current `AgentPolicy`** was deployed on 2026-12-31 on Base Sepolia, Sepolia,
 BNB Smart Chain testnet and Arbitrum Sepolia from commit
