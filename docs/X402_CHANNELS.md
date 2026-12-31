@@ -152,7 +152,12 @@ registered, which charges it. Whatever goes wrong after that, the message names 
 deposit, its transaction and until when it can be used, and a run before then
 sends the same one again instead of charging another. Where the node that answers
 has not seen the registration yet, the tool asks again for half a minute and then
-stops, with nothing more charged.
+stops, with nothing more charged. A run cut short between the registration and
+the moment its transaction is known leaves the deposit in the state file without
+one, with the nonce of the operation that was to register it. Until the chain
+shows that nonce used, the next registration takes the same one, so that at most
+one of the two is charged (#798). A registration that was refused charged
+nothing, and holds up no payment after it.
 
 What was signed and what the seller charged is kept in `<config>.channels.json`
 beside the config, for one process at a time. Losing the file loses no money:
