@@ -11,16 +11,24 @@ audit.
 
 - **Date:** 2026-12-30 (UTC); the request was opened at 02:53, the reading
   started at about 03:50 and its report came in at about 04:15. The
-  reading had nothing to fix, so it has no range of fixes of its own; the
-  fixes of issues opened the same day in the range's files, and their
-  re-read, are below ("After the reading").
+  reading itself had nothing to fix. On 2026-12-30 at about 21:35 the
+  auditing side added a supplementary reading of the range, as under the
+  ninth audit, which found one Medium in the CLI's accounting of a channel
+  deposit, numbered `AK10-01`
+  ([#798](https://github.com/postcryptum-research/agent-keys/issues/798));
+  its fix, [#799](https://github.com/postcryptum-research/agent-keys/pull/799),
+  was merged on 2026-12-31 at 06:02 as
+  `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (below, "The supplementary
+  reading"). The fixes of issues opened the same day in the range's files,
+  and their re-read, are below ("After the reading").
 - **One reading, in five parts.** The range was read by one auditing side
   as five readings of the surfaces that hold or move value in the range,
   each asked to exhibit an input that satisfies the policy and still pays,
   moves or releases value wrongly, and each verified against by a second
   pass; what remained was then read again by the auditing side itself at
   the audited commit, the invariant the vouchers rest on first. The report
-  is the union: no finding.
+  is the union: no finding. The supplementary reading that followed found
+  one (`AK10-01`).
 - **State of the project:** test networks only; no transaction was sent to a
   network by the audit.
 - **The base:** `725a3f89bb377ca7fefb5a1ca3abe151b6ae1f55`, `master` after
@@ -81,8 +89,10 @@ ninth audit.
 
 ## Verdict
 
-**No Critical, no High, no Medium. No Low and no nit: nothing to fix.** The
-headline concern of the request, a voucher answered outside an operation
+**The reading: no Critical, no High, no Medium, no Low and no nit, nothing
+to fix. The supplementary reading: one Medium, `AK10-01`, in the CLI's
+accounting of a channel deposit, fixed by #799 and no finding in the
+contracts.** The headline concern of the request, a voucher answered outside an operation
 that releases value the per-operation policy never gated, is closed by the
 contract's own accounting: every unit a voucher may release is tied to a
 deposit the policy judged and charged to the token's budget when it was
@@ -120,8 +130,8 @@ asked to be read hardest held, each tried for a break:
   with a byte changed) holds the two together, and the auditing side read
   it as such.
 
-This is a statement about the source at `0f903d8e`. Nothing was tracked on
-the request issue as a finding.
+This is a statement about the source at `0f903d8e`. The one finding of the
+supplementary reading was tracked as #798 and is below.
 
 ## The lock file against the advisory database
 
@@ -158,6 +168,61 @@ and grew by the weekly step of #769 in this range.
   stand-ins and against the escrow's and the collector's code read from Base
   Sepolia. This is a verdict on a reading, not on a run.
 
+## The supplementary reading: a deposit kept without its transaction
+
+On 2026-12-30, at about 21:35 (UTC), the auditing side added a supplementary
+reading of the range, as under the ninth audit, and its reading of this
+range ended with it. It found one thing, numbered `AK10-01`, Medium, and
+read everything else in the range as reconciling with the reading above.
+
+- **The finding** (`signer/crates/agent-signer/src/channel.rs`;
+  [#798](https://github.com/postcryptum-research/agent-keys/issues/798)).
+  `register_deposit` keeps a deposit in the state file before it sends the
+  registration, on purpose, and writes the transaction's hash only once the
+  operation is included. A run cut short between the two leaves a live
+  deposit without its transaction. `channel_seen` read such a deposit, when
+  the node did not show it registered, as none at all: the catch-all arm
+  dropped it, the caller recomputed what the channel needs, and a second
+  deposit was registered and charged. So a run cut short at that point,
+  then a node behind the registration's block, charged the period's budget
+  and the token's lifetime total twice for one intended deposit. No token is
+  lost: the first deposit stays registered and withdrawable. The sibling
+  case, a deposit whose transaction is known and whose block the node
+  lacks, already failed closed (#777, in the fixes above). Confirmed on
+  both sides on a local chain against the code of `2ba18df0`, the fixes'
+  end `[V]`: a deposit of 500 registered, its transaction removed from the
+  file, a node one block behind, then `channel pay --deposit 500`: 1,000
+  charged.
+- **The fix** ([#799](https://github.com/postcryptum-research/agent-keys/pull/799),
+  merged on 2026-12-31 as `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`). The
+  deposit keeps the EntryPoint nonce its registration is signed for, written
+  in the first save, and the registration is sent pinned to it. A deposit
+  without a transaction that the chain does not show at the block read is
+  decided by the agent's next nonce at that block: above the kept one, the
+  registration can never be included and the entry counts for nothing;
+  equal, the registration is open, and the next one takes the same nonce,
+  so that at most one of the two can ever be included, the second refused
+  by the EntryPoint's own record of the nonce; below, or a file without a
+  nonce from a version before this one, the read fails closed as the
+  sibling does, and is retried. A first fix that refused alone was dropped
+  in review: a registration the mandate refuses leaves the same entry, and
+  that refusal held every payment to the seller for the deposit's life
+  (`requests_paid_through_a_payment_channel` failed in CI at the first
+  commit of the pull request).
+- **Its tests**, broken once on purpose by each side: with the pin removed,
+  `a_deposit_without_its_transaction_is_not_charged_again` fails at the
+  refusal it expects, a second registration going through; against the code
+  before the fix it fails at the double charge; the reviewing side broke it
+  twice more (no pin; a used nonce still waited for).
+  `a_refused_registration_holds_no_payment_up` holds that a registration
+  the mandate refused charges nothing and holds no payment up.
+- **What moved after the fixes' end.** From `2ba18df0` to `4f608cd8` the
+  product paths changed by `channel.rs` and the CLI's local-chain test file
+  alone `[V]`; `contracts/`, `mobile/`, `signer/crates/hw-signer` and the
+  lock files are byte for byte the same from `0f903d8e` to `4f608cd8`. The
+  changelog's Unreleased section carries the entry under this audit's
+  supplementary reading.
+
 ## After the reading: fixes in the range's files
 
 On 2026-12-30, after the report, four issues opened the same day were fixed
@@ -182,7 +247,7 @@ The rest of #785, and the other issues of that day (#779, #780, #781, #783,
 
 The auditing side re-read the six at `e40c7903c970024cb7e8b8f6421e4b1b9fc60ceb`,
 `4876a63fcb67246ca9c40451b2de6c16274eec93` and `2ba18df09ceddbc8d4bbabffe64c48a323ae8f6c`,
-the end of the fixes' range, on 2026-12-30 (UTC), the merges alone and no
+the end of the fixes' range before the supplementary reading, on 2026-12-30 (UTC), the merges alone and no
 new reading of the range `[V]`: none widens what an agent may do or weakens a refusal of the audited
 commit; each is a tightening, a correctness or a resilience fix. The one
 loosening by form, that a mandate for jobs or channels passes the check of
@@ -205,7 +270,7 @@ fixed by #794 the same day (the row above).
 |---|---|
 | `VoucherValidator.sol` (new) | the operation path refuses everything; the voucher path's bound (`_charged`), the window, the pinned decoder, the pause and the nonce floor, the epoch of the pending deposits, the install and the uninstall: clean |
 | `X402ChannelDecoder.sol` (new), `IVenueChannel.sol` (new) | the deposit judged as a venue call and charged whole; a withdrawal judged as a call that charges nothing; the escrow and the collector checked at construction; `checkConfig`: clean |
-| `channel.rs` (new), `main.rs`, `agent.rs`, `chain.rs`, `abi.rs`, `x402.rs`, `job.rs`, `order.rs` | the seller's count against what was charged, the withdrawal against the escrow's balance, the refusals before the key signs; the starter tests of #771: clean |
+| `channel.rs` (new), `main.rs`, `agent.rs`, `chain.rs`, `abi.rs`, `x402.rs`, `job.rs`, `order.rs` | the seller's count against what was charged, the withdrawal against the escrow's balance, the refusals before the key signs; the starter tests of #771: clean by the reading; **`AK10-01` is in `channel.rs`**, found by the supplementary reading and fixed by #799 |
 | `phone.rs`, `Cargo.toml`, `Cargo.lock` | the dropped request's body (#757) and the two pins: clean |
 | `review.rs`, `facts.rs`, `kernel.rs`, `tests/channels.rs` (owner-core) | what the owner is shown against what the decoder enforces, the module's name on install and removal: clean |
 | `tests/anvil_cli.rs`, `tests/fixtures/trading-code.json` | the comparison of the phone's reader with the decoder read as evidence; the fixture held to the build by CI |
