@@ -492,10 +492,10 @@ contract DeployScriptTest is Test {
     /// @dev Against the file as it stands for Base Sepolia.
     function test_theRecordedFileGivesTheExpectedNames() public view {
         string[] memory keys = vm.parseJsonKeys(vm.readFile("deployments/84532.json"), "$");
-        assertEq(script.nextVersionKey(keys, "agentPolicy"), "agentPolicyV19");
-        assertEq(script.nextVersionKey(keys, "safeShapes"), "safeShapesV1");
-        assertEq(script.nextVersionKey(keys, "p256Signer"), "p256SignerV4");
-        assertEq(script.nextVersionKey(keys, "demoCounter"), "demoCounterV2");
-        assertEq(script.nextVersionKey(keys, "cowSwapDecoder"), "cowSwapDecoderV1");
+        assertEq(script.nextVersionKey(keys, "agentPolicy"), "agentPolicyV20");
+        assertEq(script.nextVersionKey(keys, "safeShapes"), "safeShapesV2");
+        assertEq(script.nextVersionKey(keys, "p256Signer"), "p256SignerV5");
+        assertEq(script.nextVersionKey(keys, "demoCounter"), "demoCounterV3");
+        assertEq(script.nextVersionKey(keys, "cowSwapDecoder"), "cowSwapDecoderV2");
     }
 }

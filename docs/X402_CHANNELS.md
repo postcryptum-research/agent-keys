@@ -16,9 +16,10 @@ vouchers has to know.
 
 **Where it stands.** In the contracts, the command-line tool and the phone's
 review, and tested on a local chain, against stand-ins of the escrow and its
-collector and against the code of both deployed on Base Sepolia. No instance is
-on any network yet, so nobody can use it today: it comes with the next
-deployment.
+collector and against the code of both deployed on Base Sepolia. Its contracts
+are on Base Sepolia, Sepolia, Arc testnet and Arbitrum Sepolia since 2026-12-31
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). No channel has been opened on a network
+under a mandate yet.
 
 ## How the budget holds
 

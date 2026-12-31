@@ -487,7 +487,7 @@ The build knows the instances deployed on 2026-12-24 on the five test
 networks ([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), each at one
 address on all of them, with everything the build before it knew.
 
-- The current `AgentPolicy` is at
+- The `AgentPolicy` of that day is at
   `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`. It holds what the instance
   of 2026-12-22 held, and its records code returns the native charge of a
   reclaimed x402 payment where the mandate has a native face (AK8-11 of the
@@ -530,6 +530,41 @@ Without the document the review says, in bold, that the document the hash
 stands for was not shown; the build before this one said that it does not
 know what the hash stands for. The build knows the modules of the build
 before it and nothing else changes.
+
+No run of this build is recorded here yet.
+
+## The modules of 2026-12-31 (version 0.4.28, core 0.4.4)
+
+The build knows the instances deployed on 2026-12-31 on the five test
+networks ([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with
+everything the build before it knew.
+
+- The current `AgentPolicy` is at
+  `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`. The instance of 2026-12-24
+  and its three parts are named as superseded. No new mandate is read on it,
+  and a rotation off it to the current one carries its counts, held to its
+  code hash, as off those of 2026-12-22, 2026-12-18, 2026-12-17 and
+  2026-12-03.
+- `P256Validator`, `P256RecoveryValidator`, `TimelockedP256RecoveryValidator`
+  and `P256Signer` are the instances of the same day. Those they replaced
+  are named as superseded: no mandate may name a validator of any age as a
+  target, a recovery key on a superseded validator is read as one that can
+  take the account over, and a mandate is read with the current signer
+  alone.
+- Every venue's decoder but those of rules is the instance of that day, held
+  to the code hash read from each chain. A mandate that names a replaced
+  decoder is refused.
+- Two kinds of venue are known on a network for the first time: work paid
+  through the job escrow of ERC-8183 on Arc testnet
+  ([`docs/JOB_ESCROW.md`](../../docs/JOB_ESCROW.md)), and payment channels at
+  x402's escrow on the four networks with a USDC of Circle's
+  ([`docs/X402_CHANNELS.md`](../../docs/X402_CHANNELS.md)). With the second
+  the build knows `VoucherValidator`, the module a channel's vouchers are
+  signed through.
+- It is the first numbered build with what the ninth audit
+  ([#747](https://github.com/postcryptum-research/agent-keys/issues/747)) and
+  the automated review after it asked of the phone's review;
+  [`CHANGELOG.md`](../../CHANGELOG.md) names each fix.
 
 No run of this build is recorded here yet.
 

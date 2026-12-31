@@ -915,7 +915,8 @@ The `batch-settlement` scheme has a command of its own, `agent-signer channel
 pay`, for payments too small for an operation each: the agent pays an amount
 into a channel with one seller, charged to the budget whole, and pays each
 request with a signature ([`X402_CHANNELS.md`](X402_CHANNELS.md)). It is built
-and tested on a local chain, and its contracts are on no network yet. How a
+and tested on a local chain, and its contracts are on four test networks since
+2026-12-31 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). How a
 mandate could hold `upto` is a design, with nothing built
 ([#673](https://github.com/postcryptum-research/agent-keys/issues/673)).
 

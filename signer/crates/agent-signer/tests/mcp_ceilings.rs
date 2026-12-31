@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 const WEI: &str = "AGENT_SIGNER_MCP_MAX_WEI";
 const PAYMENT: &str = "AGENT_SIGNER_MCP_MAX_PAYMENT";
 const TOKEN: &str = "0x0000000000000000000000000000000000000001";
-const COUNTER: &str = "0x29da894F3E456CAC92b3EC76710524E74411E99f";
+const COUNTER: &str = "0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3";
 
 /// The env file of one test: endpoints nothing listens at.
 fn env_file(test: &str) -> PathBuf {

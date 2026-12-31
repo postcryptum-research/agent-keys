@@ -55,7 +55,7 @@ it: [2026-12-18](#cctp-into-arc-testnet-2026-12-18). The instance of
 day, as permission `0x61726349`, and so have the mandates for Gateway and
 USYC there and the one for CCTP on Base Sepolia. A run of each that day:
 [`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-22).
-The instance current since 2026-12-24,
+The instance of 2026-12-24,
 `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`, has them since 2026-12-25 on
 Arc testnet, the payments mandate as permission `0x6172634f`, and since
 2026-12-24 on Base Sepolia. A run of each, CCTP's on 2026-12-25 under
@@ -680,8 +680,9 @@ hostile answers of the API among them [V
 
 **The decoder** is
 [`0x2404898Ca32b6c05EB3F0f33cA6a034F69661099`](https://sepolia.basescan.org/address/0x2404898Ca32b6c05EB3F0f33cA6a034F69661099)
-on both chains, deployed on 2026-12-19 from
-`3630cd648b3997e4dd52773f757c4cb44c30619f`, the merge of #518. Its code
+on both chains in these runs, deployed on 2026-12-19 from
+`3630cd648b3997e4dd52773f757c4cb44c30619f`, the merge of #518 (the current
+instance, from the same source, is in [`DEPLOYMENTS.md`](DEPLOYMENTS.md)). Its code
 differs by chain only in the wallet's Circle domain, an immutable (6 on
 Base Sepolia, 26 on Arc testnet), so the phone's build knows it by two code
 hashes ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The phone's core reads a

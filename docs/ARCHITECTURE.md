@@ -220,8 +220,8 @@ much, not that the agent's machine is trusted.
 The table above says what each control protects against; this list says
 whether the controls, together, leave an operation that passes them and
 drains the account. For a mandate installed on a policy with the rules of
-#514 (the test networks' current instance and the one of 2026-12-22 before
-it, [`DEPLOYMENTS.md`](DEPLOYMENTS.md)), none is known: a token and a token id
+#514 (the test networks' current instance and those of 2026-12-24 and
+2026-12-22 before it, [`DEPLOYMENTS.md`](DEPLOYMENTS.md)), none is known: a token and a token id
 are paid to a list or to nobody, gas is held to the mandate's ceiling, and
 a paymaster is one the owner named, whose bill in a token is charged to
 that token's limits at the owner's price. What stands beside the policy
@@ -273,8 +273,8 @@ so it was divided (#251), step by step, each step measured. The goal:
 one policy at one address for good, and every part that may change, or be
 switched off, outside it. This section describes the division as it
 stands in the source, which is what the test networks run: the instance
-they have now was deployed on 2026-12-24 from
-commit `e43ff74dccabb8be9e9c46a72bed673f30c915d6`
+they have now was deployed on 2026-12-31 from
+commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The first instance of the division, of
 2026-11-28, had the install alone in a part of its own, created by the
 policy's constructor. The one of 2026-12-22 went two steps further, and the
@@ -605,8 +605,8 @@ also reads, the arguments of `addmod` and `mulmod` are plain values, and the one
 assembly block that reads a value narrower than a word (`_isDelegation`) is
 followed by a comparison, which cleans it [V the syntax trees of the build, and
 a run of that block on memory full of ones, 2026-12-27]. The instances on the
-test networks are from the direct pipeline until the next redeploy
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
+test networks are from the IR since 2026-12-31; those before them are from the
+direct pipeline ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 
 ### One budget where the native token is an ERC-20 too
 
@@ -844,7 +844,7 @@ Lessons that cost real debugging time:
     deposit|sponsor` and `--sponsored` on `op send` / `demo`. Today that
     address is recorded as `whitelistPaymasterV1`; the current paymaster
     (`whitelistPaymaster` in `deployments/84532.json`,
-    `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb`) gives each account a gas
+    `0x38Ee9954eF664b6B5CEA0106bba6392E0551410a`) gives each account a gas
     budget and a per-operation cap (`paymaster sponsor --budget
     --max-per-op`), and `paymaster stake` exists.
   - *3.3 done (2026-10-20).* **Rotation and revocation:** root operations
