@@ -252,9 +252,12 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   [`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md); the owner app 0.4.28 (core 0.4.4)
   knows the new ones. The same day the owner of the test accounts moved the
   mandates of nine of them to the new `P256Signer` and `AgentPolicy` in
-  fifteen operations, seven signed on the phone; their roots and recovery
-  keys stay on the validators of 2026-12-24
-  ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-instances-of-2026-12-31)).
+  fifteen operations, seven signed on the phone
+  ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-instances-of-2026-12-31)),
+  and the five recovery keys they hold to the new recovery validators in
+  ten more, eight signed on the phone
+  ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-the-recovery-keys-to-the-validators-of-2026-12-31));
+  their roots stay on the `P256Validator` of 2026-12-24.
   The source without the channels was tried first on Arc
   testnet on 2026-12-28, with an account of the trial's own
   ([the record](DEPLOYMENTS.md#a-trial-of-the-source-after-v010-pre5-2026-12-28)).
