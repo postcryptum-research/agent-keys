@@ -67,8 +67,10 @@ No pin under `contracts/lib` moved, nothing in `signer/crates/hw-signer`,
 `mobile/android` or `mobile/ios` changed, and no contract of the range
 before this one was edited: the three contracts are new files `[V]`. Outside
 the owed set by the rule: `experimental/`, the tests and proofs
-(`contracts/test`, which the range grew by `X402Channel.t.sol` and
-`P256RecoveryProof.t.sol`), the scripts and the docs.
+(`contracts/test`, which the range grew by `X402Channel.t.sol` and the
+proofs of #760, #761 and #763: `P256ValidatorProof`, `P256SignerProof` and
+`TimelockProof` with their samples, the shared `P256ProofBase.sol`, the
+mocked precompile and `P256Lemmas.k`), the scripts and the docs.
 
 ## Method
 
@@ -163,8 +165,10 @@ and grew by the weekly step of #769 in this range.
   of both read from Base Sepolia; the escrow itself is outside this range,
   and the owner's choice when a mandate pins the venue
   ([`THIRD_PARTIES.md`](../../docs/THIRD_PARTIES.md)).
-- **Not run on a network.** The two new contracts have no proof and no
-  instance on a network; the channel's tests ran on a local chain, against
+- **Not run on a network.** At the audited commit the two new contracts
+  had no proof (both are proven since #801, merged on 2026-12-31 as
+  `d996f411ab50499f5a934eea9b84606902e8426e`, in this record's base) and
+  they have no instance on a network; the channel's tests ran on a local chain, against
   stand-ins and against the escrow's and the collector's code read from Base
   Sepolia. This is a verdict on a reading, not on a run.
 
@@ -198,7 +202,8 @@ read everything else in the range as reconciling with the reading above.
   deposit keeps the EntryPoint nonce its registration is signed for, written
   in the first save, and the registration is sent pinned to it. A deposit
   without a transaction that the chain does not show at the block read is
-  decided by the agent's next nonce at that block: above the kept one, the
+  decided by the agent's next nonce at that block: above the kept one, or
+  under another permission's key (a rotation between the two runs), the
   registration can never be included and the entry counts for nothing;
   equal, the registration is open, and the next one takes the same nonce,
   so that at most one of the two can ever be included, the second refused
@@ -212,16 +217,21 @@ read everything else in the range as reconciling with the reading above.
 - **Its tests**, broken once on purpose by each side: with the pin removed,
   `a_deposit_without_its_transaction_is_not_charged_again` fails at the
   refusal it expects, a second registration going through; against the code
-  before the fix it fails at the double charge; the reviewing side broke it
-  twice more (no pin; a used nonce still waited for).
-  `a_refused_registration_holds_no_payment_up` holds that a registration
-  the mandate refused charges nothing and holds no payment up.
+  before the fix it fails at the double charge. The reviewing side broke
+  the rules twice more on its branch: with no pin, the first test fails;
+  with a used nonce still waited for, the second,
+  `a_refused_registration_holds_no_payment_up`, which holds that a
+  registration the mandate refused charges nothing and holds no payment
+  up.
 - **What moved after the fixes' end.** From `2ba18df0` to `4f608cd8` the
   product paths changed by `channel.rs` and the CLI's local-chain test file
-  alone `[V]`; `contracts/`, `mobile/`, `signer/crates/hw-signer` and the
-  lock files are byte for byte the same from `0f903d8e` to `4f608cd8`. The
-  changelog's Unreleased section carries the entry under this audit's
-  supplementary reading.
+  alone `[V]`. From `0f903d8e` to `4f608cd8`, by `git diff --name-only`,
+  `contracts/src`, `contracts/lib`, `contracts/foundry.toml`,
+  `signer/crates/hw-signer`, `signer/Cargo.toml`, both Cargo lock files,
+  `mobile/android` and `mobile/ios` are the same `[V]`; `mobile/owner-core`
+  moved by #775, #784 and #791 (the tables below), and `contracts/test`
+  grew by proofs. The changelog's Unreleased section carries the entry
+  under this audit's supplementary reading.
 
 ## After the reading: fixes in the range's files
 
@@ -242,8 +252,20 @@ files held when the release was cut.
 | the review of #792 | #792 | `4876a63fcb67246ca9c40451b2de6c16274eec93` | `permission spent` under a budget per period takes any JSON-RPC refusal of an old block by the node, and not error 4444 alone, as a block the node does not serve; a rate limit or a transport error still ends the search, and where the node does not reach back to the window the refusal carries the node's words (`first_block_at` in `review.rs`, a read the owner makes, no signing path) |
 | #793 | #794 | `2ba18df09ceddbc8d4bbabffe64c48a323ae8f6c` | the same function: where the block right before the answer was refused, the command refuses in every case, without comparing the answer's time with the window's start, so that a refused block in the window's first second is never missed; a pruned node whose first served block is the window's first now refuses although nothing was missed |
 
-The rest of #785, and the other issues of that day (#779, #780, #781, #783,
-#786), lie in files before or outside the range.
+Five more pull requests of that day changed product code in files the
+scope's table lists, in lines older than the range: #784, #787, #788, #789
+and #791. The rest of #785 lies in lines older than the range as well. The
+tag carries them. They were read by the project's review of each at its
+head, approved by the other side before the merge, and not by this audit's
+re-read `[V]`:
+
+| Issue | Fix | Merge on `master` | What |
+|---|---|---|---|
+| #779 | #784 | `17d43c93648c3df91b867ebf70c608b94288c5c3` | `permission read` shows the mandate in force, or says why it cannot (`chain.rs`, `abi.rs`, `identity.rs`, `read.rs`; `kernel.rs` of the phone's core: `decode_execute` answers nothing for a batch in the mode that goes on after a failed call) |
+| #780 | #787 | `81a063abb5bfb8e90a4612feadac1abe3f7e8dc2` | a removal of a mandate counts no failed read as nothing, and no key in a URL stays readable (`chain.rs`) |
+| #781 | #788 | `d5c1a318eee860f7507b00ed2dc39901fddb35d5` | x402 and its records: an odd answer stalls, misleads or charges for nothing no longer (`chain.rs`, `main.rs`, `mcp.rs`, `offer_receipt.rs`, `payments.rs`, `x402.rs`) |
+| #783 | #789 | `6d831214c5577dd16a1d9a314475cd43e5e65c0a` | identity and job: a step that succeeded is said to have, and no file on record is written over (`agent.rs`, `chain.rs`, `identity.rs`, `job.rs`, `main.rs`, `order.rs`, `recovery.rs`) |
+| #786 | #791 | `e40c7903c970024cb7e8b8f6421e4b1b9fc60ceb` | texts that say what the code does, and four calls before the budget that hid them (`gateway.rs`, `job.rs`, `main.rs`, `order.rs`; `review.rs` of the phone's core: one `pub`) |
 
 The auditing side re-read the six at `e40c7903c970024cb7e8b8f6421e4b1b9fc60ceb`,
 `4876a63fcb67246ca9c40451b2de6c16274eec93` and `2ba18df09ceddbc8d4bbabffe64c48a323ae8f6c`,
@@ -253,11 +275,12 @@ commit; each is a tightening, a correctness or a resilience fix. The one
 loosening by form, that a mandate for jobs or channels passes the check of
 the venue's terms at the install (`comes_with_none`), is a correction, since
 those venues carry their terms with each operation and not up front, and it
-comes with the refusal of a mandate that could never pay. `contracts/`,
-`mobile/`, `signer/crates/hw-signer` and the Cargo lock files are byte for
-byte the same from `0f903d8e` to `2ba18df0`, checked by both sides: the
-invariant the vouchers rest on is untouched, and no fix reached the chain's
-refusal. One pre-existing point the re-read of #792 noted, not a finding
+comes with the refusal of a mandate that could never pay. `contracts/src`,
+`contracts/lib`, `contracts/foundry.toml`, `signer/crates/hw-signer` and
+the Cargo lock files are the same from `0f903d8e` to `2ba18df0` `[V]`
+(`mobile/owner-core` is not: #775 in the table, and #784 and #791 below);
+the invariant the vouchers rest on is untouched, and no fix reached the
+chain's refusal. One pre-existing point the re-read of #792 noted, not a finding
 of this audit and not worsened by it: at a node whose first served block is
 the window's first block to the second, a refused block before it could
 carry the same second, which the check `first > time` could not see; a
@@ -280,12 +303,14 @@ fixed by #794 the same day (the row above).
 - The Foundry tests that skip themselves without a fork, and the Kontrol and
   Halmos proofs, which the reading did not run itself; CI's runs on the
   range's pull requests are the ones relied on: #752's 20 checks green at
-  its head and run 52666150319 of `ci` green at its merge `[V]`. No proof
-  covers the two new contracts (a note of the request, #663): the proofs
-  merged in this range (#760, #761, #763, with #764's limits) are of
-  `P256Validator`, `P256Signer` and `TimelockedP256RecoveryValidator`, and
-  those of the recovery key (#767) and the gas sponsor (#773) came after the
-  audited commit.
+  its head and run 52666150319 of `ci` green at its merge `[V]`. At the
+  audited commit no proof covered the two new contracts (a note of the
+  request, #663): the proofs merged in this range (#760, #761, #763, with
+  #764's limits) are of `P256Validator`, `P256Signer` and
+  `TimelockedP256RecoveryValidator`; those of the recovery key (#767), the
+  gas sponsor (#773) and the two contracts themselves (#801,
+  `VoucherValidator` and `X402ChannelDecoder` under Kontrol and Halmos, with
+  52 breaks) came after the audited commit.
 - Physical TPM, Secure Enclave, YubiKey, Android and iOS: read as source and
   run by their authors on hardware; the audit ran none.
 - Live networks, bundlers, sellers, the escrow and its collector as deployed:
@@ -304,8 +329,11 @@ it stands"). The instances of record on the five test networks are of
 2026-12-24, from `e43ff74dccabb8be9e9c46a72bed673f30c915d6` (the eighth
 audit's fixes); the contracts of the ninth audit's range ran once on Arc
 testnet as a trial on 2026-12-28 (its record). The redeploy of the five
-networks and the release `v0.1.0-pre.6` follow this audit, in the order
-agreed in #747: the release is made on what the networks then carry, and
-its notes name both audits and the commit the tag goes on
+networks, built from `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (the
+commit this record names as the end of the fixes' range; the contracts'
+bytecode is the audited commit's), and the release `v0.1.0-pre.6` follow
+this audit, in the order agreed in #747: the release is made on what the
+networks then carry, and its notes name both audits and the commit the tag
+goes on
 (`docs/releases/v0.1.0-pre.6.md`). What the instances lack until then is on
 the deployments page ([`DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)).
