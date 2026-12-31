@@ -286,8 +286,10 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
     scheme): a venue decoder and a validator that answers for the agent's
     vouchers up to what the budget was charged for, the CLI's `channel`
     commands, and the phone's review of such a mandate. Tested on a local
-    chain; its contracts are on four test networks
-    ([`docs/X402_CHANNELS.md`](X402_CHANNELS.md)).
+    chain; its contracts are on four test networks, and on 2026-12-31 one
+    channel was opened, paid from, claimed through the x402 project's public
+    test service and emptied on Base Sepolia
+    ([`docs/X402_CHANNELS.md`](X402_CHANNELS.md#a-channel-on-base-sepolia-2026-12-31)).
   - The mandate's accounting proved in a model in Lean 4 for a history of
     any length, its histories replayed on the contract
     ([`docs/ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md)); and two lists of
