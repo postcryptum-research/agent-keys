@@ -1487,6 +1487,8 @@ named next read with Kernel's `permissionConfig` at 16:26 UTC].
   (["After: the owner's steps"](#after-the-owners-steps)), so with the
   current deployments file the CLI finds none for these five accounts [I
   from `recovery_in_use` in `agent-signer/src/recovery.rs`; not tried].
+  Their owner moved the five keys later that day
+  ([below](#moving-the-recovery-keys-to-the-validators-of-2026-12-31)).
 - **One mandate on the instance of 2026-12-24:** `0x62736335` on BNB Smart
   Chain testnet, the wrap mandate of 2026-12-25, with the `P256Signer` of
   2026-12-24; it ends on 2027-01-31.
@@ -1499,6 +1501,90 @@ No other instance holds a permission of these accounts. The accounts of the
 experiment in `experimental/hybrid`, and
 `0xEdB645B14e2f952C5784e34949b58F0826fBc9E9` on Base Sepolia, were not part
 of these moves either.
+
+### Moving the recovery keys to the validators of 2026-12-31
+
+The five test accounts that hold a recovery key had kept it on the recovery
+validator of 2026-12-24 it was on (above). On 2026-12-31, between 20:07 and
+20:16 UTC, their owner moved each key to the current validator of its kind,
+in the two steps of ["After: the owner's steps"](#after-the-owners-steps):
+`owner add-recovery`, which installs the config's recovery key on the
+current validator and allows it `changeRootValidator`, and then `owner
+remove-recovery --earlier`, which takes the key off the earlier one. In that
+order an account has a recovery key at every moment. The key of
+`0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` takes the account over at once,
+as it did, and went to `P256RecoveryValidator`
+`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4` in place of
+`0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4`. The keys of the phone's four
+accounts wait ten minutes, as they did, and went to
+`TimelockedP256RecoveryValidator`
+`0x197D696d5f8001ECFFA033B6c90f5Df5398290Be` in place of
+`0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860`. Each of the ten steps is one
+operation signed by the account's owner key, two by a key in secure
+hardware and eight on the phone, delivered through the CLI's own
+`handleOps` and paid by the account. The CLI was built from commit
+`4032b6c8880f641c756e99b05bca82b784cc1f1d`, as for the last six moves
+above, and the phone's app was the Android owner app 0.4.28 with core
+0.4.4 [I: the build of those moves; it was not read again in these runs].
+Every one succeeded [V each receipt and its `UserOperationEvent`, which
+names the account as the sender, no paymaster and success, and each block's
+time, read through public nodes, other than the ones the moves used, on
+2026-12-31 at 20:19 UTC].
+
+| Chain | Account | Step | Signed | Transaction | Block, time (UTC), gas |
+|---|---|---|---|---|---|
+| Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` | `owner add-recovery`: the key on the current `P256RecoveryValidator`, with no delay | its owner key, in secure hardware | `0x51a39c3c387669a5717fc79351ac413aa2d8dd797f131f83a4d84032702bf432` | 79128904, 2026-12-31 20:07:29, 230078 gas |
+| Base Sepolia | the same | `owner remove-recovery --earlier 0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4`: the key off the earlier validator | the same key | `0x5ea26fb8422299a329b50be486b66903f73ea5b98def4ff6a77965b63a88f037` | 79128989, 20:07:46, 141484 gas |
+| Arc testnet | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `owner add-recovery`: the key on the current `TimelockedP256RecoveryValidator`, behind ten minutes | on the phone | `0x1edd8a63142f16f10af1f4ee4dc90648dce65f17b1bdcb6fefa115f3dd0fbf69` | 80276612, 20:09:04, 253172 gas |
+| Arc testnet | the same | `owner remove-recovery --earlier 0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860`: the key off the earlier validator | on the phone | `0x4f72d5d417466da045a9a11f74d5940bdf010bb6edccd5017e6d5c0b8b4b4555` | 80276675, 20:09:35, 150510 gas |
+| Sepolia | `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd` | `owner add-recovery`, as on Arc testnet | on the phone | `0xabb4c00ed287666d3fbe9135a156409ca50b83bb8847ef04798cf4d8d7912f70` | 12451094, 20:10:36, 793544 gas |
+| Sepolia | the same | `owner remove-recovery --earlier`, as on Arc testnet | on the phone | `0x5315f42a108c7c84527cd0e932907d6d632390a2ea61f2ddccf11dc9e8838127` | 12451097, 20:11:12, 250707 gas |
+| BNB Smart Chain testnet | `0xB6fB5D2C5645b01192C6B4FF9b7c9173c5D581AE` | `owner add-recovery`, as on Arc testnet | on the phone | `0xba86db49cddd5ab4ba19723671f0e5e5392250360210f447487405c4d0007ff8` | 151746766, 20:13:14, 253091 gas |
+| BNB Smart Chain testnet | the same | `owner remove-recovery --earlier`, as on Arc testnet | on the phone | `0xeca8fa021cb92eeacb3029221d372f42f292224c4ee69c80b55ba3da84b5f990` | 151746905, 20:14:18, 141718 gas |
+| Arbitrum Sepolia | `0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0` | `owner add-recovery`, as on Arc testnet | on the phone | `0xee22db3cdea5aedf4df76007854d86a5510b2b61e7b4ff548cce8d060ba6aa4c` | 342920463, 20:15:19, 253100 gas |
+| Arbitrum Sepolia | the same | `owner remove-recovery --earlier`, as on Arc testnet | on the phone | `0x9f69851d10059a47192677197842f89c48202dcd5a04badca1ad576739d101e0` | 342920598, 20:15:54, 141751 gas |
+
+**After the ten** [V `isInitialized(account)` and `publicKeys(account)` on
+the two current and the two earlier recovery validators, `recovery(account)`
+on the current one with a delay and Kernel's `rootValidator()`, for each of
+the five accounts, read through public nodes on 2026-12-31 at 20:19 UTC]:
+
+- **Each key is on the current validator of its kind, and on no other.**
+  The earlier validators hold no key of these accounts: `isInitialized` is
+  false and the key they give is zero.
+- **It is the key it was.** In the block before each second step the
+  current validator and the earlier one gave the same key for the account
+  [V `publicKeys(account)` on both at that block, read through the same
+  public nodes at 20:21 UTC].
+- **The delay is as it was:** 600 seconds on the four, with no start on
+  record.
+- **The roots did not move:** each is on `P256Validator`
+  `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e`.
+- **The CLI finds the keys.** `owner status` gives the current validator as
+  installed and allowed to take root, and `health` reads the recovery key as
+  the one expected and raises no alarm [V the CLI's output after each
+  second step]. Before the move its `owner recover` found none for these
+  accounts (#812).
+
+**What the phone was shown.** The CLI's print of the phone's review named,
+for the first step, "Install a recovery key", able "to take over this account
+10 minutes after a start that is seen on chain", with the warning "Short
+recovery delay"; and for the second, "Remove the recovery key" with the
+earlier validator's address and "TimelockedP256RecoveryValidator v1
+(superseded) (verified in this build)". Each of the eight was signed on the
+phone, and the CLI verified the signature against the owner key [V the
+CLI's prints; the phone's screen was not recorded].
+
+**The moves were rehearsed first.** Earlier that day each was run on a local
+fork of its chain, with stand-in keys in place of the owner's and of the
+recovery key: the two steps, and after them a recovery through the current
+validator, at once on the fork of Base Sepolia and, on the other four, with
+its start, a refusal before the ten minutes were over and the takeover
+after them [V the rehearsals' records]. No owner's signature was
+rehearsed.
+
+- **Not shown by these runs:** a recovery through a validator of 2026-12-31
+  on a real network; what the phone's screen showed; the iOS owner app.
 
 ## Withdrawing a module
 

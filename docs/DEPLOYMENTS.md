@@ -112,7 +112,12 @@ the chain's deployments file names, read on 2026-12-26 at 13:32 UTC].
 current `P256Signer` and `AgentPolicy`,** in fifteen operations, seven of
 them signed on the phone
 ([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-instances-of-2026-12-31)).
-Each root and each recovery key stays on the validators of 2026-12-24. The
+Each root stays on the `P256Validator` of 2026-12-24. The five recovery
+keys those accounts hold went to the current recovery validators the same
+day, in ten more operations, eight of them signed on the phone
+([`REDEPLOY.md`](REDEPLOY.md#moving-the-recovery-keys-to-the-validators-of-2026-12-31))
+[V each key on the current validator of its kind and none on an earlier
+one, read on 2026-12-31 at 20:19 UTC]. The
 instance of 2026-12-24 holds one mandate of those accounts since, the wrap
 mandate `0x62736335` on BNB Smart Chain testnet, which ends on 2027-01-31,
 and the instance of 2026-12-18 still the three first mandates
