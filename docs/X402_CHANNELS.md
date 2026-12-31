@@ -18,8 +18,10 @@ vouchers has to know.
 review, and tested on a local chain, against stand-ins of the escrow and its
 collector and against the code of both deployed on Base Sepolia. Its contracts
 are on Base Sepolia, Sepolia, Arc testnet and Arbitrum Sepolia since 2026-12-31
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). No channel has been opened on a network
-under a mandate yet.
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). On that day an agent under a mandate
+opened a channel on Base Sepolia, paid three requests from it, the seller
+claimed them through the x402 project's public test service, and the agent took
+the rest back ([the run](#a-channel-on-base-sepolia-2026-12-31)).
 
 ## How the budget holds
 
@@ -284,3 +286,80 @@ the code deployed on Base Sepolia, and the phone's review in
 `mobile/owner-core/tests/channels.rs`.
 [`FUZZING.md`](FUZZING.md#requests-paid-through-a-payment-channel-channel) says
 what they hold and which rules were broken to see them fail.
+
+## A channel on Base Sepolia, 2026-12-31
+
+One channel was opened, paid from, claimed and emptied on Base Sepolia, with
+nothing of this project's on the seller's side.
+
+- **The payer** is the test account
+  `0xae7b1a3f214d27C55129896CD92B742C311C8BC8`, its owner's key and its agent's
+  key each in secure hardware. The CLI was built from commit
+  `4032b6c8880f641c756e99b05bca82b784cc1f1d`.
+- **The mandate** is `0x63686e31`, added for this run: one venue of kind
+  `channels` at `X402ChannelDecoder`
+  `0x7e20036d0fA06E975AF51a729f2C7370f61029e3` with one seller,
+  `maxWithdrawDelay` 900 and `maxLife` 1800; of USDC
+  `0x036CbD53842c5426634e7929541eC2318f3dCF7e` at most 100000 a deposit, 200000
+  a day and 400000 in all (0.10, 0.20 and 0.40 USDC); it ends on 2027-03-31
+  00:00 UTC.
+- **The seller** is a server made for the run from the x402 project's own
+  library for sellers (`@x402/express`, `@x402/core` and `@x402/evm` 2.35.0),
+  asking 0.01 USDC a page in the `batch-settlement` scheme, with a key made for
+  the run, `0xE0f50a0aF8f03Bc845d8E9CCcdC3E200753F2194`.
+- **The service** that verified each payment and sent the deposit, the claim
+  and the settlement is the x402 project's public test service,
+  `https://x402.org/facilitator`, from its own address
+  `0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf`.
+
+| Step | Sent by | Transaction | Block, time (UTC), gas |
+|---|---|---|---|
+| the owner installs the validator of vouchers (`owner add-vouchers`) | the CLI, an operation signed by the owner's key | `0xe12f13845233cfdff7916d6a0a6c8d3766c6b13ef0e3e91f58f4ad0d337eccbb` | 79081452, 17:29:19, 152,443 |
+| the owner adds the mandate (`permission add`) | the CLI, an operation signed by the owner's key | `0x166c60f279332918b4913850d56d5f0f8d236ed0673c5fa9316f12237035f1e3` | 79081482, 17:29:25, 694,399 |
+| the first page: the agent registers a deposit of 100000, which charges the budget (`channel pay --deposit 100000`) | the CLI, an operation signed by the agent's key | `0x30de077e4dfeddd0ffa9addbc2bde5a7cdfb17b6225dd2f00cc0b45802c97fd1` | 79081567, 17:29:42, 305,813 |
+| the deposit is paid in: the token asks the account about the registered authorization, and the escrow opens the channel `0x81a408e4ff8ace8ce2eec8af98a379fe5deff5e1159ec0905b94d219687f01d6` | the service | `0x31560a48fbf7320a951f961e99e343f36033d21990d2d74402120737b8e08ae3` | 79081578, 17:29:44, 188,719 |
+| the second and the third page (`channel pay`): a voucher each, for 20000 and then 30000 in all | nobody: a signature alone | none | |
+| the seller claims one voucher, 30000: the escrow asks the account about it | the service | `0x93b406b206fd0177b8bf93e361b46a0151165d7d88d488a48cb61e5a0eaadb0e` | 79081661, 17:30:01, 178,979 |
+| the escrow pays the seller 30000 | the service | `0x769398e31379fa01be424252afda1a85bf7e461e3e920ea5ad6376340843f265` | 79081665, 17:30:01, 73,928 |
+| the agent asks back the 70000 nobody claimed (`channel withdraw`) | the CLI, an operation signed by the agent's key | `0x01f596ca3a461c048f43f414cfe1119a4e17d7883c60b65863a30dc7a8a7d79c` | 79081709, 17:30:10, 247,094 |
+| the agent brings the 70000 home (`channel withdraw` again) | the CLI, an operation signed by the agent's key | `0xf2da61b185944eaa2977561587f320db98c13eca5b6b1c7501f5f25880af1da6` | 79117495, 19:29:27, 263,656 |
+
+Every transaction succeeded. The five of the account's are operations through
+the EntryPoint, delivered by the CLI's own `handleOps` and paid by the account
+[V each receipt, its block's time and the events of the escrow, the token and
+the policy in it, read through a public node on 2026-12-31 at 18:30 and at
+19:31 UTC].
+
+**What it showed.**
+
+- **Three requests, one operation.** Each page was answered with status 200. The
+  first cost the agent one operation, the registration; the second and the third
+  cost a signature and no gas.
+- **The scheme's own parts took this account as a payer, unchanged.** The token
+  accepted the deposit on the account's answer for a registered EIP-3009
+  authorization, and the escrow accepted the voucher on the account's answer
+  through `VoucherValidator`. The seller's library, the public service and the
+  escrow are the x402 project's, as they are for a payer with a plain key.
+- **The claim** of one voucher, the channel's first, used 178,979 gas for the
+  whole transaction.
+- **The budget kept the deposit.** After the withdrawal the mandate counts
+  100000 of the token spent, of 200000 for the period and of 400000 in all,
+  though 70000 came back: money paid in and taken back is budget spent, as
+  ["Taking money back"](#taking-money-back) says. The channel reads a balance of
+  30000, all of it claimed, and no withdrawal waiting [V `permission show
+  --check` and `channel show`, 19:29 UTC].
+- **The money agrees.** The account holds 30000 less of the token than before
+  the run, and the seller's address holds 30000 [V `balanceOf`, 19:31 UTC].
+- **The delay was the channel's.** The withdrawal was asked for at 17:30:10 UTC
+  and could be made from 17:45:10 UTC, 900 seconds later, as the escrow's event
+  says. A first try once the delay had passed was not signed, the key store
+  refusing at that moment, and sent nothing; the same command at 19:29 UTC
+  brought the money.
+
+**What it did not show.** One seller, one deposit and one claim: no second
+deposit into a channel, no claim while a withdrawal waited, no lost answer and
+no refusal. Those are the tests' ([above](#the-tests)), on a local chain. The
+owner's two steps were signed beside the CLI, so the phone's review of such a
+mandate was not part of the run. The service was used as any seller uses it;
+what it does beyond these three transactions was not looked at. On Sepolia, Arc
+testnet and Arbitrum Sepolia no channel has been opened.
