@@ -160,6 +160,20 @@ impl Deployments {
             .collect()
     }
 
+    /// The same, the newest first: the highest `V<n>` leads (#812).
+    pub(crate) fn superseded_newest_first(&self, name: &str) -> Vec<Address> {
+        let mut all: Vec<(u64, Address)> = self
+            .other
+            .iter()
+            .filter_map(|(key, v)| {
+                let (base, n) = version_of(key)?;
+                (base == name).then_some((n.parse().unwrap_or(u64::MAX), v.as_str()?.parse().ok()?))
+            })
+            .collect();
+        all.sort_by_key(|(number, _)| std::cmp::Reverse(*number));
+        all.into_iter().map(|(_, address)| address).collect()
+    }
+
     /// A versioned key whose value is not an address would drop an earlier
     /// instance from the checks without a word: refused when the file is read.
     pub(crate) fn check_superseded(&self) -> Result<()> {

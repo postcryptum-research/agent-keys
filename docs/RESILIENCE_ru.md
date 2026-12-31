@@ -927,7 +927,8 @@ seed-backed** — разумна, потому что роли разные:
 - `owner remove-recovery --earlier <address>` (2026-11-25): после
   передеплоя ключ снимается с прежнего recovery-валидатора, когда
   `owner add-recovery` уже поставил его на текущий. До этого прежний
-  валидатор всё ещё может стать root.
+  валидатор всё ещё может стать root, и `owner recover` идёт через него,
+  если ни один текущий не держит ключа аккаунта (2026-12-31, #812).
 - `owner recover --new-owner <spec>`:
   - шаг 1: recovery-op `changeRootValidator(recoveryVId)`; для таймлока —
     сначала `recover initiate`, потом `recover execute` после `D`;

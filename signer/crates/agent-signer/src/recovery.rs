@@ -24,6 +24,10 @@ use crate::review::utc;
 
 /// What every recovery command says of an account without a recovery key.
 pub const NO_RECOVERY_KEY: &str = "no recovery key is installed on this account: `owner add-recovery` installs one";
+/// What the recovery key's own commands say: where the tool looked, and no advice that needs the
+/// owner key, which may be the one that is lost (#812).
+const NO_RECOVERY_KEY_ANYWHERE: &str = "no recovery key of this account is on the current recovery validators or on the earlier ones the \
+                                        deployments file names. `agent-signer health` reads from the chain which keys the account has";
 
 /// The least delay a recovery key is installed with (#588, after AK8-17 of the
 /// eighth audit). It is the chain's recovery validator's own, fixed when that
@@ -159,10 +163,11 @@ impl Session {
         }
     }
 
-    /// The recovery validators a redeploy left behind, of both kinds.
+    /// The recovery validators a redeploy left behind, of both kinds, each
+    /// kind the newest first.
     pub(crate) fn earlier_recovery_validators(&self) -> Vec<Address> {
-        let mut earlier = self.dep.superseded("p256RecoveryValidator");
-        earlier.extend(self.dep.superseded("timelockedP256RecoveryValidator"));
+        let mut earlier = self.dep.superseded_newest_first("p256RecoveryValidator");
+        earlier.extend(self.dep.superseded_newest_first("timelockedP256RecoveryValidator"));
         earlier
     }
 
@@ -178,16 +183,71 @@ impl Session {
         Ok(on)
     }
 
-    /// The recovery validator the account's recovery key signs through. An
-    /// account given both kinds uses the one without a delay: it is the way
-    /// that is open.
+    /// The recovery validator the account's recovery key signs through, in
+    /// this order (#812):
+    /// - the one `owner recover --validator` names, where it holds a key;
+    /// - a current one. An account given both kinds uses the one without a
+    ///   delay: it is the way that is open;
+    /// - an earlier one that the deployments file keeps and the account
+    ///   still has. After a redeploy the key is where it was on the chain,
+    ///   and the day the owner key is lost the owner cannot move it. Where
+    ///   more than one holds a key, none is guessed: they are listed.
+    ///
+    /// The handover after a takeover does not come here: the recovery key
+    /// then signs as the root, whichever validator that is.
     pub(crate) async fn recovery_in_use(&self) -> Result<Address> {
         // the hybrid experiment: the recovery pair, once it is installed
         #[cfg(feature = "hybrid-experimental")]
         if let Some(module) = self.hybrid_recovery_in_use().await? {
             return Ok(module);
         }
-        self.recovery_installed().await?.first().copied().context(NO_RECOVERY_KEY)
+        let current: Vec<Address> = [self.dep.p256_recovery_validator, self.dep.timelocked_recovery_validator].into_iter().flatten().collect();
+        let earlier = self.earlier_recovery_validators();
+        if let Some(named) = self.recovery_validator {
+            if !current.contains(&named) && !earlier.contains(&named) {
+                bail!("--validator {named} is no recovery validator that the deployments file names, current or earlier");
+            }
+            if !self.is_installed(named).await? {
+                bail!("--validator {named} holds no recovery key of this account");
+            }
+            return Ok(named);
+        }
+        if let Some(&installed) = self.recovery_installed().await?.first() {
+            return Ok(installed);
+        }
+        let mut held = Vec::new();
+        for v in earlier {
+            if self.is_installed(v).await? {
+                held.push(v);
+            }
+        }
+        match held[..] {
+            [] => bail!(NO_RECOVERY_KEY_ANYWHERE),
+            [one] => Ok(one),
+            _ => {
+                let mut list = String::new();
+                for v in held {
+                    let k = IP256ValidatorView::new(v, self.provider.clone()).publicKeys(self.account).call().await?;
+                    let takes_over = self.recovery_state(v).await?.map_or("at once".to_string(), |s| format!("after {}", span_text(s.delay)));
+                    writeln!(list, "  {v}: key {}, takes the account over {takes_over}", fingerprint(&hw_signer::PublicKey { x: k.x.0, y: k.y.0 }))?;
+                }
+                bail!(
+                    "more than one earlier recovery validator holds a key of this account, and no current one does:\n{list}\
+                     say which one the recovery runs from: --validator <address>"
+                )
+            }
+        }
+    }
+
+    /// Said once by a command of the recovery key that runs from an earlier validator (#812).
+    pub(crate) fn say_recovery_from_earlier(&self, validator: Address) {
+        if self.earlier_recovery_validators().contains(&validator) {
+            eprintln!(
+                "recovery:       the key is on an earlier recovery validator, {validator}, and the recovery runs from there. Once the \
+                 account has an owner key again, `owner add-recovery` puts the recovery key on the current validator and `owner \
+                 remove-recovery --earlier {validator}` takes it off this one"
+            );
+        }
     }
 
     /// The delay and the start on record at `validator`; `None` where the key takes over at once.
@@ -257,6 +317,7 @@ impl Session {
     /// transaction, and any wallet can send it.
     pub async fn start_recovery(&self) -> Result<Started> {
         let validator = self.recovery_in_use().await?;
+        self.say_recovery_from_earlier(validator);
         let Some(state) = self.recovery_state(validator).await? else {
             bail!("this account's recovery key has no delay: `owner recover` takes the account over at once");
         };
@@ -357,7 +418,14 @@ impl Session {
                 on.push(pair);
             }
         }
-        if on.is_empty() {
+        // an earlier validator that still holds a key of the account: a recovery runs from it while no current one does (#812)
+        let mut earlier_on = Vec::new();
+        for v in self.earlier_recovery_validators() {
+            if self.is_installed(v).await? {
+                earlier_on.push(v);
+            }
+        }
+        if on.is_empty() && earlier_on.is_empty() {
             let says = "none installed: losing the owner key loses the account";
             if self.cfg.recovery.is_some() || recovery.is_some() { r.alarm("recovery", says) } else { r.note("recovery", says) }
         }
@@ -403,8 +471,16 @@ impl Session {
                 ),
             }
         }
-        for v in self.earlier_recovery_validators() {
-            if self.is_installed(v).await? {
+        for v in earlier_on {
+            if on.is_empty() {
+                r.alarm(
+                    "recovery",
+                    &format!(
+                        "the key is on an earlier recovery validator, {v}, and no current one holds a key: a recovery runs from there. \
+                         `owner add-recovery` puts the key on the current one, then `owner remove-recovery --earlier {v}`"
+                    ),
+                );
+            } else {
                 r.alarm("recovery", &format!("an earlier recovery validator, {v}, still holds a key of this account: `owner remove-recovery --earlier {v}`"));
             }
         }

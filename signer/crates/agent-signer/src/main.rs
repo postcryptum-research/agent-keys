@@ -1429,6 +1429,11 @@ enum OwnerCmd {
         /// it; without one, the call is printed for any wallet to send.
         #[arg(long, conflicts_with = "sponsored")]
         start: bool,
+        /// The recovery validator to run from: one the deployments file
+        /// names, current or earlier, that holds a key of the account. Asked
+        /// for where more than one earlier validator holds one.
+        #[arg(long)]
+        validator: Option<Address>,
         #[arg(long)]
         sponsored: bool,
     },
@@ -2675,8 +2680,9 @@ async fn run() -> Result<()> {
                 let inc = s.remove_recovery(sponsored).await?;
                 println!("recovery key removed, none installed: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            OwnerCmd::Recover { agent, start: true, .. } => {
-                let s = session(&agent).await?;
+            OwnerCmd::Recover { agent, start: true, validator, .. } => {
+                let mut s = session(&agent).await?;
+                s.recovery_validator = validator;
                 let started = s.start_recovery().await?;
                 match started.tx {
                     Some(tx) => {
@@ -2694,8 +2700,9 @@ async fn run() -> Result<()> {
                     ),
                 }
             }
-            OwnerCmd::Recover { agent, sponsored, .. } => {
-                let s = session(&agent).await?;
+            OwnerCmd::Recover { agent, sponsored, validator, .. } => {
+                let mut s = session(&agent).await?;
+                s.recovery_validator = validator;
                 let inc = s.recover(sponsored).await?;
                 println!("the recovery key is root now: tx {}; next, `owner set-root --as-recovery` to a new owner device (--to-phone <label>, or --not-a-phone)", inc.tx);
             }

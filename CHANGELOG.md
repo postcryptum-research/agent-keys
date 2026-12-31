@@ -160,6 +160,17 @@ Of an automated review of everything since `v0.1.0-pre.5`:
 - What `agent-signer` prints of a charge that is not given back (an order, a swap, a
   call at a venue, a transfer through Circle's Gateway) says that a token's total
   counts it for good, and not only that the budget renews (#786).
+- `agent-signer`: after a redeploy, `owner recover` did not find a recovery key that
+  was still on an earlier recovery validator. It said that none was installed and
+  advised `owner add-recovery`, which the owner key signs: the key that is lost on the
+  day of a recovery (#812). The recovery key was on the chain all the time and could
+  take the account over. Where no current recovery validator holds a key of the
+  account, `owner recover` and `owner recover --start` run from an earlier one that
+  the deployments file names, and say so; where more than one earlier validator holds
+  a key, they list them and take the new `--validator <address>`. With no key on any
+  of them the message says where the tool looked and names `health`. `health` and
+  `owner status` name an earlier validator that holds the key, and `health` no longer
+  says of such an account that it has no recovery key.
 
 ### Changed
 
