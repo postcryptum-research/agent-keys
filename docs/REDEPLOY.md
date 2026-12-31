@@ -1482,11 +1482,14 @@ named next read with Kernel's `permissionConfig` at 16:26 UTC].
   those of the phone's four accounts are on
   `TimelockedP256RecoveryValidator`
   `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860`; the other four accounts hold
-  none. The CLI's recovery commands look for a recovery key on the current
-  recovery validators only
-  (["After: the owner's steps"](#after-the-owners-steps)), so with the
-  current deployments file the CLI finds none for these five accounts [I
-  from `recovery_in_use` in `agent-signer/src/recovery.rs`; not tried].
+  none. The CLI of that day looked for a recovery key on the current
+  recovery validators only, so with the current deployments file its
+  `owner recover` found none for these five accounts [V for
+  `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` on a local fork of Base
+  Sepolia, with a stand-in recovery key, on 2026-12-31; the CLI built from
+  commit `0eb3456ff45e152adb70eef794950c2eb41eacae`]. Since #812 a recovery
+  runs from an earlier validator that still holds the key
+  (["After: the owner's steps"](#after-the-owners-steps)).
   Their owner moved the five keys later that day
   ([below](#moving-the-recovery-keys-to-the-validators-of-2026-12-31)).
 - **One mandate on the instance of 2026-12-24:** `0x62736335` on BNB Smart
