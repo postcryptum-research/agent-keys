@@ -1,8 +1,9 @@
 // A name for the curve's equation and a fact about shifts, for the proofs of
 // contracts/test/P256ValidatorProof.t.sol, P256SignerProof.t.sol,
 // TimelockProof.t.sol and P256RecoveryProof.t.sol under Kontrol (issue #663).
-// The Kontrol workflow builds those harnesses with both modules below and
-// WORD-DIFFERENCE of VenueCallLemmas.k, and no policy harness with this file.
+// The Kontrol workflow builds those harnesses, and the others of its job
+// `modules`, with the first two modules below and WORD-DIFFERENCE of
+// VenueCallLemmas.k, and no policy harness with this file.
 // Two proofs of the signer take FACE-OFFSETS of NativeFaceLemmas.k as well.
 // What was run with and without each is in docs/FUZZING.md.
 requires "foundry.md"
@@ -50,4 +51,38 @@ module SHIFTED-OUT
     rule [shifted-out]: X:Int >>Int N:Int => 0
       requires 0 <=Int N andBool 0 <=Int X andBool X <Int 2 ^Int N
       [simplification, concrete(N), preserves-definedness]
+endmodule
+
+// Theorems, with no assumption in them, for contracts/test/ChannelDecoderProof.t.sol
+// alone.
+module WORD-DECREASE
+    imports FOUNDRY
+    imports INT-SYMBOLIC
+
+    // A word less a constant that is no larger than it, as the EVM computes it:
+    // the constant's complement N added, and 2^256 taken off once. Kontrol has
+    // no rule for it. A deposit can be taken until the second before its end,
+    // and without the rule "that second does not fit 48 bits" stays open beside
+    // an end of 48 bits that is 2 or later: a proof then fails on a path no
+    // execution takes.
+    rule [word-decrease]: chop(X:Int +Int N:Int) => X +Int (N -Int pow256)
+      requires #rangeUInt(256, X) andBool #rangeUInt(256, N) andBool pow256 <=Int X +Int N
+      [simplification, concrete(N), preserves-definedness]
+
+    // The number in W bytes, less something that is not negative, is below
+    // 2^(8 * W) like the number itself. Kontrol has the rule for the number
+    // alone. The deposit's end less the owner's life is such a difference, and
+    // stays open the same way.
+    rule [narrow-decrease-lt]: #asWord(B:Bytes) -Int Y:Int  <Int X:Int => true
+      requires 0 <=Int Y andBool 2 ^Int (8 *Int minInt(32, lengthBytes(B))) <=Int X
+      [simplification, preserves-definedness]
+    rule [narrow-decrease-le]: #asWord(B:Bytes) -Int Y:Int <=Int X:Int => true
+      requires 0 <=Int Y andBool 2 ^Int (8 *Int minInt(32, lengthBytes(B))) -Int 1 <=Int X
+      [simplification, preserves-definedness]
+    rule [narrow-decrease-ge]: X:Int <=Int #asWord(B:Bytes) -Int Y:Int => false
+      requires 0 <=Int Y andBool 2 ^Int (8 *Int minInt(32, lengthBytes(B))) <=Int X
+      [simplification, preserves-definedness]
+    rule [narrow-decrease-gt]: X:Int  <Int #asWord(B:Bytes) -Int Y:Int => false
+      requires 0 <=Int Y andBool 2 ^Int (8 *Int minInt(32, lengthBytes(B))) -Int 1 <=Int X
+      [simplification, preserves-definedness]
 endmodule

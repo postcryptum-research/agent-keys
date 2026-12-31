@@ -1305,6 +1305,9 @@ FORK_BASE_SEPOLIA_RPC_URL=<an RPC of Base Sepolia> \
 34 fail a test. The last was a condition another one already held, and was taken
 out of the source.
 
+The rules of both contracts are also proven, for any words and not for the
+values a test picks: "Beyond fuzzing: proofs of the payment channels", below.
+
 **What it does not cover.** The deployed code runs with the test's token: the
 deployment's own state and USDC's own code are not exercised there. No
 mandate has a channel on any network yet. That the scheme takes the word of such
@@ -3615,7 +3618,7 @@ What it does not state. Why the Safe failed: under a prover the gas is symbolic 
 **Under Halmos alone.** The three proofs and the two breaks are in `scripts/halmos.py` and so on every pull request. Kontrol was tried on them by hand with the workflow's image, the project being the policy, its libraries and this harness: it passes the three in 18 min 34 s with two workers (2 min 1 s to build, under 4 GB), and it passes `check_safe_faithful_value` with `safe-tx-gas-not-held` applied as well, where Halmos fails it. Six probes with concrete words say why: under Kontrol's gas model `gasleft()` is below 3000, so the Safe's own `require(gasleft() >= max(safeTxGas * 64 / 63, safeTxGas + 2500) + 500)` (GS010) reverts every Safe transaction, a plain transfer the Safe can pay among them, and only the failed branch of each proof is reached, which holds with or without the judge's hold `[V 2026-12-27, the review of #683: the six probes; the cause inferred from the two on gasleft(), not read from the nodes]`. The three witnesses of `SafeFaithfulWitness.t.sol`, each asserting that no accepted transaction of its shape executes, pass under Kontrol as well (17 min 35 s with two workers), the same statement seen directly `[V 2026-12-27, the review of #683]`. A Kontrol pass therefore states nothing of the branch that matters, and `.github/workflows/kontrol.yml` leaves the proofs and their breaks out (`SAFE_HALMOS_ONLY_BREAKS`; the `bites` job refuses a break of this harness not named there). Halmos reaches the executed branch, and `SafeFaithfulWitness.t.sol` holds that it does: each witness must fail with an executed transaction. `kontrol prove --use-gas`, which tracks gas through the whole proof, was tried on the three witnesses: `setUp` does not complete in 30 minutes at 12 GB with two workers, the backend stopping before any witness is reached `[V 2026-12-27, the review of #683]`; more memory or one worker was not tried.
 
 **The same proofs under Halmos.** `scripts/halmos.py` runs the harnesses, unchanged, under Halmos 0.3.3, and `.github/workflows/halmos.yml` runs that on every pull request that touches `contracts/`. It requires what the Kontrol workflow requires, and each rule of its own is there for a way to pass without a proof:
-- **Every `check_` function of the nine harnesses passes**, the names read from the files, so one that did not run is a failure.
+- **Every `check_` function of the twelve harnesses passes**, the names read from the files, so one that did not run is a failure.
 - **Each break fails its proof with a counterexample** that Halmos calls valid. A timeout, an unknown instruction or a proof none of whose paths reach its end is a failure.
 - **No loop was cut at the bound.** Halmos unrolls loops to a bound (4 here) and says "PASS", with a warning, when that left paths unexplored. With a bound of 1 it says so of `check_allowance_mustBeWithdrawn` and `check_tokenBatch_twoLegs`, and the script refuses the run [V 2026-12-22].
 - **Both witnesses of `NativeFaceWitness.t.sol` fail**, with an accepted registration and a reclaim that went through (above), **and the three of `SafeFaithfulWitness.t.sol`**, each with a Safe transaction that executed.
@@ -3771,3 +3774,115 @@ Times are of 40 bits, about 34,000 years. That two calls, or two starts, have no
 - **Solady's fallback verifier.** Where a chain has no precompile, Solady's `P256` asks a verifier contract if there is one. The account at that address is empty in the harness, so nothing is said of a chain that relies on it.
 - **Kernel's side.** That Kernel calls the module as the account, and refuses what the module refuses, is not modelled; the tests with the real Kernel hold it (`contracts/test/P256Validator.t.sol`, `AgentPermission.t.sol`).
 - **Other lengths.** Any content, at the lengths named.
+
+## Beyond fuzzing: a proof of the gas sponsor
+
+`WhitelistPaymaster` pays the gas of the accounts its owner lists, out of one deposit that all of them share. What keeps one compromised agent from emptying it is a budget and a cap for each account, so `contracts/test/PaymasterProof.t.sol` states the charge and who may change it, under the same two provers (#663, item C) and on the code that is deployed, the rules it takes from `BasePaymaster` and OpenZeppelin's `Ownable` included.
+
+| Proof | What holds, for any words |
+|---|---|
+| `check_charge` | an operation is sponsored exactly when its maximum cost is within the account's cap and within what is left; then what is left falls by that cost and nothing else changes; otherwise nothing changes, and the refusal is an answer, not a revert. There is no context, so no `postOp`, and no time range |
+| `check_charge_twoOps` | two operations are never charged more than the budget together, and the second is judged by what the first left |
+| `check_isolation` | an account's operations are charged to it alone, and an account that is not listed is sponsored for nothing but a cost of 0 |
+| `check_onlyEntryPoint` | an operation is judged for the EntryPoint and not for another caller, the owner included, and nobody, the EntryPoint included, gets `postOp` run |
+| `check_onlyEntryPoint_anyCaller` | the same refusals for a call from any address but the EntryPoint's. Under Halmos alone |
+| `check_setSponsored` | exactly the owner lists an account; the budget and the cap are then the ones given, not added to what was left, and another account's stay |
+| `check_onlyOwner` | nobody else withdraws the deposit, touches the stake or passes the ownership on, the deployer included; the owner's withdrawal asks the EntryPoint for the address and the amount given |
+
+| Break | Proof that must fail |
+|---|---|
+| `paymaster-cap`: the cap per operation not looked at | `check_charge` |
+| `paymaster-budget-reverts`: the budget not looked at, so that the charge reverts instead of being refused | `check_charge` |
+| `paymaster-asks-for-postop`: a context returned | `check_charge` |
+| `paymaster-not-charged`: an operation sponsored and not charged | `check_charge_twoOps` |
+| `paymaster-budget-for-all`: one budget for every account | `check_isolation` |
+| `paymaster-listed-by-anyone`: the owner not asked for on a listing | `check_setSponsored` |
+| `paymaster-budget-added`: a new budget added to what was left | `check_setSponsored` |
+| `paymaster-judges-for-anyone`, `paymaster-owner-not-asked`: the library's two checks of the caller, each taken away by an override | `check_onlyEntryPoint`, `check_onlyOwner` |
+
+The caller is the harness and the owner any address, the harness among them: the contract compares the two, so this is a statement about any caller as well, and both provers finish it. The EntryPoint's address is in the contract's code and cannot be any address, so `check_onlyEntryPoint_anyCaller` has any caller instead, which Kontrol does not finish ("The recovery key behind a delay" says why).
+
+`contracts/test/PaymasterProofSamples.t.sol` runs the statements on sample values under `forge test`, and lists an account and has its operation sponsored.
+
+**What the runs took** [V 2026-12-29]. Kontrol 1.0.255 passes the six it is asked in 14 min 4 s with two workers, after a build of 2 min 35 s; the longest is `check_charge_twoOps`, 10 min. Halmos 0.3.3 passes the seven, no loop cut at the bound, and fails the proof named for each of the nine breaks with a counterexample it calls valid.
+
+**What it does not prove.** The EntryPoint is a stand-in that writes down what it is asked. That the real one charges the deposit no more than the maximum cost, and refuses an operation whose paymaster answers 1, is its own; `contracts/test/Paymaster.t.sol` runs the real one.
+
+## Beyond fuzzing: proofs of the payment channels
+
+A payment channel is money the account has put into an escrow, out of which a seller is paid by vouchers: signed statements of how much the seller may take so far (#673). Two contracts of ours stand between the agent and that money. `X402ChannelDecoder` says which deposits and withdrawals the mandate allows. `VoucherValidator` says which vouchers are good, and it answers outside an operation, where the policy judges nothing: what it lets through is paid. Both are proven under the same two provers (#663, item C), on the code that is deployed.
+
+**The vouchers**, `contracts/test/VoucherProof.t.sol`:
+
+| Proof | What holds, for any words |
+|---|---|
+| `check_voucher` | a voucher that rests on one deposit is good exactly when all of this holds, whoever asks: the permission is installed and not invalidated since; its signer and its policy are the ones the validator reads; the time is in the mandate's window; the decoder has the code the owner pinned and is not paused; the hash is the account's own wrap of the decoder's; the deposit was charged in the channel's token, for the voucher's amount or more; the precompile accepts the signature under the permission's key, `s` in the lower half. Otherwise the answer is no, and not a revert |
+| `check_deposits` | a voucher that rests on three deposits is good exactly when each was charged in the channel's token, their digests ascend, so that none counts twice, and the amount is at most their sum, which is taken without a wrap |
+| `check_noDeposit` | with no deposit there is no voucher, not even one of 0 |
+| `check_twoPolicies` | of a permission with two policies, ours may be either |
+| `check_noVenue` | a decoder the mandate has no pin for makes nothing good, an address without code among them |
+| `check_short` | a signature cut before the deposits is refused, at six lengths |
+| `check_operation` | no operation passes this validator, one signed with a good voucher among them |
+| `check_module` | it is a validator and no other module; it is installed when the account's own record says so; an install or a removal takes any data and keeps none |
+
+**The deposits**, `contracts/test/ChannelDecoderProof.t.sol`:
+
+| Proof | What holds, for any words |
+|---|---|
+| `check_deposit` | an order of ten words is a deposit exactly when each word is of its type, the payer is the account, no other key signs vouchers, the token is the decoder's, the receiver is one the owner listed and not zero, the delay is within the owner's, and the authorization ends after its first second. It is charged its amount, in the token, for no longer than the owner's life, and its digest is the token's own hash of the authorization: from the account to the collector, that amount, under the nonce of that channel and salt |
+| `check_deposit_longList` | under a list of more than 16 receivers nothing is a deposit |
+| `check_withdrawal` | the two calls of a withdrawal pass exactly when each word is of its type and the channel's payer is the account, and cost nothing |
+| `check_otherCalls` | no other function passes, and neither call at another length |
+| `check_voucher` | a voucher's hash is the escrow's own for the channel and the amount, and the digests are those `check_deposit` states, of the deposits listed into that channel, in their order: a voucher rests on what was judged and on nothing else |
+| `check_voucher_form` | an amount past 128 bits is refused, and deposits that are no whole number of entries or more than 16 |
+| `check_untouched` | a deposit is untouched exactly when the token has not seen its nonce from the account; a call never is |
+| `check_config` | of a list of two, `checkConfig` takes exactly a config with a life, a delay from 15 minutes to 30 days, and receivers that are neither zero nor the same |
+| `check_config_length` | it takes a list of one and of 16 receivers and refuses one of none or 17, and it looks at the last of 16 too; the receivers are known words here, the life and the delay any |
+
+**What the runs took** [V 2026-12-30]. Kontrol 1.0.255 with two workers on 24 cores, after a build of 2 min 10 s each: the eight of the vouchers in 37 min 23 s, the longest `check_voucher`, 34 min; the nine of the deposits in 127 min 45 s, the longest `check_deposit`, 81 min, then `check_voucher_form`, 54 min. Halmos 0.3.3 passes the seventeen, no loop cut at the bound, and fails the proof named for each of the 52 breaks with a counterexample it calls valid. Kontrol too fails that proof under each of the 52.
+
+The account, the policy, the decoder, the escrow and the token are stand-ins, and each answers one question: the one about this account, this permission, this decoder, this channel. To every other it says what the real one says of what it does not know. So a contract that asked about the wrong account would fail its proof, and not only one that misread the answer. A refusal has to be an answer: a prover passes over a path that reverts, and before the harness asserted that none does, two of the breaks went by unnoticed.
+
+`contracts/test/VoucherProofSamples.t.sol` and `contracts/test/ChannelDecoderProofSamples.t.sol` run the statements on sample values under `forge test`, and each finds a good voucher, a good deposit and a good withdrawal, then spoils them one condition at a time.
+
+| Break of `VoucherValidator` | Proof that must fail |
+|---|---|
+| `voucher-not-installed`, `voucher-invalidated-permission`: a permission that was never installed, or that the owner has invalidated | `check_voucher` |
+| `voucher-any-signer`, `voucher-any-policy`: a permission held by another signer, or by another policy | `check_voucher` |
+| `voucher-after-the-end`, `voucher-before-the-start`: the mandate's window, each end of it | `check_voucher` |
+| `voucher-other-code`, `voucher-paused`: the decoder's code not compared with the pin, its pause not asked for | `check_voucher` |
+| `voucher-hash-not-held`: the hash asked about not compared with the voucher's | `check_voucher` |
+| `voucher-above-the-charge`, `voucher-other-token`: the amount not held to the deposits, or their token not to the channel's | `check_voucher` |
+| `voucher-not-signed`, `voucher-no-key`: the signature not checked, or checked under no key | `check_voucher` |
+| `voucher-deposit-twice`, `voucher-last-deposit-alone`: one deposit counted twice, or the last one taken for the sum | `check_deposits` |
+| `voucher-of-nothing`: a voucher of 0 on no deposit | `check_noDeposit` |
+| `voucher-first-policy-alone`: only the first of the permission's policies looked at | `check_twoPolicies` |
+| `voucher-no-venue`: a pin of 0 taken for the code of an address that has none | `check_noVenue` |
+| `voucher-short`: the length not asked for | `check_short` |
+| `voucher-passes-an-operation`: an operation let through | `check_operation` |
+| `voucher-any-module-type`, `voucher-installed-always` | `check_module` |
+
+| Break of `X402ChannelDecoder` | Proof that must fail |
+|---|---|
+| `channel-another-payer`, `channel-another-key`, `channel-another-token`, `channel-another-receiver`, `channel-long-delay`, `channel-over-at-once`: a rule of a deposit taken out, each alone | `check_deposit` |
+| `channel-receiver-zero`: the zero address taken for a receiver the owner listed | `check_deposit` |
+| `channel-long-life`, `channel-one-second-more`, `channel-charges-nothing`: the earliest time, the latest time or the charge answered wrongly | `check_deposit` |
+| `channel-deposit-of-any-channel`, `channel-deposit-to-the-escrow`: a digest that does not name the channel, or names the escrow for the collector | `check_deposit` |
+| `channel-long-list`: a list of 17 receivers | `check_deposit_longList` |
+| `channel-withdrawal-of-another`: a withdrawal from another payer's channel | `check_withdrawal` |
+| `channel-any-call`, `channel-call-with-more`: another function, or bytes after the arguments | `check_otherCalls` |
+| `channel-voucher-of-any-amount`, `channel-first-entry-alone`: the hash without the amount asked about, or the first deposit read for each | `check_voucher` |
+| `channel-voucher-amount-cut`, `channel-uneven-entries`, `channel-many-entries`: an amount past 128 bits, entries that are cut, more than 16 | `check_voucher_form` |
+| `channel-used-deposit`, `channel-call-untouched`: a deposit brought in and said to be untouched, or a call | `check_untouched` |
+| `channel-config-no-life`, `channel-config-short-delay`, `channel-config-long-delay`, `channel-config-receiver-zero`, `channel-config-receiver-twice` | `check_config` |
+| `channel-config-no-receiver`, `channel-config-many-receivers` | `check_config_length` |
+
+**A third theorem for Kontrol**, for the deposits' harness alone: `WORD-DECREASE` of `contracts/test/P256Lemmas.k`. A word less a constant that is no larger than it is the difference of the two, and a number of so many bytes less something not negative stays below the number's own bound. Kontrol has no rule for either. A deposit can be taken from the owner's life before its end until the second before it, and the decoder answers both times in 48 bits. Without the rules, "this time does not fit 48 bits" stays open beside an end that does fit: `check_deposit` fails at the later time, and with the first rule alone at the earlier one, on paths no execution takes [V 2026-12-30].
+
+The harness follows the compiled code in two places for the same reason. It asks for a word's width by cutting the word and comparing, as the decoder does. And it takes the digest over the end cut to 48 bits as well as over the whole word: the decoder's code hashes the one or the other by the branch it took, and where a deposit passes they are one number.
+
+**What they do not prove.**
+- **The real neighbours.** That `AgentPolicy` answers so of what it charged, and Kernel of what is installed, that the escrow pays what a voucher says and the token takes what an authorization says: `contracts/test/X402Channel.t.sol` runs the real policy and Kernel, and its deployed-code test the escrow's own code from Base Sepolia.
+- **How much a seller may take in all.** The escrow keeps the running total and pays the difference. The proofs hold that a voucher never exceeds the deposits it rests on.
+- **The precompile and P-256**, as for the modules above: an answer of 1 from the precompile means a valid signature.
+- **Other counts.** A voucher on none, on one and on three deposits, a list of two receivers that can be any, two entries read; the bounds at 16 and 17 are run, not every count between.

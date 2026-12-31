@@ -49,6 +49,23 @@ of them in what the contracts, the tool or the phone decide.
   (`signer/.cargo/audit.toml`), and CI asks once a week whether a fix for
   one of them is within reach.
 
+Of the auditing side's supplementary reading of the range of the tenth audit
+(#772; its record, `audits/audit10/README.md`, follows the re-read):
+
+- `agent-signer`: `channel pay` could charge a deposit to the budget a second
+  time. A deposit is kept in the state file before its registration is sent,
+  and its transaction is written once the operation is included; a run cut
+  short between the two left it without one, and the next run read a deposit
+  without a transaction that the node did not show registered as none at
+  all, so where the node was behind the registration, or the bundler still
+  held the operation, a new deposit was registered and charged beside it.
+  The first stays withdrawable: no token is lost, the period's budget and
+  the token's total are spent twice. A deposit is now kept with the nonce
+  of the operation that registers it; while that nonce is free the next
+  registration takes it, so that one of the two can run at most. A deposit
+  kept by a version before this one, without a nonce, is named, and no new
+  one is registered while it can still be taken (#798, AK10-01, Medium).
+
 Beside the audit:
 
 - `agent-signer`: a request to the session with the owner's phone that

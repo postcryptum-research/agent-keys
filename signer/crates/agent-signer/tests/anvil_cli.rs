@@ -18564,6 +18564,75 @@ fn a_node_that_stays_behind_ends_a_payment_uncharged() {
     assert!(w.spent(&cfg, 500));
 }
 
+/// A run cut short between a deposit's registration and the save of its
+/// transaction leaves the deposit in the state file without one (#798,
+/// AK10-01). A node that does not show it registered may be behind it: while
+/// the deposit can still be taken, nothing new is charged into the channel, and
+/// the refusal names the deposit. The node that has the registration sends the
+/// deposit again, as for one whose transaction is known.
+#[test]
+fn a_deposit_without_its_transaction_is_not_charged_again() {
+    let (w, cfg) = ChannelWorld::open(chain_or_skip!("channel-no-tx"));
+    w.set(&|t| t.claims_count = Some(5_000));
+    let said = w.refused_pay(&cfg, &["--deposit", "500"], "its count is not taken");
+    let block: u64 = said.split("(block ").nth(1).unwrap().split(')').next().unwrap().parse().unwrap();
+    w.set(&|t| t.claims_count = None);
+    assert!(w.spent(&cfg, 500));
+    // the file as the run cut short leaves it: the deposit kept, its transaction not yet known
+    let state = w.chain.dir.join("channels.channels.json");
+    let mut book: Value = serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
+    let deposits = book["channels"][0]["deposits"].as_array_mut().unwrap();
+    assert!(deposits.len() == 1 && deposits[0]["tx"].is_string(), "{book}");
+    deposits[0]["tx"] = Value::Null;
+    std::fs::write(&state, serde_json::to_vec_pretty(&book).unwrap()).unwrap();
+    // its nonce is free at the block before the registration and used at the head, whichever node says so:
+    // the new registration is held to it, and refused
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let torn = node_with(&w.chain, move |r| (r["method"] == "eth_blockNumber" && first.swap(false, Ordering::SeqCst)).then(|| json!({"result": format!("0x{:x}", block - 1)})));
+    w.ask_node(&torn);
+    w.refused_pay(&cfg, &["--deposit", "500"], "is already used: an operation with it was included");
+    w.ask_node(&w.chain.url);
+    assert!(w.spent(&cfg, 500), "charged once");
+    // a file of a version that did not keep the nonce says nothing of it
+    book["channels"][0]["deposits"][0].as_object_mut().unwrap().remove("nonce").unwrap();
+    std::fs::write(&state, serde_json::to_vec_pretty(&book).unwrap()).unwrap();
+    // a node behind the registration: the deposit is neither registered there nor taken
+    let url = node_with(&w.chain, move |r| (r["method"] == "eth_blockNumber").then(|| json!({"result": format!("0x{:x}", block - 1)})));
+    let before = w.got.lock().unwrap().len();
+    w.ask_node(&url);
+    let said = w.refused_pay(&cfg, &["--deposit", "500"], "a deposit of 500 into this channel until");
+    assert!(said.contains("whose registration was not seen") && said.contains("would be charged a second time"), "{said}");
+    assert!(said.contains("Nothing was registered or signed"), "{said}");
+    w.ask_node(&w.chain.url);
+    assert!(w.spent(&cfg, 500) && w.got.lock().unwrap().len() == before, "charged once");
+    // the node that has the registration: the deposit is sent again, and nothing new is charged
+    w.paid(&cfg, &["--deposit", "500"], &["the deposit of 500 registered before was never taken: it is sent again", "paid in:        500"]);
+    assert!(w.spent(&cfg, 500));
+}
+
+/// A registration that was refused charged nothing, and holds no payment up (#798): its deposit stays in
+/// the state file without a transaction, as one of a run cut short does, and the operation's nonce tells
+/// them apart. While that nonce is free the next registration takes it, so that one of the two can run.
+#[test]
+fn a_refused_registration_holds_no_payment_up() {
+    let (w, cfg) = ChannelWorld::open(chain_or_skip!("channel-refused-registration"));
+    // over the mandate's limit for one operation: refused in validation, nothing charged
+    let over = |why: &str| w.refused_pay(&cfg, &["--deposit", "4001"], why);
+    over("EntryPoint rejected the operation: AA23");
+    assert!(w.spent(&cfg, 0));
+    w.paid(&cfg, &["--deposit", "150"], &["paid in:        150", "100 through this channel so far"]);
+    assert!(w.spent(&cfg, 150));
+    // the channel has 50 left: what they pay for is paid
+    over("EntryPoint rejected the operation: AA23");
+    w.set(&|t| t.price = 50);
+    w.paid(&cfg, &[], &["150 through this channel so far"]);
+    // the nonce kept with the refused one goes to another operation of the agent: nothing waits for it
+    over("EntryPoint rejected the operation: AA23");
+    w.chain.ok(&["op", "send", "--agent", &cfg, "--target", &w.chain.addr("demoCounter"), "--data", INCREMENT]);
+    w.paid(&cfg, &["--deposit", "60"], &["paid in:        60", "200 through this channel so far"]);
+    assert!(w.spent(&cfg, 210));
+}
+
 /// Which channel a request is paid from, and which deposit goes with it
 /// (#777): room first, then a deposit that waits, then the channel it costs
 /// least to pay into; a waiting deposit under the seller's least is not sent;
