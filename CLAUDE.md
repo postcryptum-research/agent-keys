@@ -152,7 +152,11 @@ scripts/replay-breaks.py                          # the model's histories replay
 - Anything from a private repository: its paths, issue numbers or wording.
 - Statements about anyone's devices or holdings: what someone owns, has at
   hand, ordered or lacks. The record of a test names the model and the
-  software version it ran on, and nothing else.
+  software version it ran on, and nothing else. An amount that the account
+  under test holds on a test network, read from the chain and given as the
+  test's evidence, is not a statement on holdings (#806). The wallets that
+  pay for the tests are not such accounts: their balances and what was put
+  into them stay out.
 - Device data: serial numbers, device names, local network addresses,
   home-directory paths.
 
