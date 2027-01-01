@@ -160,6 +160,11 @@ Of an automated review of everything since `v0.1.0-pre.5`:
 - What `agent-signer` prints of a charge that is not given back (an order, a swap, a
   call at a venue, a transfer through Circle's Gateway) says that a token's total
   counts it for good, and not only that the budget renews (#786).
+- The lock file of the ERC-7562 check (`scripts/erc7562`) held `ws` 8.23.1, with four
+  advisories on a peer that sends WebSocket frames, and no recorded decision on them
+  (#824, Low, from a second reading of the tree before the tag). The check opens no
+  WebSocket. The lock file moves to `ws` 8.23.4 and `viem` 2.58.19; what is left are
+  the four advisories named with their reasons in `scripts/erc7562/osv-scanner.toml`.
 - `agent-signer`: after a redeploy, `owner recover` did not find a recovery key that
   was still on an earlier recovery validator. It said that none was installed and
   advised `owner add-recovery`, which the owner key signs: the key that is lost on the
