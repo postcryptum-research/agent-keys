@@ -23,8 +23,12 @@ audit.
   2026-12-31 and found it sound. The fixes of issues opened the same day in
   the range's files, and their re-read, are below ("After the reading"). On
   2027-01-01 the auditing side re-read one more fix, merged before the tag
-  after the records of the redeploy: #814 for #812, clear (below, "Before
-  the tag").
+  after the records of the redeploy: #814 for #812, clear; a second
+  reading of the tree on the project's side then found nine things in the
+  same range, one of them in the code the re-read had passed, and the
+  auditing side read their fixes on 2027-01-01 at
+  `5745cb144af882da87805add6357615d0b909f8d`: each closes its finding,
+  nothing new (below, "Before the tag").
 - **One reading, in five parts.** The range was read by one auditing side
   as five readings of the surfaces that hold or move value in the range,
   each asked to exhibit an input that satisfies the policy and still pays,
@@ -301,11 +305,14 @@ carry the same second, which the check `first > time` could not see; a
 possible under-count of one block at that boundary, filed as #793 and
 fixed by #794 the same day (the row above).
 
-## Before the tag: one fix after the records
+## Before the tag: what moved after the records
 
 After the fixes' end at `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` came the
-redeploy of the five test networks and four records of it, all docs
-(#804, #809, #811, #813), and one change of the CLI's product code:
+redeploy of the five test networks and eight merges to
+`31c5d92694fa1dfa14edab632baf39bd62731d29`: six of docs alone (this record,
+#802; the manifesto, #803; a house rule, #808; the records of the test
+accounts' moves, #809, #811, #813), the redeploy's record with the phone
+core's table (#804, below), and one change of the CLI's product code:
 [#814](https://github.com/postcryptum-research/agent-keys/pull/814), the
 fix of [#812](https://github.com/postcryptum-research/agent-keys/issues/812)
 (Medium, found by the project on a local fork after the redeploy), merged
@@ -335,10 +342,22 @@ record, [#804](https://github.com/postcryptum-research/agent-keys/pull/804)
 `4032b6c8880f641c756e99b05bca82b784cc1f1d`), carried the phone core's
 table of the instances it knows (`facts.rs`: the new policy, key modules
 and decoders of the five networks with their code hashes, the replaced
-ones as predecessors), one constant of `enroll.rs`, `review.rs` and
-`ffi.rs` each, the core's version `0.4.3` to `0.4.4`, its tests, and the
-addresses in the tests of the CLI's `read.rs`; the lock files carry that
-version alone. That change was read by
+ones as predecessors), lines in the test modules of `enroll.rs`,
+`review.rs` and `ffi.rs`, the core's version `0.4.3` to `0.4.4`, its
+tests, and the addresses in the tests of the CLI's `read.rs`; the lock
+files carry that version alone. In those three files, as in `read.rs`,
+every changed line is inside `mod tests`: outside the test modules,
+`mobile/owner-core/src` changed in `facts.rs` alone, and that table is the
+whole of the product code that moved in the range beside #814 `[V]`. The
+range changes 40 more files outside the docs and the audit pages, none of
+them product code under house rule 10: the six deployments files, six
+agent configs under `signer/`, the phone apps' version `0.4.27` to
+`0.4.28` (`build.gradle.kts` with `versionCode` 37 to 38, `APP_VERSION` in
+`MainActivity.kt`, `project.yml`), five expected names in
+`contracts/test/DeployScript.t.sol`, the CLI's test fixtures
+(`chain-code.json`, `policy-announcing-in-execution.json`) and one line of
+`tests/mcp_ceilings.rs`, and one address in `examples/olas` `[V]`. The
+phone core's change was read by
 the project's review at its head, which read the code at every instance
 the table names on its chain and matched all 29 venue entries, `SafeShapes`
 and the policy's code hash on the five networks `[V]`. The auditing side
@@ -362,9 +381,78 @@ one that still holds a key, both fire when both hold; the versioned names
 order newest first, and a versioned name that is no address stops the
 file's read. The local-chain tests were not run by the auditing side: they
 rest on CI and on the project's review of the pull request (clippy in the
-four feature sets, 137 unit tests, 14 local-chain tests of recovery). The
-tag of `v0.1.0-pre.6` goes on this commit, or on a later one that changes
-no product code (the release's notes).
+four feature sets, 137 unit tests, 14 local-chain tests of recovery).
+That re-read stands qualified by what followed: a second reading of the
+tree on the project's side, the same day, found in the same code what the
+re-read had not (RA-01, #816, High: the recovery validator was chosen
+three times, for the call, for the nonce key and for the key's check, and
+Kernel does not compare the validator that signs with the one the call
+names; the three choices are older than #814, which widened what they
+choose among). It is fixed and re-read, below.
+
+### The second reading of the tree, its fixes, and the auditing side's pass
+
+On 2027-01-01 the project ran one more review of the tree at `31c5d926`
+before the tag: the whole change from `4f608cd8` and all of
+`contracts/src` again. Its page is
+[`audits/reading-2027-01-01/README.md`](../reading-2027-01-01/README.md):
+nine findings, 1 High, 1 Medium, 6 Low and 1 Info, each filed as an issue
+(#816 to #824) with what it takes and how it was shown, and two notes that
+are no findings (#828). Their fixes, each with its test broken once on
+purpose:
+
+| Fix | Merged as | What it closes |
+|---|---|---|
+| [#825](https://github.com/postcryptum-research/agent-keys/pull/825) | `c4e64b90dabae4d0dd97edd1a1a50f6795df7ace` | RA-09 (#824): the ERC-7562 check's lock file |
+| [#826](https://github.com/postcryptum-research/agent-keys/pull/826) | `30f4c8bb4345325fcb82e65ae0ef92b039896ca1` | the CLI's part of RA-01 (#816), RA-03 (#818), RA-06 (#821): a recovery names and signs through one validator, chosen once; one that can sign nothing is not chosen; `health` says a started recovery on an earlier validator |
+| [#827](https://github.com/postcryptum-research/agent-keys/pull/827) | `2b263446f362c6a02166fbf2ff2febd81d9498ce` | RA-07 (#822), RA-08 (#823): the phone core's venue names and its development fixture |
+| [#829](https://github.com/postcryptum-research/agent-keys/pull/829) | `5745cb144af882da87805add6357615d0b909f8d` | the contracts' part of RA-01 (#816), RA-02 (#817), RA-04 (#819), RA-05 (#820): `P256RecoveryValidator` accepts, while it is not the root, the takeover to itself alone; the policy judges the venue and the spender by what it kept at install, behind the decoder's pin; a judge named twice is refused at install, and a mandate's storage is keyed by its epoch; a zero token address is refused by `VenuePairs`, the CoW decoder and the Gateway route |
+
+The auditing side read the fixes of #826 and #829 on 2027-01-01 at
+`5745cb144af882da87805add6357615d0b909f8d` (#825 and #827 as context),
+one pass asked to see each fix close its finding and nothing new opened
+`[V]`: the recovery validator's `validateUserOp` accepts, while not root,
+only a call whose whole `callData` hashes to `changeRootValidator(id,
+address(1), "", "")`, every field pinned, and the signature binds the
+operation's hash, so the broad signing comes only after the handover (the
+Halmos and Kontrol proofs of #829 were read beside it); the policy binds
+the venue call's target to the `VenueAt` kept at install and rejects the
+account, the policy, Permit2 and a metered target, the decoder being
+called live at install alone and pinned by its code hash on register and
+reclaim; `PolicyInstall` refuses a repeat judge before it asks the
+judge's `shapes()` a second time, one judge per selector, the `(id,
+epoch)` key is injective and an uninstall bumps the epoch; `VenuePairs`,
+the CoW decoder and the Gateway route refuse or skip a zero address, and
+the digest binds the judged tokens; in the CLI the three reads are one
+value carried through, and a validator that cannot sign is filtered out.
+No High or Critical, nothing new introduced: the fixes close their
+findings. Two notes, neither a finding and neither a gate on this record:
+the docstring of `PolicyInstall.pause` says it reads the judge's
+`shapes()` where the body reads the selectors recorded at install, the
+path that makes the fix of #819 hold against a judge that changes its
+answer later
+([#831](https://github.com/postcryptum-research/agent-keys/issues/831));
+and `health` enumerates the recovery validators it looks at from the
+deployments file, so one installed on the account and absent from the file
+is not seen, a gap of detection and not of authorization, since installing
+a validator takes the root key
+([#832](https://github.com/postcryptum-research/agent-keys/issues/832)).
+
+The four contract fixes change the bytecode of nine contracts, and
+`VoucherValidator` names the policy in its code, so the five test networks
+carry them only since a redeploy: made on 2027-01-01 in blocks of 16:45 to
+17:01 UTC from `3b9ce1a843149b4bc276110018a649c45d702728`, the head of
+#829, whose tree the merge commit has; the policy with its install and
+records parts, `P256RecoveryValidator`, the five trading decoders and
+`VoucherValidator`, 40 transactions, each new instance's code read back as
+the build's; recorded by
+[#830](https://github.com/postcryptum-research/agent-keys/pull/830),
+merged as `f1455ebf11833a6012d7a541436beeabe1d8a943`, with what the
+instances of 2026-12-31 it replaced lack
+([`DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)). The test accounts'
+mandates stay on the earlier instances until their owner moves them. The
+tag of `v0.1.0-pre.6` goes on `f1455ebf`, or on a later commit that
+changes no product code (the release's notes).
 
 ## What was read, file by file
 
@@ -416,6 +504,9 @@ networks then carry, and its notes name both audits and the commit the tag
 goes on
 (`docs/releases/v0.1.0-pre.6.md`). The redeploy was made on 2026-12-31 from
 `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (#804,
-[`REDEPLOY.md`](../../docs/REDEPLOY.md)); the instances of record are those
-since. What they lack is on the deployments page
+[`REDEPLOY.md`](../../docs/REDEPLOY.md)), and again on 2027-01-01 for what
+the second reading's fixes changed, from
+`3b9ce1a843149b4bc276110018a649c45d702728` (#830; above, "Before the
+tag"); the instances of record are those since. What the replaced ones
+lack is on the deployments page
 ([`DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)).
