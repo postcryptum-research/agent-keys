@@ -341,8 +341,15 @@ addresses in the tests of the CLI's `read.rs`; the lock files carry that
 version alone. That change was read by
 the project's review at its head, which read the code at every instance
 the table names on its chain and matched all 29 venue entries, `SafeShapes`
-and the policy's code hash on the five networks, and not by this audit's
-re-read `[V]`. The tag carries it.
+and the policy's code hash on the five networks `[V]`. The auditing side
+read `facts.rs` itself on 2027-01-01 (UTC), before the tag, as the table
+the phone's trust rests on: no logic changed in it, the constant tables,
+their comments and the test module alone; the decoders it names run on the
+chain and the phone checks their code hash; the lists of policies are each
+a contiguous newest tail ending in the current one, as the carry test
+walks them; the 19 lines of `review.rs` are fixture addresses in its
+tests. No finding; the match against the chain is the check a table of
+addresses takes, and it is the project's `[V]`. The tag carries it.
 
 The auditing side re-read the change on 2027-01-01 (UTC) at `31c5d926`,
 the four files of the CLI and the absence of a contract change, and found
