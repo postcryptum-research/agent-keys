@@ -607,6 +607,26 @@ contract SeaportBidDecoderTest is SeaportBidBase {
         decoder.judge(account, abi.encode(c), order);
     }
 
+    /// #820: a pair with a token at the zero address is no pair for `judge`
+    /// either: a bid paid in no token, and a bid for no collection.
+    function test_aTokenAtTheZeroAddressIsNotAPair() public {
+        SeaportBidDecoder.Config memory c = _config();
+        SeaportBidDecoder.Order memory o = _bid(1 ether);
+        c.pairs[0] = VenuePairs.Pair(weth, address(0), 1, MAX_PRICE);
+        o.consideration[0].token = address(0);
+        vm.expectRevert(abi.encodeWithSelector(VenuePairs.InvalidConfig.selector));
+        decoder.checkConfig(abi.encode(c));
+        vm.expectRevert(abi.encodeWithSelector(VenuePairs.PairNotListed.selector, weth, address(0)));
+        decoder.judge(account, abi.encode(c), abi.encode(o));
+        c.pairs[0] = VenuePairs.Pair(address(0), apes, 1, MAX_PRICE);
+        o = _bid(1 ether);
+        o.offer[0].token = o.consideration[1].token = address(0);
+        vm.expectRevert(abi.encodeWithSelector(VenuePairs.InvalidConfig.selector));
+        decoder.checkConfig(abi.encode(c));
+        vm.expectRevert(abi.encodeWithSelector(VenuePairs.PairNotListed.selector, address(0), apes));
+        decoder.judge(account, abi.encode(c), abi.encode(o));
+    }
+
     /// A word too wide for its type is not an order: the decoding refuses it.
     function test_aWordTooWideForItsType() public {
         bytes memory config = abi.encode(_config());

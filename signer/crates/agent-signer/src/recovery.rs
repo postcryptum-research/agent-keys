@@ -171,16 +171,57 @@ impl Session {
         earlier
     }
 
+    /// The current recovery validators of the deployments file, the one
+    /// whose key takes over at once first.
+    pub(crate) fn current_recovery_validators(&self) -> Vec<Address> {
+        [self.dep.p256_recovery_validator, self.dep.timelocked_recovery_validator].into_iter().flatten().collect()
+    }
+
     /// The current recovery validators installed on the account, the one
     /// whose key takes over at once first. One, unless an account was given both.
     pub(crate) async fn recovery_installed(&self) -> Result<Vec<Address>> {
         let mut on = Vec::new();
-        for v in [self.dep.p256_recovery_validator, self.dep.timelocked_recovery_validator].into_iter().flatten() {
+        for v in self.current_recovery_validators() {
             if self.is_installed(v).await? {
                 on.push(v);
             }
         }
         Ok(on)
+    }
+
+    /// Why `validator`, installed on the account, can sign no recovery of
+    /// it; `None` where it can (#818). Of a validator that is not the root
+    /// Kernel asks two things beside the install: that the install is not
+    /// older than the account's nonce floor, which `invalidateNonce` moves
+    /// and which leaves the install in place, and the grant of the selector
+    /// called.
+    pub(crate) async fn recovery_cannot_sign(&self, validator: Address) -> Result<Option<&'static str>> {
+        let kernel = IKernel::new(self.account, self.provider.clone());
+        let id = kernel::validator_id(validator);
+        if kernel.validationConfig(id).call().await?.nonce < kernel.validNonceFrom().call().await? {
+            return Ok(Some("it was installed before the account's nonce floor, which `invalidateNonce` moved, and Kernel refuses what it signs"));
+        }
+        if !kernel.isAllowedSelector(id, IKernel::changeRootValidatorCall::SELECTOR.into()).call().await? {
+            return Ok(Some("the account does not allow it `changeRootValidator`, the one call of a recovery"));
+        }
+        Ok(None)
+    }
+
+    /// Of `validators`, those installed on the account that can sign a
+    /// recovery. One that is installed and cannot gets a line in `cannot`,
+    /// with the reason.
+    pub(crate) async fn recovery_able(&self, validators: &[Address], cannot: &mut String) -> Result<Vec<Address>> {
+        let mut able = Vec::new();
+        for &v in validators {
+            if !self.is_installed(v).await? {
+                continue;
+            }
+            match self.recovery_cannot_sign(v).await? {
+                None => able.push(v),
+                Some(why) => writeln!(cannot, "  {v}: {why}")?,
+            }
+        }
+        Ok(able)
     }
 
     /// The recovery validator the account's recovery key signs through, in
@@ -193,37 +234,65 @@ impl Session {
     ///   and the day the owner key is lost the owner cannot move it. Where
     ///   more than one holds a key, none is guessed: they are listed.
     ///
+    /// Only one that can sign a recovery is chosen (#818): a validator that
+    /// holds a key and cannot is said with the reason, and is not in the way
+    /// of one that can.
+    ///
+    /// A command asks this once and carries the answer into everything it
+    /// builds: the call, the nonce key, the check of the key (#816). Asked
+    /// again, the chain may answer another validator, and the operation would
+    /// then name one and be signed through the other.
+    ///
     /// The handover after a takeover does not come here: the recovery key
     /// then signs as the root, whichever validator that is.
     pub(crate) async fn recovery_in_use(&self) -> Result<Address> {
-        // the hybrid experiment: the recovery pair, once it is installed
-        #[cfg(feature = "hybrid-experimental")]
-        if let Some(module) = self.hybrid_recovery_in_use().await? {
-            return Ok(module);
-        }
-        let current: Vec<Address> = [self.dep.p256_recovery_validator, self.dep.timelocked_recovery_validator].into_iter().flatten().collect();
+        let current = self.current_recovery_validators();
         let earlier = self.earlier_recovery_validators();
+        // the hybrid experiment's recovery pair, which the config names
+        #[cfg(feature = "hybrid-experimental")]
+        let pair = self.cfg.hybrid_recovery_validator(&self.dep)?;
+        #[cfg(not(feature = "hybrid-experimental"))]
+        let pair: Option<Address> = None;
+        // the one the command names, before anything else that is installed
         if let Some(named) = self.recovery_validator {
-            if !current.contains(&named) && !earlier.contains(&named) {
+            if !current.contains(&named) && !earlier.contains(&named) && pair != Some(named) {
                 bail!("--validator {named} is no recovery validator that the deployments file names, current or earlier");
             }
             if !self.is_installed(named).await? {
                 bail!("--validator {named} holds no recovery key of this account");
             }
+            if let Some(why) = self.recovery_cannot_sign(named).await? {
+                bail!("--validator {named} holds a key of this account and can sign no recovery with it: {why}");
+            }
             return Ok(named);
         }
-        if let Some(&installed) = self.recovery_installed().await?.first() {
-            return Ok(installed);
+        // the hybrid experiment: the recovery pair, once it is installed
+        #[cfg(feature = "hybrid-experimental")]
+        if let Some(module) = self.hybrid_recovery_in_use().await? {
+            return Ok(module);
         }
-        let mut held = Vec::new();
-        for v in earlier {
-            if self.is_installed(v).await? {
-                held.push(v);
+        let mut cannot = String::new();
+        let able = self.recovery_able(&current, &mut cannot).await?;
+        let held = if able.is_empty() { self.recovery_able(&earlier, &mut cannot).await? } else { Vec::new() };
+        if !cannot.is_empty() {
+            cannot = format!("holding a key of this account and able to sign no recovery with it:\n{cannot}");
+        }
+        if let Some(&first) = able.first() {
+            if !cannot.is_empty() {
+                eprint!("recovery:       {cannot}");
             }
+            return Ok(first);
         }
         match held[..] {
-            [] => bail!(NO_RECOVERY_KEY_ANYWHERE),
-            [one] => Ok(one),
+            [] if cannot.is_empty() => bail!(NO_RECOVERY_KEY_ANYWHERE),
+            // no advice that needs the owner key: this is the recovery key's own path (#812)
+            [] => bail!("no recovery validator can sign a recovery of this account. {cannot}`agent-signer health` reads from the chain which keys the account has"),
+            [one] => {
+                if !cannot.is_empty() {
+                    eprint!("recovery:       {cannot}");
+                }
+                Ok(one)
+            }
             _ => {
                 let mut list = String::new();
                 for v in held {
@@ -336,10 +405,10 @@ impl Session {
         // the right key, before a passphrase is typed for it
         let spec = self.cfg.recovery.as_ref().context("the config has no `recovery` key")?;
         if let KeySpec::Keyfile(path) = spec {
-            self.check_recovery_key(&crate::keyfile::public_key(path)?).await?;
+            self.check_recovery_key(validator, &crate::keyfile::public_key(path)?).await?;
         }
         let signer = open_signer(spec, Role::Recovery)?;
-        self.check_recovery_key(&signer.public_key()?).await?;
+        self.check_recovery_key(validator, &signer.public_key()?).await?;
         let signature = kernel::root_signature(&signer.sign_digest(&digest.0)?);
         let data: Bytes = ITimelockedRecovery::startCall { account: self.account, signature: signature.clone() }.abi_encode().into();
         let tx = match self.gas_wallet {
@@ -360,10 +429,25 @@ impl Session {
             Stage::Expired => format!("one expired at {until}, unused"),
             Stage::Waiting | Stage::Due => format!(
                 "STARTED: the recovery key can take the account over from {from} until {until}\n                \
-                 if this is not yours, `owner replace-recovery` with another key, signed by the owner key, ends it"
+                 if this is not yours, {}",
+                self.ends_a_start(validator)
             ),
         };
         Ok(vec![format!("recovery delay: {}", span_text(state.delay)), format!("recovery start: {start}")])
+    }
+
+    /// What ends a recovery on record at `validator` that is not the
+    /// owner's. The owner's commands on a recovery key work on the current
+    /// validators; an earlier one is taken off the account (#821).
+    fn ends_a_start(&self, validator: Address) -> String {
+        if self.earlier_recovery_validators().contains(&validator) {
+            format!(
+                "`owner remove-recovery --earlier {validator}`, signed by the owner key, ends it, after `owner add-recovery` with \
+                 another key where no current validator holds one"
+            )
+        } else {
+            "`owner replace-recovery` with another key, signed by the owner key, ends it".to_string()
+        }
     }
 
     /// `agent-signer health`: what the chain says of the account's keys and
@@ -430,13 +514,33 @@ impl Session {
             if self.cfg.recovery.is_some() || recovery.is_some() { r.alarm("recovery", says) } else { r.note("recovery", says) }
         }
         let mut longest = 0;
-        for v in &on {
+        // A validator that holds a key is read in full, a current one and an earlier one alike
+        // (#821): which key, how long it waits, whether a recovery has started there
+        let held = on.iter().map(|v| (*v, false)).chain(earlier_on.iter().map(|v| (*v, true)));
+        for (v, is_earlier) in held {
+            // of an earlier one, first which it is: the lines after are its own
+            if is_earlier && on.is_empty() {
+                r.alarm(
+                    "recovery",
+                    &format!(
+                        "the key is on an earlier recovery validator, {v}, and no current one holds a key: a recovery runs from there. \
+                         `owner add-recovery` puts the key on the current one, then `owner remove-recovery --earlier {v}`"
+                    ),
+                );
+            } else if is_earlier {
+                r.alarm("recovery", &format!("an earlier recovery validator, {v}, still holds a key of this account: `owner remove-recovery --earlier {v}`"));
+            }
+            // one that holds a key and can sign nothing is no recovery key (#818)
+            if let Some(why) = self.recovery_cannot_sign(v).await? {
+                let then = if is_earlier { "" } else { ". `owner replace-recovery` installs the key afresh" };
+                r.alarm("recovery", &format!("the key at {v} can sign no recovery: {why}{then}"));
+            }
             let expected = recovery.map(str::to_string).or_else(|| self.cfg.recovery.as_ref().and_then(public_half).map(|k| fingerprint(&k)));
-            r.key("recovery", &fingerprint_at(*v).await?, expected.as_deref(), "--recovery-key");
-            if recovery_pair == Some(*v) {
+            r.key("recovery", &fingerprint_at(v).await?, expected.as_deref(), "--recovery-key");
+            if recovery_pair == Some(v) {
                 r.note("recovery", PAIR);
             }
-            let state = self.recovery_state(*v).await?;
+            let state = self.recovery_state(v).await?;
             let (waits, stated) = (state.map(|s| s.delay), self.cfg.recovery_delay.and_then(|_| self.cfg.recovery_delay().ok()));
             if stated.is_some_and(|d| d != waits) {
                 let text = |d: Option<u64>| d.map_or("none".to_string(), span_text);
@@ -465,23 +569,10 @@ impl Session {
                 Stage::Waiting | Stage::Due => r.alarm(
                     "recovery",
                     &format!(
-                        "STARTED: the recovery key can take the account over from {from} until {until}. If this is not yours, \
-                         `owner replace-recovery` with another key, signed by the owner key, ends it"
+                        "STARTED: the recovery key can take the account over from {from} until {until}. If this is not yours, {}",
+                        self.ends_a_start(v)
                     ),
                 ),
-            }
-        }
-        for v in earlier_on {
-            if on.is_empty() {
-                r.alarm(
-                    "recovery",
-                    &format!(
-                        "the key is on an earlier recovery validator, {v}, and no current one holds a key: a recovery runs from there. \
-                         `owner add-recovery` puts the key on the current one, then `owner remove-recovery --earlier {v}`"
-                    ),
-                );
-            } else {
-                r.alarm("recovery", &format!("an earlier recovery validator, {v}, still holds a key of this account: `owner remove-recovery --earlier {v}`"));
             }
         }
 

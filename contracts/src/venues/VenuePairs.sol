@@ -32,7 +32,8 @@ library VenuePairs {
     /// gas bound.
     uint256 internal constant MAX_PAIRS = 16;
 
-    /// @dev The order's pair is not listed, or is listed with the same token on both sides or without a price.
+    /// @dev The order's pair is not listed, or is listed with the same token on both sides, with a
+    /// token at the zero address or without a price.
     /// @param sellToken The order's sell token.
     /// @param buyToken The order's buy token.
     error PairNotListed(address sellToken, address buyToken);
@@ -46,8 +47,9 @@ library VenuePairs {
     /// @dev Reverts unless the order's pair is listed exactly once, with a
     /// valid price, and the order asks for no less than that price. It does
     /// not rest on `checkList` having been asked: a list with too many
-    /// pairs, a pair without a price or a pair listed twice (which of its two
-    /// prices would hold?) allows nothing.
+    /// pairs, a pair without a price, a pair with a token at the zero address
+    /// (#820) or a pair listed twice (which of its two prices would hold?)
+    /// allows nothing.
     /// @param pairs The pairs of the owner's config.
     /// @param sellToken The token the order sells.
     /// @param buyToken The token the order buys.
@@ -66,8 +68,13 @@ library VenuePairs {
             if (p.sellToken != sellToken || p.buyToken != buyToken) continue;
             if (found) revert PairListedTwice();
             found = true;
-            // The matching pair must be one `checkList` accepts: two tokens and a price
-            if (p.sellToken == p.buyToken || p.minBuy == 0 || p.perSell == 0) {
+            // The matching pair must be one `checkList` accepts: two tokens, neither
+            // at the zero address, and a price. A venue may count a call to an
+            // address without code as a transfer made (#820)
+            if (
+                p.sellToken == address(0) || p.buyToken == address(0) || p.sellToken == p.buyToken || p.minBuy == 0
+                    || p.perSell == 0
+            ) {
                 revert PairNotListed(sellToken, buyToken);
             }
             // buyAmount / sellAmount >= minBuy / perSell, in 512 bits

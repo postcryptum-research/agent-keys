@@ -12,8 +12,9 @@ versioned names. Each contract answers `VERSION()`: 0.1.0 for every
 contract in development, until the commit given to the first external
 audit or deployed first to a mainnet is tagged; from then on a change to a
 contract's bytecode raises it (house rule 9). The instances listed are as
-commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` builds them, the commit
-of the redeploy of 2026-12-31; every contract is at 0.1.0, and Sepolia, Arc testnet, BNB
+commit `3b9ce1a843149b4bc276110018a649c45d702728` builds them, the commit
+of the redeploy of 2027-01-01, which left in place each contract whose code
+is what the redeploy of 2026-12-31 built; every contract is at 0.1.0, and Sepolia, Arc testnet, BNB
 Smart Chain testnet and Arbitrum Sepolia have them at the same addresses,
 but the decoders that read a chain's venues
 ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
@@ -21,10 +22,10 @@ but the decoders that read a chain's venues
 | Contract | What it is | Who calls it | Base Sepolia |
 |---|---|---|---|
 | `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0xb273D9a23DaAa333E64db1ab19777E10bAC621D1` |
-| `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4` |
+| `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0` |
 | `TimelockedP256RecoveryValidator` | the recovery key behind a delay, granted only `changeRootValidator` | Kernel, from the account; any wallet, to start a recovery | `0x197D696d5f8001ECFFA033B6c90f5Df5398290Be` |
 | `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0xDe183670683619450b54123e5E922a8A59750493` |
-| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3` |
+| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8` |
 | `P256Point` | the on-curve check (library) | the key modules, at install | none: compiled into them |
 | `SafeNonceAssert` | the replay guard of an agent's Safe transaction | the account, in a batch | `0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0` |
 | `IShapeJudge` | what a shape judge is to the policy (interface, #251) | the policy; `PolicyInstall` | none: an interface |
@@ -32,25 +33,25 @@ but the decoders that read a chain's venues
 | `PolicyStorage` | the policy's storage, one layout (library) | the policy and its fixed parts | none: compiled into them |
 | `PolicyRules` | the keys and rules the policy's validation and its parts share (library) | the policy and its fixed parts | none: compiled into them |
 | `PolicyLedger` | the per-operation sums, notes and charges the policy's validation and `PolicyRecords` share (abstract contract, #251) | the policy and `PolicyRecords` | none: compiled into them |
-| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0x505E7d9Cd593995F97830be300E71F719d5397EB` |
+| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0xF85106135c2becaE384C19677927099beC784B7b` |
 | `PolicyViews` | the views of a mandate, as fixed code of the policy (#251) | the policy's fallback, by DELEGATECALL, for anyone who reads the policy | `0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b` |
-| `PolicyRecords` | the registration of x402 authorizations and of a venue's orders, the reclaim of an authorization and a venue's refund, as fixed code of the policy (#251) | the policy, by DELEGATECALL: in validation, and through its fallback for the two reclaims | `0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F` |
+| `PolicyRecords` | the registration of x402 authorizations and of a venue's orders, the reclaim of an authorization and a venue's refund, as fixed code of the policy (#251) | the policy, by DELEGATECALL: in validation, and through its fallback for the two reclaims | `0xB057b23cd583D79B44205454533c847FaF17fbD3` |
 | `IAgentPolicy` | the whole interface at the policy's address: its own functions and those its fallback sends to its parts (interface) | the tests; `PolicyInstall`, asking a predecessor | none: an interface |
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x38Ee9954eF664b6B5CEA0106bba6392E0551410a` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
 | `IVenueRefund` | what the decoder of a venue that can give a payment back adds to it (interface, #674) | the policy; the owner's tools | none: an interface |
 | `IVenueChannel` | what the decoder of a venue that pays out by vouchers adds to it (interface, #673) | `VoucherValidator` | none: an interface |
-| `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0xAEF952C21B998D595e49Fc2ee8b3835405076DA0` |
+| `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x1b002dBb3E58f00de2de635B4A79D0B339F8495a` |
 | `VenuePairs` | the listed pairs and their lowest prices (library) | the 1inch and swap decoders | none: compiled into them |
-| `OneInchLimitOrderDecoder` | plain 1inch limit orders under that interface | the policy; the owner's tools | `0x31874ceCB1772ef309AE608960699a29e17fCf04` |
+| `OneInchLimitOrderDecoder` | plain 1inch limit orders under that interface | the policy; the owner's tools | `0x9bDa51b71b09422521973d2cddaa1502871E4cFf` |
 | `VenueCalls` | how a call is named between a decoder and the policy (library) | the policy; the decoders that judge a call | none: compiled into them |
-| `SwapRouter02Decoder` | a swap at Uniswap's SwapRouter02, as a call the account makes | the policy; the owner's tools | `0x8E41C8078Ad38A93C3cCC8BE16730fdFfa40b730` |
+| `SwapRouter02Decoder` | a swap at Uniswap's SwapRouter02, as a call the account makes | the policy; the owner's tools | `0x6fcc3076ae3A61fD5861a286f922B2b44407eE98` |
 | `CallRulesDecoder` | calls at one contract, each argument word held to a rule | the policy; the owner's tools | one per contract it speaks for: `0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887` for Aave V3's pool, `0xC5135aC6A911B692173F2626dD57ff1D80d16F62` for CCTP's messenger, `0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438` for USYC's Teller (Arc testnet) |
-| `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194` |
-| `GatewayIntentDecoder` | a transfer at Circle's Gateway (a burn intent), and a deposit into its wallet, under that interface | the policy; the owner's tools | `0x3a125c17660468F6f9F6F5757865dF26899bCdf9` (Sepolia, Base Sepolia, Arc testnet and Arbitrum Sepolia) |
+| `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0xD15ebf123367FCa1fdb97034d2f18E3DA5108DD7` |
+| `GatewayIntentDecoder` | a transfer at Circle's Gateway (a burn intent), and a deposit into its wallet, under that interface | the policy; the owner's tools | `0xB203b623D276c6655d7EB472511956E80cdc4cf0` (Sepolia, Base Sepolia, Arc testnet and Arbitrum Sepolia) |
 | `JobEscrowDecoder` | a job paid through an ERC-8183 escrow, as calls the account makes as its client | the policy; the owner's tools | on Arc testnet only: `0x63C043e2C40E708a92277c080E86Bdd327fa5596` |
 | `X402ChannelDecoder` | a deposit into a payment channel of x402's `batch-settlement` scheme, and its withdrawal, under that interface | the policy; `VoucherValidator`; the owner's tools | `0x7e20036d0fA06E975AF51a729f2C7370f61029e3` |
-| `VoucherValidator` | the account's answer for the vouchers its agent signs on such channels, as a validator beside the permission (#673) | Kernel, from the account, when a seller claims or asks | `0x06ba489DDe06CAc102082aC6a769F3906AC4597a` |
+| `VoucherValidator` | the account's answer for the vouchers its agent signs on such channels, as a validator beside the permission (#673) | Kernel, from the account, when a seller claims or asks | `0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6` |
 | `DemoCounter` | a demo target | anyone; the agent in demos | `0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3` |
 
 The addresses are the file's current entries [V `contracts/deployments/84532.json`].
@@ -138,18 +139,38 @@ call Kernel admits only if its selector was granted to this validator [V
 `contracts/lib/kernel/src/Kernel.sol` `validateUserOp`, `grantAccess`].
 
 **State per account, functions, events and errors.** Those of
-`P256Validator`, inherited unchanged, with one exception:
+`P256Validator`, inherited unchanged, with two exceptions:
 `isValidSignatureWithSender` returns `0xffffffff` (`ERC1271_INVALID`) to
-every request [V source].
+every request, and `validateUserOp` asks the account which validation is
+its root (`rootValidator()`, the account's own storage) [V source].
 
-**Rule.** It never vouches for an ERC-1271 signature. Kernel asks an
-installed validator to check one without looking at the selectors granted
-to it, so a recovery key that could sign messages would sign permits for the
-account without ever becoming root [V source; `docs/RESILIENCE.md` §0, item 5].
+**Rules.**
 
-**Base Sepolia.** `0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`
-(`p256RecoveryValidator`); earlier, `p256RecoveryValidatorV1` to
-`p256RecoveryValidatorV4` [V
+- It never vouches for an ERC-1271 signature. Kernel asks an
+  installed validator to check one without looking at the selectors granted
+  to it, so a recovery key that could sign messages would sign permits for the
+  account without ever becoming root [V source; `docs/RESILIENCE.md` §0, item 5].
+- Until it is the account's root it accepts one call, byte for byte:
+  `changeRootValidator(this validator, address(1), "", "")`, the takeover
+  to itself with nothing to install, the form the CLI sends (#816). Kernel
+  asks a validator that is not the root only whether the call's selector
+  was granted to it, and `changeRootValidator` makes its argument the root
+  without comparing it with the validator that signed: without this rule
+  the recovery key's signature on a takeover that named another validator
+  of the account would make that one the root, and a grant of a second
+  selector would give the key that function before any takeover. As root
+  it signs for the account, as `P256Validator` does
+  (`test_recovery_takesOverToItselfAlone`,
+  `test_recovery_aWiderGrantOpensNothing`; proven in
+  `contracts/test/P256RecoveryProof.t.sol`, `docs/FUZZING.md`).
+  `TimelockedP256RecoveryValidator` has held the same rule since it was
+  written.
+
+**Base Sepolia.** `0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`
+(`p256RecoveryValidator`), since 2027-01-01; earlier,
+`p256RecoveryValidatorV1` to `p256RecoveryValidatorV5`, which do not hold
+the rule above in their own code
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md#the-instances-of-2026-12-31-that-it-replaced)) [V
 `contracts/deployments/84532.json`].
 
 ## TimelockedP256RecoveryValidator
@@ -384,7 +405,9 @@ source].
   `paid[keccak256(m, payment, token)]` (`Paid`, two slots: the sum, the part
   of it charged in the period of the last charge, and that period plus one),
   where `payment` is the judged call's hash bound to the venue (#674); the venues
-  `venues[keccak256(m, decoder)]` (`VenuePin`, two slots).
+  `venues[keccak256(m, decoder)]` (`VenuePin`, two slots) and
+  `venueAt[keccak256(m, decoder)]` (`VenueAt`, two slots: the venue's own
+  contract and its spender, as install read them, #817).
 - `venuePlaces[place][account]`: every venue's own contract, decoder and
   spender the account has pinned in any mandate; never cleared.
 
@@ -1013,8 +1036,9 @@ which refuses the operation all the same [I].
   a `validTo` of zero has judged a call the account makes now, not an
   order a venue fills later; its `digest` is then the hash of that call's
   value and calldata ([`VenueCalls`](#venuecalls)). The policy binds that
-  hash to the decoder's own venue (`venue()`, as the pinned code gives
-  it) and keeps it for the length of the operation. The next leg of the
+  hash to the decoder's own venue, the address install read from
+  `venue()` and kept in the mandate (#817), and keeps it for the length
+  of the operation. The next leg of the
   account's batch must then be exactly that call, at that venue, or the
   operation is refused; a registration that is the batch's last leg, or
   that is not in a batch, is refused where validation ends. So:
@@ -1022,6 +1046,18 @@ which refuses the operation all the same [I].
     not this policy, not a contract on the allow-list, not another venue's
     contract, not its own spender
     (`test_call_onlyAtTheDecodersOwnVenue`);
+  - the venue is the one install judged, whatever the decoder answers
+    afterwards. The pinned code hash does not fix what `venue()` answers
+    where the decoder is a proxy or reads state, and install refuses the
+    account, the policy, the EntryPoint and the account's validators as a
+    venue: a decoder asked again at each registration could name one of
+    them then, and the call after the registration would be the account's
+    call to itself, `changeRootValidator` or `upgradeTo`. So the decoder is
+    not asked again, and a call a decoder judged is never a call to the
+    account or to the policy, whatever the record holds
+    (`test_kept_theCallIsAtTheVenueOfTheInstall`,
+    `test_kept_aDecoderCannotNameTheAccountOrThePolicyLater`,
+    `test_kept_theAccountAndThePolicyAreNeverAJudgedCallsTarget`);
   - even where an owner pinned a decoder that names one as its venue, a
     call is never admitted at Permit2, at a token with a limit or at an
     ERC-6909 contract with id limits: what the mandate counts itself is
@@ -1040,7 +1076,9 @@ which refuses the operation all the same [I].
     mark ([`VenueCalls`](#venuecalls)). The policy keeps, for the length of
     the operation, what the account's last `approve` set for each token and
     spender; the registration asks for one of the decoder's token to its
-    `spender()` and uses it up. The approval was charged when it was judged,
+    spender, the address install read from `spender()` and kept (#817;
+    `test_kept_theApprovalIsToTheSpenderOfTheInstall`), and uses it up.
+    The approval was charged when it was judged,
     so nothing is charged a second time. Without one the operation is
     refused: an allowance somebody else left is counted by no budget. The
     token must have a limit and no payee list here too. An approval inside a
@@ -1094,13 +1132,19 @@ which refuses the operation all the same [I].
     are recorded under the one name, and the refund is still at most what came
     back (`test_job_paidAtTheSecondAttempt`).
 
+  The venue asked is the one the mandate kept at install, and a decoder that
+  names another afterwards moves neither the call nor the record (#817;
+  `test_reclaim_atTheVenueOfTheInstall`).
+
   The call is the policy's own, and whoever calls `venueReclaim` under a
-  mandate of theirs chooses the decoder that names it. So anyone can have the
-  policy call any function of any contract, with no value. It holds no
+  mandate of theirs chooses the decoder that names it, and with the decoder
+  the venue their own install kept. So anyone can have the
+  policy call any function of any contract that may be a venue, with no
+  value; never the policy itself, which install refuses as a venue and which
+  a decoder can no longer name afterwards (#817). It holds no
   mandate, no allowance and no token, and no contract here gives its address
-  a right (`test_reclaim_theCallCarriesNoRight`). Two things follow for an
-  owner: a token sent to the policy by mistake is anyone's, and the policy
-  named as a mandate's guardian would let anyone pause that mandate.
+  a right (`test_reclaim_theCallCarriesNoRight`). One thing follows for an
+  owner: a token sent to the policy by mistake is anyone's.
 - *Budget per period.* With `period` set, every budget, native and per
   token, counts in windows of `period` seconds from the Unix epoch.
   Validation reads no clock, so the operation names its window in six
@@ -1115,7 +1159,9 @@ which refuses the operation all the same [I].
   venues needs a period: it is what returns an unfilled order's part of
   the budget.
 - *Venue places.* Installing a venue asks its decoder for the venue's own
-  contract (`venue()`) and its spender (`spender()`). The venue, the
+  contract (`venue()`) and its spender (`spender()`), once: the mandate
+  keeps both answers, and a registration, the call after it and a reclaim
+  go by what it kept (#817). The venue, the
   decoder and the spender may not be among the mandate's targets, and are
   marked for the account: no mandate of the account may name them,
   whichever was installed first, at install and again in validation. At
@@ -1214,18 +1260,35 @@ which refuses the operation all the same [I].
   the CLI builds the plain form only; a hook needs those two, not a new
   policy.
 
-**Instances.** The current one, `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`,
+**Instances.** The current one, `0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8`,
 is `agentPolicy` on the five test networks: the divided policy (#251), built
-from commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` and deployed on
-2026-12-31 (on Arc testnet on 2026-12-28, by a trial whose commit builds the same
-code), with every rule of this section and its parts at
-`0x505E7d9Cd593995F97830be300E71F719d5397EB` (`PolicyInstall`),
-`0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b` (`PolicyViews`) and
-`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F` (`PolicyRecords`) [V the files in
+from commit `3b9ce1a843149b4bc276110018a649c45d702728` and deployed on
+2027-01-01, with every rule of this section and its parts at
+`0xF85106135c2becaE384C19677927099beC784B7b` (`PolicyInstall`),
+`0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b` (`PolicyViews`, the instance of
+2026-12-31, whose code is the same) and
+`0xB057b23cd583D79B44205454533c847FaF17fbD3` (`PolicyRecords`) [V the files in
 `contracts/deployments/`, `docs/DEPLOYMENTS.md`]. The instances it replaced
 stay recorded, each with the commit named in `docs/DEPLOYMENTS.md`; each
 lacks what the one after it lacks, and what its own entry says.
 
+- On the five chains: `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`
+  (`agentPolicyV20` on Base Sepolia, `agentPolicyV13` on Sepolia,
+  `agentPolicyV8` on Arc testnet, `agentPolicyV4` on BNB Smart Chain testnet
+  and Arbitrum Sepolia), built from
+  `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`: the instance of 2026-12-31 (on
+  Arc testnet of 2026-12-28, by a trial whose commit builds the same code),
+  with its parts at `0x505E7d9Cd593995F97830be300E71F719d5397EB`
+  (`policyInstallV6`, and `policyInstallV3` on the last two),
+  `0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b` (`policyViews`, the current
+  policy's too) and `0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`
+  (`policyRecordsV3`). It asks a venue's decoder for `venue()` and
+  `spender()` again at each registration and each reclaim, where the
+  current one judges by what install kept, and it does not refuse by a rule
+  of its own a call a decoder judged at the account or at the policy
+  (#817). Its install takes a shape judge named twice in one mandate
+  (#819). It answers its counts and totals, so a rotation off it carries
+  them.
 - On the five chains: `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`
   (`agentPolicyV19` on Base Sepolia, `agentPolicyV12` on Sepolia,
   `agentPolicyV7` on Arc testnet, `agentPolicyV3` on BNB Smart Chain testnet
@@ -1358,7 +1421,12 @@ most, none of them a selector the policy owns (no data, the token
 functions it meters, its own entry points), and the judge's selectors are
 recorded so that `pause` never calls it. Install
 pins each selector to it, once per mandate, and writes each such
-allow-list entry with its kind.
+allow-list entry with its kind. A judge named twice in one mandate is
+refused, whatever it answers the second time (#819): a judge whose
+`shapes()` is not fixed could answer two lists with no selector in common,
+both would be pinned, and the one record `pause` goes by would hold the
+second alone, so that a pause left the first list working
+(`test_shapes_aJudgeNamedTwiceIsRefusedWhateverItAnswers`).
 
 **Asked as a decoder is asked** (#263). Validation calls the pinned judge
 by `STATICCALL` with at most `SHAPE_GAS` (300,000 gas), and takes its
@@ -1688,7 +1756,8 @@ and records what it answers, so a decoder reads no storage there [V source].
 `AgentPolicy` asks `judge` when the agent registers an order, from the code
 of its `PolicyRecords` run by DELEGATECALL, so that the decoder sees the
 policy as its caller, and `venue()` and `spender()` when a mandate that
-trades at the venue is installed [V `contracts/src/policy/PolicyRecords.sol`
+trades at the venue is installed, and not again: the mandate keeps what they
+answered (#817) [V `contracts/src/policy/PolicyRecords.sol`
 `_askDecoder`, `contracts/src/policy/PolicyInstall.sol` `_installTrading`].
 
 **Functions.**
@@ -1710,7 +1779,8 @@ trades at the venue is installed [V `contracts/src/policy/PolicyRecords.sol`
 
 **An order, or a call.** A decoder says which it judged by `validTo`. Not
 zero: an order, recorded and vouched for until then. Zero: a call the
-account makes in the next leg of the same operation, at `venue()`; `digest`
+account makes in the next leg of the same operation, at the venue the
+mandate kept at install; `digest`
 is then `VenueCalls.digest(value, calldata)`, `notBefore` is zero or the
 earliest time the call may be made, and `mostSold` may be zero when the
 call takes nothing the decoder prices; a token the decoder names must then
@@ -1780,7 +1850,7 @@ the price; there is no oracle [V source].
 - the pinned `appData` (`OtherAppData`); a non-zero `sellAmount`
   (`NothingToSell`); a zero `feeAmount` (`FeeNotZero`);
 - the pair listed exactly once (`PairNotListed`, `PairListedTwice`), with
-  two different tokens and a price, and
+  two different tokens, neither at the zero address (#820), and a price, and
   `buyAmount · perSell ≥ sellAmount · minBuy` in 512 bits
   (`BelowTheLowestPrice`);
 - a config of more than `MAX_PAIRS` pairs allows nothing (`InvalidConfig`).
@@ -1798,7 +1868,7 @@ untouched [V source]. `checkConfig(config)` (pure) returns true or reverts
 and distinct tokens, a price in both terms, no pair twice; `judge` does not
 rely on it having been asked.
 
-**Base Sepolia.** `0xAEF952C21B998D595e49Fc2ee8b3835405076DA0`
+**Base Sepolia.** `0x1b002dBb3E58f00de2de635B4A79D0B339F8495a`
 (`cowSwapDecoder`), the address it has on Sepolia too, with other code: the
 domain separator it keeps names the chain [V
 `contracts/deployments/84532.json`, `docs/DEPLOYMENTS.md`]. Sepolia's
@@ -1815,9 +1885,15 @@ change when a second venue arrives.
 
 - `check(pairs, sellToken, buyToken, sellAmount, buyAmount)` reverts unless
   the pair is listed exactly once (`PairNotListed`, `PairListedTwice`), with
-  two different tokens and a price, and
+  two different tokens, neither at the zero address, and a price, and
   `buyAmount · perSell ≥ sellAmount · minBuy` in 512 bits
-  (`BelowTheLowestPrice`). A list of more than `MAX_PAIRS` = 16 allows
+  (`BelowTheLowestPrice`). `judge` holds what `checkList` holds for the
+  order's pair, without resting on `checkConfig` having been asked: a venue
+  may count a call to an address without code as a transfer made, so a pair
+  with a token at zero could give the sold token away (#820;
+  `test_judge_aTokenAtTheZeroAddressIsNotAPair` for 1inch and CoW Swap,
+  `test_decoder_aTokenAtTheZeroAddressIsNotAPair` for SwapRouter02,
+  `test_aTokenAtTheZeroAddressIsNotAPair` for Seaport). A list of more than `MAX_PAIRS` = 16 allows
   nothing (`InvalidConfig`). It does not rest on `checkList`.
 - `checkList(pairs)` reverts `InvalidConfig` unless the list has one to
   `MAX_PAIRS` pairs, non-zero and distinct tokens, a price in both terms and
@@ -1923,11 +1999,12 @@ how a call the account is to make is named between a decoder and the policy
   what a decoder answers with for a call. The target is not in it: a
   decoder does not name one.
 - `bound(place, callDigest)` is `keccak256(abi.encode(place, callDigest))`:
-  what the policy keeps, with `place` the decoder's `venue()`, and compares
+  what the policy keeps, with `place` the venue the mandate kept at install
+  (what the decoder's `venue()` answered then), and compares
   with the same hash of the leg after the registration.
 
 And of two constants, a decoder's answer for a call that names no amount and
-takes what the same operation approved to the decoder's `spender()` (#674):
+takes what the same operation approved to the decoder's spender, as the mandate kept it at install (#674, #817):
 `AS_APPROVED`, the largest `uint256`, as `mostSold`, and `AS_APPROVED_MARK`,
 the largest `uint48`, as `notBefore`. It takes both. `CallRulesDecoder` passes
 on an amount the agent wrote, and the agent can write the largest one: at a
@@ -2253,15 +2330,19 @@ mints [V source]. It judges an order: the account vouches for the intent's
 EIP-712 digest when Circle asks (ERC-1271), as for a CoW or a Seaport
 order. It also judges one call, a deposit into the wallet. **Deployed on
 Base Sepolia, Sepolia, Arc testnet and Arbitrum Sepolia,** at
-`0x3a125c17660468F6f9F6F5757865dF26899bCdf9` on each; the instance before it,
+`0xB203b623D276c6655d7EB472511956E80cdc4cf0` on each since 2027-01-01. The
+instance before it, `0x3a125c17660468F6f9F6F5757865dF26899bCdf9`, of
+2026-12-31 (on Arc testnet 2026-12-28), and the one before that,
 `0x2404898Ca32b6c05EB3F0f33cA6a034F69661099`, of 2026-12-19 (on Sepolia
-2026-12-22), has the same source
+2026-12-22), have one source: their `judge` takes a route without a minter
+or a destination token under a config that lists one (#820)
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 `script/Deploy.s.sol` deploys it where the wallet is
 (`0x0077777d7EBA4688BDeF3E311b846F25870A19B9` on each of the four), and records it as `gatewayIntentDecoder`. The CLI's `gateway`
 commands use it ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)); the phone's core
 reads its config from 0.3.17 on and knows the deployed instances, each
-by its code hash: today's from 0.4.4 on, and the one before it, up to core
+by its code hash: today's from 0.4.6 on, the one of 2026-12-31 in cores 0.4.4
+and 0.4.5, and the one before it, up to core
 0.4.3, on Base Sepolia and Arc testnet from 0.3.18, on Arbitrum
 Sepolia from 0.3.20 and on Sepolia from 0.3.24. Circle's service takes the account's
 70-byte signature for an intent the policy registered, and attests exactly
@@ -2322,7 +2403,7 @@ sixty-eight bytes of `deposit(token, value)`.
 | it debits the account's balance and is signed by the account (`sourceDepositor`, `sourceSigner`): not a delegate's | `NotTheAccountsIntent` |
 | its mint may be submitted by anyone or by the account only (`destinationCaller` zero or the account) | `MintHeldByAnother` |
 | it sends something, and the account's word ends (`vouchUntil` above zero) | `NothingToMove`, `NeverEnds` |
-| a route lists its source token, destination domain, minter and destination token | `RouteNotListed` |
+| a route lists its source token, destination domain, minter and destination token; a route without a minter or without a destination token, which `checkConfig` refuses, matches nothing (#820, `test_judge_aRouteWithoutADestinationMatchesNothing`) | `RouteNotListed` |
 | that route's recipient is its recipient, and only one route matches | `RecipientNotListed`, `RouteListedTwice` |
 | its `maxFee` is at most the route's | `FeeAboveTheCap` |
 
@@ -2610,8 +2691,12 @@ none twice, a `maxLife` above zero, and a `maxWithdrawDelay` within the escrow's
 but vouchers ([#673](https://github.com/postcryptum-research/agent-keys/issues/673)).
 A seller claims with a voucher the agent signed off chain, the escrow asks the
 account about it by ERC-1271, and Kernel hands the question to this module, which
-the signature names. **On the same four test networks** since 2026-12-31, at
-`0x06ba489DDe06CAc102082aC6a769F3906AC4597a` on each. The owner installs it once an account
+the signature names. **On the same four test networks** since 2026-12-31, and
+since 2027-01-01 at `0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6` on each: its
+code names the policy it answers for, so a new policy comes with a new
+instance, and the one of 2026-12-31,
+`0x06ba489DDe06CAc102082aC6a769F3906AC4597a`, answers for that day's policy.
+The owner installs it once an account
 (`owner add-vouchers`), and `script/Deploy.s.sol` records it as
 `voucherValidator`.
 

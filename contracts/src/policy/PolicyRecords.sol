@@ -212,9 +212,10 @@ contract PolicyRecords is PolicyLedger {
         // the leg after this one, not an order a venue fills later
         bool call = j.validTo == 0;
         // The call's hash, bound to the decoder's own venue: a decoder speaks
-        // for that contract only. Install took the venue from the same pinned
-        // code and refused the account and the policy there
-        if (call) j.digest = VenueCalls.bound(IVenueDecoder(decoder).venue(), j.digest);
+        // for that contract only. The venue is the one install read of the
+        // pinned code and kept, having refused the account and the policy
+        // there. It is not asked again: the answer could be another (#817)
+        if (call) j.digest = VenueCalls.bound(PolicyRules.venueAt(msg.sender, m, decoder).venue, j.digest);
         // A call that names no amount and takes what the account just approved
         // (#674). The mark is the decoder's own; the amount could be a word of
         // the agent's, and without the mark is judged as one
@@ -235,7 +236,7 @@ contract PolicyRecords is PolicyLedger {
             // no call: an allowance the operation did not give is counted by
             // nobody. One approval admits one call
             if (asApproved) {
-                if (!_paidByApproval(m, j, IVenueDecoder(decoder).spender())) return false;
+                if (!_paidByApproval(m, j, decoder)) return false;
                 j.notBefore = 0; // the mark is no time
             }
         } else {
@@ -346,7 +347,8 @@ contract PolicyRecords is PolicyLedger {
         ) revert VenueUnavailable();
         // The refund's call, and the record of what was paid
         (address token, bytes32 name, bytes memory call) = IVenueRefund(decoder).refund(order);
-        address venue = IVenueDecoder(decoder).venue();
+        // the venue as install kept it: what was paid is recorded under it (#817)
+        address venue = PolicyRules.venueAt(msg.sender, m, decoder).venue;
         Paid storage p = PolicyRules.paid(msg.sender, m, VenueCalls.bound(venue, name), token);
         uint256 sum = p.sum;
         if (sum == 0) revert NothingPaid();
@@ -386,10 +388,11 @@ contract PolicyRecords is PolicyLedger {
     /// (`venueReclaim`).
     /// @param m The mandate key.
     /// @param j The decoder's answer, its `digest` bound to the venue.
-    /// @param spender Who takes the token at the venue.
+    /// @param decoder The venue's decoder. Who takes the token at the venue is
+    /// the spender install read of it and kept, not asked again (#817).
     /// @return True if there was an approval; false also if the sum does not fit.
-    function _paidByApproval(bytes32 m, Judged memory j, address spender) internal returns (bool) {
-        uint256 approval = _approved(j.token, spender);
+    function _paidByApproval(bytes32 m, Judged memory j, address decoder) internal returns (bool) {
+        uint256 approval = _approved(j.token, PolicyRules.venueAt(msg.sender, m, decoder).spender);
         uint256 amount = _tload(approval);
         if (amount == 0) return false;
         _tstore(approval, 0);

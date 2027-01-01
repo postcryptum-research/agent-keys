@@ -153,6 +153,19 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   times and reading nothing (#785). It could sign nothing and learn nothing the
   session does not serve. The answers are written apart from the session, and at most
   200 at a time.
+- The phone's review named a venue's superseded decoder by the general name of its
+  kind (#822, Low, from a second reading of the tree before the tag). On BNB Smart Chain
+  testnet, where the swap decoder is PancakeSwap's, the one before it read "Uniswap swap
+  decoder v1 (superseded)" under the mark "verified in this build", and a rotation off
+  a mandate that named it showed a Uniswap venue removed and a PancakeSwap one added.
+  A superseded decoder is named after its venue, as the current one is. Core 0.4.5,
+  apps 0.4.29.
+- A development build of the phone's core (`test-chains`) took every current contract
+  of Base Sepolia's deployments file as known on the local test chain, and the CLI's
+  tests install only part of them there (#823, Info, from the same reading). The
+  module of the payment channels was trusted, and the venues' decoders named, at
+  addresses that hold no code on that chain. The local chain's facts are the contracts
+  of the tests' fixture and no other. No regular build knows that chain.
 - `permission rotate --add-payee` writes the config in one piece, and not over an
   edit saved while the owner signed (#785). A mandate for jobs or channels that could
   never pay one is refused where it would be installed, and a rotation of one asks for
@@ -160,6 +173,11 @@ Of an automated review of everything since `v0.1.0-pre.5`:
 - What `agent-signer` prints of a charge that is not given back (an order, a swap, a
   call at a venue, a transfer through Circle's Gateway) says that a token's total
   counts it for good, and not only that the budget renews (#786).
+- The lock file of the ERC-7562 check (`scripts/erc7562`) held `ws` 8.23.1, with four
+  advisories on a peer that sends WebSocket frames, and no recorded decision on them
+  (#824, Low, from a second reading of the tree before the tag). The check opens no
+  WebSocket. The lock file moves to `ws` 8.23.4 and `viem` 2.58.19; what is left are
+  the four advisories named with their reasons in `scripts/erc7562/osv-scanner.toml`.
 - `agent-signer`: after a redeploy, `owner recover` did not find a recovery key that
   was still on an earlier recovery validator. It said that none was installed and
   advised `owner add-recovery`, which the owner key signs: the key that is lost on the
@@ -171,6 +189,58 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   of them the message says where the tool looked and names `health`. `health` and
   `owner status` name an earlier validator that holds the key, and `health` no longer
   says of such an account that it has no recovery key.
+- `agent-signer`: `owner recover` chose the recovery validator three times, for the
+  call that makes it the root, for the nonce key that tells Kernel which validator
+  checks the signature, and for the check of the key about to sign (#816, High, from a
+  second reading of the tree before the tag). Kernel does not compare the validator
+  that signs with the one the call names. On an account with two recovery validators
+  that hold different keys, a node that answered one validator at the first choice and
+  the other after had the operation name the first and be signed through the second:
+  the first validator's key became the root by a signature that was not its own, even
+  where its right to take the account over had been withdrawn. The command chooses
+  once, and the three are of that one validator. Under the experimental hybrid
+  feature `--validator` is looked at before the hybrid pair.
+- `agent-signer`: a recovery validator that is installed and can sign nothing was
+  chosen ahead of one that works, and the EntryPoint refused the recovery (#818). Kernel
+  refuses what a validator signs once `invalidateNonce` has moved the account's nonce
+  floor past its install, or once its grant of `changeRootValidator` is withdrawn; the
+  install stays. Such a validator is named with the reason by `owner recover`, `owner
+  status` and `health` and is passed over, it does not count as the recovery key an
+  account is left with when `owner remove-recovery --earlier` is asked, and `owner
+  replace-recovery` installs the same key afresh.
+- `agent-signer health` said nothing new when a recovery was started on an earlier
+  recovery validator (#821). It reads an earlier validator that holds a key as it reads
+  a current one: the key, its delay, and "STARTED" with the time from which the account
+  can be taken over. For such a start `health` and `owner status` name the command
+  that ends it, `owner remove-recovery --earlier <address>`.
+- `P256RecoveryValidator`: until it is the account's root it accepts one call, the
+  takeover to itself, byte for byte: `changeRootValidator(this validator, address(1),
+  "", "")`, the form the CLI sends (#816, High, the contract's part). Kernel asks a
+  validator that is not the root only whether the call's selector was granted to it, and
+  `changeRootValidator` makes its argument the root without comparing it with the
+  validator that signed. The recovery key's signature on a takeover that named another
+  validator of the account made that one the root, and the rule that stopped it was the
+  CLI's alone. As root the validator signs as before. `TimelockedP256RecoveryValidator`
+  held this rule already.
+- `AgentPolicy`: a mandate keeps a venue's own contract and its spender as install read
+  and judged them, and a registration, the call after it and a reclaim go by what it
+  kept (#817, Medium, from the same reading). They asked the decoder again each time. A
+  decoder with the pinned code whose `venue()` is not fixed in that code, a proxy or one
+  that reads state, could answer a harmless address at install and the account itself
+  in validation: the call it then judged was the account's call to itself, Kernel's
+  `changeRootValidator` or `upgradeTo`. A call a decoder judged is also refused outright
+  at the account and at the policy. Every decoder of this repository holds its venue as
+  an immutable, so no mandate over them was open to it.
+- `AgentPolicy`: a shape judge named twice in one mandate is refused (#819, Low). A
+  judge whose `shapes()` answered two lists with no selector in common was pinned for
+  both, and a pause of it stopped the second list alone.
+- The decoders of 1inch, CoW Swap, SwapRouter02 and Seaport: `judge` refuses a pair
+  with a token at the zero address, which `checkConfig` refused and `judge` did not
+  (#820, Low). A router may count a call to an address without code as a transfer made.
+  The Gateway decoder's `judge` matches no route without a minter or a destination
+  token.
+- These four change contract code: the instances on the test networks carry them with
+  their next redeploy, and `docs/DEPLOYMENTS.md` says what they lack until then.
 
 ### Changed
 

@@ -152,6 +152,26 @@ contract CowSwapDecoderTest is Test {
         decoder.judge(account, abi.encode(c), order);
     }
 
+    /// #820: nor is a pair with a token at the zero address, which
+    /// `checkConfig` refuses as well.
+    function test_judge_aTokenAtTheZeroAddressIsNotAPair() public {
+        CowSwapDecoder.Config memory c = _config();
+        CowSwapDecoder.Order memory o = _order();
+        c.pairs[0] = CowSwapDecoder.Pair(USDC, address(0), 1, 1);
+        o.buyToken = address(0);
+        vm.expectRevert(abi.encodeWithSelector(CowSwapDecoder.InvalidConfig.selector));
+        decoder.checkConfig(abi.encode(c));
+        vm.expectRevert(abi.encodeWithSelector(CowSwapDecoder.PairNotListed.selector, USDC, address(0)));
+        decoder.judge(account, abi.encode(c), abi.encode(o));
+        c.pairs[0] = CowSwapDecoder.Pair(address(0), WETH, 1, 1);
+        o = _order();
+        o.sellToken = address(0);
+        vm.expectRevert(abi.encodeWithSelector(CowSwapDecoder.InvalidConfig.selector));
+        decoder.checkConfig(abi.encode(c));
+        vm.expectRevert(abi.encodeWithSelector(CowSwapDecoder.PairNotListed.selector, address(0), WETH));
+        decoder.judge(account, abi.encode(c), abi.encode(o));
+    }
+
     function test_judge_theLowestPriceDoesNotOverflow() public {
         CowSwapDecoder.Config memory c = _config();
         c.pairs[1] = CowSwapDecoder.Pair(USDC, USDT, type(uint256).max, 1);

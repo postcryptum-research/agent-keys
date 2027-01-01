@@ -2073,6 +2073,11 @@ fn a_recovery_runs_from_an_earlier_validator_after_a_redeploy() {
     let before = with_delay(&chain, &chain.config("second-at-once.json", &cfg), "second-before.json", json!(3 * DAY));
     let after = redeployed(&before, "second-after.json");
     chain.ok(&["owner", "add-recovery", "--agent", &before]);
+    // `health` reads the earlier validator as it reads a current one (#821): the key, the delay, no start yet
+    let as_expected = format!("key {}, as expected", fingerprint_of(&recovery));
+    let (code, said) = health(&chain, &after, &owner_of_the_second, &recovery);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains(&as_expected) && said.contains("no recovery on record; one waits 3 days") && !said.contains("STARTED"), "{said}");
     // the delay and the start read from the earlier validator as from a current one
     let refused = chain.fails(&["owner", "recover", "--agent", &after]);
     assert!(refused.contains("waits 3 days") && refused.contains("owner recover --start") && said_where(&refused, &timelocked), "{refused}");
@@ -2083,6 +2088,14 @@ fn a_recovery_runs_from_an_earlier_validator_after_a_redeploy() {
     assert!(said.contains("recovery delay: 3 days") && said.contains("recovery start: STARTED"), "{said}");
     let status = chain.ok(&["owner", "status", "--agent", &after]);
     assert!(status.contains("recovery delay: 3 days") && status.contains("recovery start: STARTED"), "{status}");
+    // a started recovery changes what `health` says, with the key that started it, the time from
+    // which it takes the account over and the command that ends one that is not the owner's (#821)
+    let ends_it = format!("`owner remove-recovery --earlier {}`, signed by the owner key, ends it", timelocked.to_lowercase());
+    assert!(status.to_lowercase().contains(&ends_it) && !status.contains("owner replace-recovery"), "{status}");
+    let (code, said) = health(&chain, &after, &owner_of_the_second, &recovery);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   recovery   STARTED: the recovery key can take the account over from") && said.contains(&as_expected), "{said}");
+    assert!(said.to_lowercase().contains(&ends_it) && !said.contains("owner replace-recovery"), "{said}");
     chain.advance(DAY);
     let refused = chain.fails(&["owner", "recover", "--agent", &after]);
     assert!(refused.contains("the recovery on record can take the account over from"), "{refused}");
@@ -2140,6 +2153,174 @@ fn two_earlier_recovery_validators_with_a_key_are_listed_and_one_is_named() {
     let status = chain.ok(&["owner", "status", "--agent", &handed]);
     assert!(status.contains("root key:") && status.contains(&fingerprint_of(&new_owner)), "{status}");
     chain.ok(&["demo", "--agent", &handed]);
+}
+
+/// A node in front of `chain_url` that answers the first `lies` reads of `validator`'s install on
+/// an account (`validationConfig`) as "not installed", and passes every other request on: a node
+/// that is behind, one of several that are not in step, or a dishonest one.
+fn forgetful_node(chain_url: String, validator: &str, lies: usize) -> String {
+    let read = format!(
+        "{}01{}",
+        alloy::hex::encode(&alloy::primitives::keccak256("validationConfig(bytes21)")[..4]),
+        validator.trim_start_matches("0x").to_lowercase()
+    );
+    let told = std::sync::atomic::AtomicUsize::new(0);
+    http_stub(move |body| {
+        let answer = if body.to_lowercase().contains(&read) && told.fetch_add(1, Ordering::SeqCst) < lies {
+            let request: Value = serde_json::from_str(body).unwrap();
+            json!({"jsonrpc": "2.0", "id": request["id"], "result": format!("0x{}", "0".repeat(128))}).to_string()
+        } else {
+            http_post(&chain_url, body)
+        };
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+    })
+}
+
+/// The owner's own call of the account to itself, as one root operation.
+fn owner_calls_the_account(chain: &Chain, config: &str, account: &str, signature: &str, arguments: Vec<u8>) {
+    let data = [&alloy::primitives::keccak256(signature)[..4], &arguments[..]].concat();
+    chain.ok(&["op", "batch", "--agent", config, "--root", "--call", &format!("{account}:0:0x{}", alloy::hex::encode(data))]);
+}
+
+/// #816: a recovery chooses its validator once. The call that makes a validator the root, the
+/// nonce key that tells Kernel which validator checks the signature, and the check of the key
+/// about to sign were three choices, each read from the chain anew. Kernel asks of a validator
+/// that is not the root only the grant of the selector, and `changeRootValidator` takes its
+/// argument without comparing it with the validator that signed: a node that answered one
+/// validator at the first choice and another after had the operation name the first and be signed
+/// through the second. Here an earlier validator holds an old key and the current one the
+/// config's, and the node hides the current one once. Nothing is signed, and the root stays.
+#[test]
+fn a_recovery_names_and_signs_through_one_validator() {
+    let chain = chain_or_skip!("recovery-one-choice");
+    let (owner, agent, old_key, recovery) = (key(1), key(2), key(4), key(6));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let earlier = chain.addr("p256RecoveryValidator");
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let with = |name: &str, k: &Key| {
+        chain.config(name, &Cfg { recovery: Some(k), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) })
+    };
+    // the key of before the redeploy stays where it was, and the config's key goes on the current validator
+    chain.ok(&["owner", "add-recovery", "--agent", &with("old.json", &old_key)]);
+    let after = redeployed(&chain, &["p256RecoveryValidator"], &with("new.json", &recovery), "after.json");
+    chain.ok(&["owner", "add-recovery", "--agent", &after]);
+    let owners = root_of(&chain, &account);
+    let through = |node: &str| {
+        let out = chain.output_through(node, &["owner", "recover", "--agent", &after]);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+
+    // The node hides the current validator at the first read: the choice falls on the earlier one,
+    // whose key is another. The command stays with that choice, and refuses the config's key there
+    let (ok, said) = through(&forgetful_node(chain.url.clone(), REDEPLOYED_INSTANT, 1));
+    assert_eq!(root_of(&chain, &account), owners, "the root is where it was: {said}");
+    assert!(!ok, "{said}");
+    assert!(said.contains("the recovery key about to sign is not the one installed on the account"), "{said}");
+    assert!(said.to_lowercase().contains(&format!("installed in {}", earlier.to_lowercase())), "the check is at the validator the call names: {said}");
+
+    // The earlier one without its right to take the account over, its key left in place, as the
+    // run that showed this had it: it can sign nothing, and the config's key made it the root
+    let mut withdraw = B256::right_padding_from(&[&[0x01][..], earlier.parse::<Address>().unwrap().as_slice()].concat()).to_vec();
+    withdraw.extend(B256::right_padding_from(&alloy::primitives::keccak256("changeRootValidator(bytes21,address,bytes,bytes)")[..4]));
+    withdraw.extend(B256::ZERO);
+    owner_calls_the_account(&chain, &after, &account, "grantAccess(bytes21,bytes4,bool)", withdraw);
+    let (ok, said) = through(&forgetful_node(chain.url.clone(), REDEPLOYED_INSTANT, 1));
+    assert!(!ok, "{said}");
+    assert!(said.contains("no recovery validator can sign a recovery of this account") && said.contains("does not allow it `changeRootValidator`"), "{said}");
+    assert_eq!(root_of(&chain, &account), owners, "the root is where it was: {said}");
+
+    // through a node that answers truly the same command takes the account over through the current one
+    let said = chain.ok(&["owner", "recover", "--agent", &after]);
+    assert!(said.contains("the recovery key is root now") && !said.contains("the key is on an earlier recovery validator"), "{said}");
+    assert_eq!(root_of(&chain, &account), REDEPLOYED_INSTANT.parse::<Address>().unwrap());
+}
+
+/// #818: installed is not able to sign. Kernel refuses what a validator signs when its install is
+/// older than the account's nonce floor (`invalidateNonce` moves the floor and leaves the install)
+/// or when it lacks the grant of the selector. Such a validator is said with the reason by the
+/// recovery's commands, by `owner status` and by `health`; it is not chosen ahead of one that can
+/// sign, it does not count as the recovery key an account is left with, and `owner
+/// replace-recovery` installs the same key afresh.
+#[test]
+fn a_recovery_validator_that_can_sign_nothing_is_said_and_not_chosen() {
+    let chain = chain_or_skip!("recovery-able");
+    let (owner, owner_of_the_second, agent, recovery) = (key(1), key(3), key(2), key(4));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let (instant, timelocked) = (chain.addr("p256RecoveryValidator"), chain.addr("timelockedP256RecoveryValidator"));
+    let stale = "installed before the account's nonce floor";
+    // the owner moves the account's nonce floor past every install made so far
+    let move_the_floor = |config: &str, account: &str| {
+        let current = U256::from_be_slice(&chain.call(account, alloy::primitives::keccak256("currentNonce()")[..4].to_vec())[..32]);
+        owner_calls_the_account(&chain, config, account, "invalidateNonce(uint32)", (current + U256::from(1)).to_be_bytes::<32>().to_vec());
+    };
+
+    // a key that takes over at once, then the floor moves
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = Cfg { recovery: Some(&recovery), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) };
+    let at_once = chain.config("at-once.json", &cfg);
+    chain.ok(&["owner", "add-recovery", "--agent", &at_once]);
+    move_the_floor(&at_once, &account);
+    let status = chain.ok(&["owner", "status", "--agent", &at_once]);
+    assert!(status.contains("installed = true, may take root = true") && status.contains("CAN SIGN NO RECOVERY") && status.contains(stale), "{status}");
+    let (code, said) = health(&chain, &at_once, &owner, &recovery);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   recovery   the key at") && said.contains("can sign no recovery") && said.contains(stale), "{said}");
+    assert!(said.contains("`owner replace-recovery` installs the key afresh"), "{said}");
+    // the recovery key's own command says it before anything is signed or sent, with no advice that needs the owner key
+    for args in [&["owner", "recover", "--agent", &at_once][..], &["owner", "recover", "--start", "--agent", &at_once][..]] {
+        let refused = chain.fails(args);
+        assert!(refused.contains("no recovery validator can sign a recovery of this account") && refused.contains(stale), "{refused}");
+        assert!(refused.to_lowercase().contains(&instant.to_lowercase()) && refused.contains("`agent-signer health`"), "{refused}");
+        assert!(!refused.contains("owner add-recovery") && !refused.contains("owner replace-recovery") && !refused.contains("EntryPoint"), "{refused}");
+    }
+    let refused = chain.fails(&["owner", "recover", "--agent", &at_once, "--validator", &instant]);
+    assert!(refused.contains("holds a key of this account and can sign no recovery with it") && refused.contains(stale), "{refused}");
+
+    // the same key behind a delay, installed after the floor moved; both validators are current.
+    // The one without a delay came first and hid the one that works
+    let delayed = with_delay(&chain, &at_once, "delayed.json", json!(3 * DAY));
+    chain.ok(&["owner", "add-recovery", "--agent", &redeployed(&chain, &["p256RecoveryValidator"], &delayed, "between.json")]);
+    let said = chain.ok(&["owner", "recover", "--start", "--agent", &delayed]);
+    assert!(said.contains("the recovery is on record: tx 0x"), "{said}");
+    assert!(said.contains("able to sign no recovery with it") && said.to_lowercase().contains(&format!("{}: it was {stale}", instant.to_lowercase())), "{said}");
+    chain.advance(3 * DAY + 1);
+    let said = chain.ok(&["owner", "recover", "--agent", &delayed]);
+    assert!(said.contains("the recovery key is root now") && said.contains("able to sign no recovery with it"), "{said}");
+    assert_eq!(root_of(&chain, &account), timelocked.parse::<Address>().unwrap());
+
+    // a second account, after a redeploy: the key is on the earlier validator and on the current
+    // one, and then the floor moves past both
+    let second = chain.deploy(&chain.config("second.json", &base_cfg(&owner_of_the_second, &agent, &counter, until)));
+    let cfg = Cfg {
+        owner: &owner_of_the_second,
+        recovery: Some(&recovery),
+        account: Some(second.clone()),
+        ..base_cfg(&owner_of_the_second, &agent, &counter, until)
+    };
+    let before = chain.config("second-before.json", &cfg);
+    chain.ok(&["owner", "add-recovery", "--agent", &before]);
+    let after = redeployed(&chain, &["p256RecoveryValidator"], &before, "second-after.json");
+    chain.ok(&["owner", "add-recovery", "--agent", &after]);
+    move_the_floor(&after, &second);
+    let refused = chain.fails(&["owner", "recover", "--agent", &after]);
+    assert!(refused.contains("no recovery validator can sign a recovery of this account"), "{refused}");
+    let lower = refused.to_lowercase();
+    assert!(lower.contains(&instant.to_lowercase()) && lower.contains(&REDEPLOYED_INSTANT.to_lowercase()), "both are named: {refused}");
+    // the earlier one is not taken off while the current one can sign nothing: that would leave no recovery key
+    let refused = chain.fails(&["owner", "remove-recovery", "--agent", &after, "--earlier", &instant]);
+    assert!(refused.contains("holds a key on this account and can sign no recovery with it") && refused.contains("owner replace-recovery"), "{refused}");
+    // the same key installed afresh, as `health` says; then the earlier one goes, and the account is well
+    chain.ok(&["owner", "replace-recovery", "--agent", &after]);
+    chain.ok(&["owner", "remove-recovery", "--agent", &after, "--earlier", &instant]);
+    let status = chain.ok(&["owner", "status", "--agent", &after]);
+    assert!(!status.contains("CAN SIGN NO RECOVERY"), "{status}");
+    let (_, said) = health(&chain, &after, &owner_of_the_second, &recovery);
+    assert!(!said.contains("can sign no recovery") && said.contains(&format!("key {}, as expected", fingerprint_of(&recovery))), "{said}");
+    let said = chain.ok(&["owner", "recover", "--agent", &after]);
+    assert!(said.contains("the recovery key is root now"), "{said}");
+    assert_eq!(root_of(&chain, &second), REDEPLOYED_INSTANT.parse::<Address>().unwrap());
 }
 
 /// Issue #51: `owner set-root --not-a-phone` hands the root to a key in one step, and the
@@ -9114,7 +9295,6 @@ fn hybrid_modules(chain: &Chain, fixture: &Value, check: &str, scheme: &str) -> 
 }
 
 /// The account's root validator, as Kernel answers it.
-#[cfg(feature = "hybrid-experimental")]
 fn root_of(chain: &Chain, account: &str) -> Address {
     let raw = chain.call(account, alloy::primitives::keccak256("rootValidator()")[..4].to_vec());
     Address::from_slice(&raw[1..21])

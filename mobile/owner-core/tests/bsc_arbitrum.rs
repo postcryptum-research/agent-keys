@@ -9,20 +9,25 @@ use std::collections::BTreeMap;
 use alloy_primitives::{address, b256, keccak256, Address, Bytes, FixedBytes, B256, U256};
 use alloy_sol_types::SolValue;
 use hw_signer::PublicKey;
-use owner_core::facts::{chains, for_chain, is_build_name};
+use owner_core::facts::{chains, for_chain, is_build_name, recorded_as};
 use owner_core::kernel::{self, PolicyParams, Totals, Trading};
 use owner_core::request::{commitment, SignRequest};
-use owner_core::review::{open_request_with_build_facts, EnrolledAccount, VenueKind, Verdict};
+use owner_core::review::{open_request_recorded, open_request_with_build_facts, EnrolledAccount, MandateRecord, VenueKind, Verdict};
 use owner_core::user_op::PackedUserOp;
 
 const ENTRY: Address = address!("0000000071727De22E5E9d8BAf0edAc6f37da032");
 const ACCOUNT: Address = address!("D62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628");
-const POLICY: Address = address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3");
-/// The policy of 2026-12-24 that it replaced, and its three parts.
-const REPLACED: Address = address!("6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37");
-const REPLACED_INSTALL: Address = address!("33Ea6608713c08197CD604008eFBF11f6399253E");
-const REPLACED_VIEWS: Address = address!("E0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660");
-const REPLACED_RECORDS: Address = address!("931204F9968676DcBd6F458eBb31b24CCb4bE1F4");
+const POLICY: Address = address!("a644A43C5D1AdF2fa719A3eF4892751fFA8918f8");
+/// The policy of 2026-12-31 that it replaced, with its install and records
+/// code; its view code is the current policy's too.
+const REPLACED: Address = address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3");
+const REPLACED_INSTALL: Address = address!("505E7d9Cd593995F97830be300E71F719d5397EB");
+const REPLACED_RECORDS: Address = address!("C9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F");
+/// The policy of 2026-12-24 before it, and its three parts.
+const THIRD: Address = address!("6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37");
+const THIRD_INSTALL: Address = address!("33Ea6608713c08197CD604008eFBF11f6399253E");
+const THIRD_VIEWS: Address = address!("E0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660");
+const THIRD_RECORDS: Address = address!("931204F9968676DcBd6F458eBb31b24CCb4bE1F4");
 /// The policy of 2026-12-22 before it, and its records code; it ran the
 /// install and view code of the one after it.
 const SECOND: Address = address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17");
@@ -31,8 +36,9 @@ const SECOND_RECORDS: Address = address!("Bd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd0
 const FIRST: Address = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
 const FIRST_INSTALL: Address = address!("daf2F1FE1793A7c551F09dCe6b9731A99c90913b");
 const SIGNER: Address = address!("De183670683619450b54123e5E922a8A59750493");
-/// The modules that hold keys which the two redeploys since replaced: of
-/// 2026-12-19, and of 2026-12-24 with the recovery validator with a delay.
+/// The modules that hold keys which the redeploys since replaced: of
+/// 2026-12-19, of 2026-12-24 with the recovery validator with a delay, and
+/// the recovery validator without a delay of 2026-12-31.
 const FIRST_SIGNER: Address = address!("d88d25Ca3e042A28893781935756ee90Bc2d2769");
 const FIRST_VALIDATOR: Address = address!("9b6f7A83e10F3360af6B34F672c0AC5295f72d63");
 const FIRST_RECOVERY: Address = address!("b7a06e6c7B5cC9852578EF89f38d161C31218047");
@@ -40,7 +46,8 @@ const REPLACED_SIGNER: Address = address!("45bEDc30Fa5096c71A989006aB96d32689745
 const REPLACED_VALIDATOR: Address = address!("cF7EC314c43E801c358e6e9F23Af183740aDF26e");
 const REPLACED_RECOVERY: Address = address!("44fA0e3F00Cca36cb81fB66bb5941528a44A49c4");
 const REPLACED_DELAYED: Address = address!("3c7DcC103baEeaeBC43b648dB0484f0aC7D88860");
-const SEAPORT_DECODER: Address = address!("5E79B32F4173C3a6F933f7e0a0b79de4bc564194");
+const LAST_RECOVERY: Address = address!("0fe27896f355Ff1116e0D4861C6fB94746AA14C4");
+const SEAPORT_DECODER: Address = address!("D15ebf123367FCa1fdb97034d2f18E3DA5108DD7");
 const SEAPORT: Address = address!("0000000000000068F116a894984e2DB1123eB395");
 const CONDUIT: Address = address!("1E0049783F008A0085193E00003D00cd54003c71");
 const NOW: u64 = 1_800_000_000;
@@ -54,7 +61,7 @@ fn key(n: u8) -> PublicKey {
 /// On both chains: the modules at the addresses of the other three, the
 /// current policy read with every feature and pinned by the code hash read
 /// there, `SafeShapes` with its code hash, the paymaster, the demo counter;
-/// and the three policies before it there, each named as superseded with the
+/// and the four policies before it there, each named as superseded with the
 /// parts that went with it, no longer read, and a predecessor with its own
 /// code hash. The modules that hold keys which the redeploys replaced are
 /// named as superseded: a validator of any age holds a key of the accounts
@@ -81,8 +88,9 @@ fn both_chains_know_the_current_modules() {
         assert_eq!(
             f.carry_policy_modules,
             BTreeMap::from([
-                (POLICY, Some(b256!("4bbb5759e8abb8da14bfc985f01d7f56dab438b6c689e917f5f1135a6a65c3c5"))),
-                (REPLACED, Some(b256!("c272c8f29659e782f17b8491e1f755b7000351073831ccd0ca7c68c7d6d05c54"))),
+                (POLICY, Some(b256!("1df307c45b3999d8e7e7726d5cc2ef85d4e37bc60711a655c6381f08e9473599"))),
+                (REPLACED, Some(b256!("4bbb5759e8abb8da14bfc985f01d7f56dab438b6c689e917f5f1135a6a65c3c5"))),
+                (THIRD, Some(b256!("c272c8f29659e782f17b8491e1f755b7000351073831ccd0ca7c68c7d6d05c54"))),
                 (SECOND, Some(b256!("86b563c16ae26ccba9f340632a06e357a0e7e87e987950ecdbb42943146bc289"))),
                 (FIRST, Some(b256!("d5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73"))),
             ]),
@@ -91,11 +99,11 @@ fn both_chains_know_the_current_modules() {
         assert_eq!(f.signer_modules, vec![SIGNER], "{chain}");
         let (validator, recovery, delayed) = (
             address!("b273D9a23DaAa333E64db1ab19777E10bAC621D1"),
-            address!("0fe27896f355Ff1116e0D4861C6fB94746AA14C4"),
+            address!("DfAc574bC734652BBbaf830A539f597BeD47Cbd0"),
             address!("197D696d5f8001ECFFA033B6c90f5Df5398290Be"),
         );
         assert_eq!(f.validator_modules, vec![validator, FIRST_VALIDATOR, REPLACED_VALIDATOR], "{chain}");
-        assert_eq!(f.recovery_validators, vec![recovery, FIRST_RECOVERY, REPLACED_RECOVERY, delayed, REPLACED_DELAYED], "{chain}");
+        assert_eq!(f.recovery_validators, vec![recovery, FIRST_RECOVERY, REPLACED_RECOVERY, LAST_RECOVERY, delayed, REPLACED_DELAYED], "{chain}");
         assert_eq!(f.timelocked_recovery_validators, vec![delayed, REPLACED_DELAYED], "{chain}");
         assert_eq!(f.sponsoring_paymasters, vec![address!("38Ee9954eF664b6B5CEA0106bba6392E0551410a")], "{chain}");
         assert_eq!(f.demo_counter, Some(address!("8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3")), "{chain}");
@@ -105,13 +113,16 @@ fn both_chains_know_the_current_modules() {
         assert_eq!(f.shape_judges[&judge].code_hash, b256!("207ed8b8691dcbe2de023cf786e4a1bf28d2e59f863e13e5eef7dd38e8af5133"), "{chain}");
         for (addr, name) in [
             (POLICY, "AgentPolicy"),
-            (address!("505E7d9Cd593995F97830be300E71F719d5397EB"), "AgentPolicy install code"),
+            (address!("F85106135c2becaE384C19677927099beC784B7b"), "AgentPolicy install code"),
             (address!("c68dDe069E874E59d4d05a3FB107F1e593d67c7b"), "AgentPolicy view code"),
-            (address!("C9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F"), "AgentPolicy records code"),
-            (REPLACED, "AgentPolicy v3 (superseded)"),
-            (REPLACED_INSTALL, "AgentPolicy install code v2 (superseded)"),
-            (REPLACED_VIEWS, "AgentPolicy view code v1 (superseded)"),
-            (REPLACED_RECORDS, "AgentPolicy records code v2 (superseded)"),
+            (address!("B057b23cd583D79B44205454533c847FaF17fbD3"), "AgentPolicy records code"),
+            (REPLACED, "AgentPolicy v4 (superseded)"),
+            (REPLACED_INSTALL, "AgentPolicy install code v3 (superseded)"),
+            (REPLACED_RECORDS, "AgentPolicy records code v3 (superseded)"),
+            (THIRD, "AgentPolicy v3 (superseded)"),
+            (THIRD_INSTALL, "AgentPolicy install code v2 (superseded)"),
+            (THIRD_VIEWS, "AgentPolicy view code v1 (superseded)"),
+            (THIRD_RECORDS, "AgentPolicy records code v2 (superseded)"),
             (SECOND, "AgentPolicy v2 (superseded)"),
             (SECOND_RECORDS, "AgentPolicy records code v1 (superseded)"),
             (FIRST, "AgentPolicy v1 (superseded)"),
@@ -126,6 +137,7 @@ fn both_chains_know_the_current_modules() {
             (REPLACED_SIGNER, "P256Signer v2 (superseded)"),
             (REPLACED_VALIDATOR, "P256Validator v2 (superseded)"),
             (REPLACED_RECOVERY, "P256RecoveryValidator v2 (superseded)"),
+            (LAST_RECOVERY, "P256RecoveryValidator v3 (superseded)"),
             (REPLACED_DELAYED, "TimelockedP256RecoveryValidator v1 (superseded)"),
             (address!("1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0"), "SafeNonceAssert"),
             (judge, "SafeShapes"),
@@ -134,12 +146,14 @@ fn both_chains_know_the_current_modules() {
             (address!("657792557C1D40f2Da031FD7aB277078D2c0a4cb"), "WhitelistPaymaster v1 (superseded)"),
             (address!("29da894F3E456CAC92b3EC76710524E74411E99f"), "demo counter v1 (superseded)"),
             (address!("713165a6157a4B2952A775A9D1C9948D9a703128"), "Seaport bid decoder v1 (superseded)"),
+            (address!("5E79B32F4173C3a6F933f7e0a0b79de4bc564194"), "Seaport bid decoder v2 (superseded)"),
         ] {
             assert_eq!(f.names[&addr], name, "{chain}");
         }
-        // and the swap decoder of either chain, with Arbitrum Sepolia's Gateway decoder
-        let more = if chain == 97 { 1 } else { 2 };
-        assert_eq!(f.names.values().filter(|n| n.contains("superseded")).count(), 20 + more, "{chain}: no other earlier instance");
+        // and the two swap decoders of either chain, with Arbitrum Sepolia's two Gateway decoders
+        // and its validator of vouchers
+        let more = if chain == 97 { 2 } else { 5 };
+        assert_eq!(f.names.values().filter(|n| n.contains("superseded")).count(), 25 + more, "{chain}: no other earlier instance");
         assert!(f.withdrawn.is_empty(), "{chain}");
     }
 }
@@ -155,11 +169,11 @@ fn each_chain_knows_its_venues() {
     let uniswap = address!("101F443B4d1b059569D643917553c771E1b9663E");
     let wallet = address!("0077777d7EBA4688BDeF3E311b846F25870A19B9");
     let venues = [
-        (97, address!("F63f9A3E26227E1E5831E39E8fd035ab966bc99D"), "PancakeSwap", VenueKind::SwapRouter02, b256!("5d0013d636fe71ae7b11b218b4e589171f03533b9ba71e28ca3a817415fcdb5b"), pancake, pancake),
-        (97, SEAPORT_DECODER, "Seaport", VenueKind::SeaportBid, b256!("1f8ae46e6fafc762e7446a4d5161b5cc98e630c415cd3b84113603ea7b0b6010"), SEAPORT, CONDUIT),
-        (421614, address!("7f22516F20a69d2Dece842427589A595F41B07DF"), "Uniswap", VenueKind::SwapRouter02, b256!("8900bbdef51e6002c878456b5f05bed95ea7e1d31374f789361dad8fba98e53b"), uniswap, uniswap),
-        (421614, SEAPORT_DECODER, "Seaport", VenueKind::SeaportBid, b256!("8e90039870e5a2882508eeabdc264b785af31c1f292819bb4219aada178b350b"), SEAPORT, CONDUIT),
-        (421614, address!("3a125c17660468F6f9F6F5757865dF26899bCdf9"), "Circle Gateway", VenueKind::GatewayIntent, b256!("3eb8d937464199de63048e9170011adbc83688431525b8fbccbe5594c1e08289"), wallet, wallet),
+        (97, address!("A9325C70934886AE64dFc564F71B83B590d005b9"), "PancakeSwap", VenueKind::SwapRouter02, b256!("4e5ca3443675f9838204f3bddb7a8208dc97480c0fd42d8964d59820df6d5c0a"), pancake, pancake),
+        (97, SEAPORT_DECODER, "Seaport", VenueKind::SeaportBid, b256!("3bc092466c209ac31793104409f254cf8c39ca3db04d845df159ad42ddb81d08"), SEAPORT, CONDUIT),
+        (421614, address!("8C2cc6b7E88D6C5c878A50D52fC3a76E1fc100dB"), "Uniswap", VenueKind::SwapRouter02, b256!("3a1f35b86e0d3bc4b9ac241d8836d42840f98b4dae1daf3a024513194b71f8b6"), uniswap, uniswap),
+        (421614, SEAPORT_DECODER, "Seaport", VenueKind::SeaportBid, b256!("c58af1f9ab5c043cf8929bf7043cc76bdfc831ef2e8f65d4c579554d71af2bda"), SEAPORT, CONDUIT),
+        (421614, address!("B203b623D276c6655d7EB472511956E80cdc4cf0"), "Circle Gateway", VenueKind::GatewayIntent, b256!("242331b769af7371b76c948df0c3e3b05fbe60706a9278feebb91ee1d40bd83f"), wallet, wallet),
     ];
     for (chain, decoder, name, kind, code_hash, place, spender) in venues {
         let v = &for_chain(chain).venues[&decoder];
@@ -247,7 +261,9 @@ fn a_mandate_on_bsc_testnet_is_named_in_tbnb() {
 
 const WBNB: Address = address!("ae13d989daC2f0dEbFf460aC112a837C89BAa7cd");
 const BUSD: Address = address!("eD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee");
-const PANCAKE_DECODER: Address = address!("F63f9A3E26227E1E5831E39E8fd035ab966bc99D");
+const PANCAKE_DECODER: Address = address!("A9325C70934886AE64dFc564F71B83B590d005b9");
+/// The swap decoder it replaced on 97 (`swapRouter02DecoderV1` of the deployments file).
+const EARLIER_PANCAKE_DECODER: Address = address!("1aa0562c7552e3B8b944f52C7F7ECa902C31416F");
 
 /// The two tokens of the first swap on 97, as read from the chain on
 /// 2026-12-20: `symbol()` and `decimals()`, and no signing domain.
@@ -335,9 +351,9 @@ fn each_decoder_is_named_after_its_venue() {
     assert_eq!(bsc.names[&SEAPORT_DECODER], "Seaport bid decoder");
     assert!(is_build_name("PancakeSwap swap decoder"));
     for (chain, swap_decoder) in [
-        (84532, address!("8E41C8078Ad38A93C3cCC8BE16730fdFfa40b730")),
-        (11155111, address!("6502D364f90Ab18D4b5F00429e2Ca803A87DE80e")),
-        (421614, address!("7f22516F20a69d2Dece842427589A595F41B07DF")),
+        (84532, address!("6fcc3076ae3A61fD5861a286f922B2b44407eE98")),
+        (11155111, address!("B8dfb83c6d218E01479A6e85AC4476E2127F2da7")),
+        (421614, address!("8C2cc6b7E88D6C5c878A50D52fC3a76E1fc100dB")),
     ] {
         assert_eq!(for_chain(chain).names[&swap_decoder], "Uniswap swap decoder", "{chain}");
     }
@@ -364,4 +380,89 @@ fn each_decoder_is_named_after_its_venue() {
         }
     }
     assert_eq!(seen, 8 + 10 + 5 + 4, "every venue of the four chains");
+}
+
+/// #822: a decoder that a later one replaced is named after the venue too. On 97 the swap
+/// decoder of before was PancakeSwap's, as the current one is, and it read "Uniswap swap decoder
+/// v1 (superseded)" under the mark "verified in this build". On every chain a superseded
+/// instance carries the name of the current one of its key, with its version.
+#[test]
+fn a_superseded_decoder_keeps_its_venues_name() {
+    let bsc = for_chain(97);
+    assert_eq!(bsc.names[&EARLIER_PANCAKE_DECODER], "PancakeSwap swap decoder v1 (superseded)");
+    assert!(is_build_name("PancakeSwap swap decoder v1 (superseded)"));
+    assert!(!bsc.venues.contains_key(&EARLIER_PANCAKE_DECODER), "a name, and no venue a mandate is read on");
+    let mut seen = 0;
+    for chain in [84532, 11155111, 5042002, 97, 421614] {
+        let f = for_chain(chain);
+        let keys: BTreeMap<String, Address> = f.names.keys().filter_map(|at| Some((recorded_as(chain, *at)?, *at))).collect();
+        for (key, at) in &keys {
+            let Some((base, version)) = key.rsplit_once('V').filter(|(_, v)| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())) else { continue };
+            let Some(current) = keys.get(base) else { continue };
+            assert_eq!(f.names[at], format!("{} v{version} (superseded)", f.names[current]), "{chain} {key}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 40, "{seen} superseded instances with a current one of their key");
+}
+
+/// #822, at a rotation: a mandate that named the decoder of before is replaced by one that names
+/// the current decoder. The comparison says that PancakeSwap's earlier decoder went and
+/// PancakeSwap's decoder came, and names no Uniswap: the venue is the same one.
+#[test]
+fn a_rotation_off_the_earlier_swap_decoder_names_pancakeswap() {
+    let now: u64 = 1_797_765_000;
+    let f = for_chain(97);
+    let config = kernel::swap_config(&[(WBNB, BUSD, U256::from(10u128.pow(19)), U256::from(10u128.pow(15)))]);
+    let params = PolicyParams {
+        targets: vec![POLICY],
+        selectors: vec![FixedBytes::from([0x27, 0xdd, 0xae, 0x76])],
+        max_value_per_op: 0,
+        budget: 300_000_000_000_000,
+        valid_until: 1_798_675_200,
+        tokens: vec![(WBNB, 10u128.pow(15), 10u128.pow(15), B256::ZERO)],
+        valid_after: 0,
+        payees: vec![],
+    };
+    let totals = Totals { native: 600_000_000_000_000, tokens: vec![(WBNB, 2 * 10u128.pow(15))], ids: vec![] };
+    let on = |decoder: Address, code: B256| {
+        let trading = Trading { period: 3600, venues: vec![(decoder, code, keccak256(&config))], ids: vec![] };
+        kernel::permission_data_totaled(POLICY, &params, &trading, &[], None, None, &totals, SIGNER, &key(2))
+    };
+    let (ended, perm) = (FixedBytes::from([0x62, 0x73, 0x63, 0x31]), FixedBytes::from([0x62, 0x73, 0x63, 0x32]));
+    let record = MandateRecord {
+        chain_id: 97,
+        account: ACCOUNT,
+        policy: POLICY,
+        permission_id: B256::right_padding_from(&ended[..]),
+        epoch: Some(1),
+        permission_data: on(EARLIER_PANCAKE_DECODER, B256::repeat_byte(0x11)),
+    };
+    let op = PackedUserOp {
+        sender: ACCOUNT,
+        nonce: U256::from(3),
+        init_code: Bytes::new(),
+        call_data: kernel::execute_batch_calldata(vec![
+            (ACCOUNT, U256::ZERO, kernel::uninstall_permission_calldata(ended)),
+            (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, on(PANCAKE_DECODER, f.venues[&PANCAKE_DECODER].code_hash), 1)),
+            (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+        ]),
+        account_gas_limits: kernel::pack_gas(300_000, 800_000),
+        pre_verification_gas: U256::from(100_000),
+        gas_fees: kernel::pack_gas(100_000_000, 100_000_000),
+        paymaster_and_data: Bytes::new(),
+    };
+    let bytes = SignRequest::new(&op, ENTRY, 97, now + 120, None, BTreeMap::new(), None).with_venue_configs(vec![config.clone()]).to_bytes();
+    let r = open_request_recorded(&bytes, &commitment(&bytes), now, &[EnrolledAccount::new(97, ENTRY, ACCOUNT)], &f, &[record]);
+    let t = r.text();
+    assert!(!matches!(r.verdict, Verdict::Refuse(_)), "{:?}\n{t}", r.verdict);
+    let section = r.sections.iter().find(|s| s.title == "Against the mandate it replaces").unwrap_or_else(|| panic!("no comparison:\n{t}"));
+    let row = |label: &str| &section.rows.iter().find(|x| x.label == label).unwrap_or_else(|| panic!("no row {label}:\n{t}")).value;
+    assert_eq!(
+        *row("Venue removed"),
+        format!("{EARLIER_PANCAKE_DECODER} — PancakeSwap swap decoder v1 (superseded) (verified in this build)"),
+        "{t}"
+    );
+    assert_eq!(*row("Venue added"), format!("{PANCAKE_DECODER} — PancakeSwap swap decoder (verified in this build)"), "{t}");
+    assert!(section.rows.iter().all(|x| !x.value.contains("Uniswap")), "{t}");
 }

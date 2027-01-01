@@ -246,11 +246,11 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   them at a new address, from commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`: the
   policy with a venue's refund, compiled through solc's IR, and for the first
   time the job escrow's decoder (Arc testnet), the payment channels' decoder
-  and `VoucherValidator` (all but BNB Smart Chain testnet). The current
+  and `VoucherValidator` (all but BNB Smart Chain testnet). That day's
   `AgentPolicy` is at `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3` on each. What the
   instances before them lack is listed in
   [`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md); the owner app 0.4.28 (core 0.4.4)
-  knows the new ones. The same day the owner of the test accounts moved the
+  was the first to know them. The same day the owner of the test accounts moved the
   mandates of nine of them to the new `P256Signer` and `AgentPolicy` in
   fifteen operations, seven signed on the phone
   ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-instances-of-2026-12-31)),
@@ -258,6 +258,16 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   ten more, eight signed on the phone
   ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-the-recovery-keys-to-the-validators-of-2026-12-31));
   their roots stay on the `P256Validator` of 2026-12-24.
+  On 2027-01-01 the contracts that a second reading of the tree changed
+  (#816, #817, #819, #820) were deployed again on the five networks, from
+  commit `3b9ce1a843149b4bc276110018a649c45d702728`: the policy with its install and records parts, the
+  recovery validator that takes over at once, the decoders of signed
+  orders, of swaps and of Gateway, and the validator of vouchers, whose code
+  names the policy. The current `AgentPolicy` is at
+  `0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8` on each; every other contract
+  is the instance of 2026-12-31, whose code did not change. The owner app
+  0.4.30 (core 0.4.6) knows the new ones
+  ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
   The source without the channels was tried first on Arc
   testnet on 2026-12-28, with an account of the trial's own
   ([the record](DEPLOYMENTS.md#a-trial-of-the-source-after-v010-pre5-2026-12-28)).

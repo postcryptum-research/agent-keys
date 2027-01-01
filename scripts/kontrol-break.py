@@ -12,8 +12,8 @@ that contracts/test/SafeFaithfulProof.t.sol proves of a Safe transaction's
 execution (issue #663), and every rule of P256Validator, of P256Signer and
 of TimelockedP256RecoveryValidator, which
 contracts/test/P256ValidatorProof.t.sol, contracts/test/P256SignerProof.t.sol
-and contracts/test/TimelockProof.t.sol prove (the same issue), and the one
-rule P256RecoveryValidator adds (contracts/test/P256RecoveryProof.t.sol), and
+and contracts/test/TimelockProof.t.sol prove (the same issue), and the
+rules P256RecoveryValidator adds (contracts/test/P256RecoveryProof.t.sol), and
 those of WhitelistPaymaster (contracts/test/PaymasterProof.t.sol), is broken here alone, and .github/workflows/kontrol.yml requires its proof to
 fail (issue #130, item 3): a proof that still passed with its rule broken
 would prove nothing about that rule.
@@ -255,6 +255,16 @@ BREAKS = [
     # the recovery key without a delay: P256Validator, but for this (#663, item C)
     ("recovery-answers-erc1271", "P256RecoveryProof.check_erc1271", "isValidSignatureWithSender",
      "return ERC1271_INVALID;", "return 0x1626ba7e;", "P256RecoveryValidator.sol"),
+    # and what it signs before it is the account's root: the takeover to itself, byte for byte (#816)
+    ("recovery-takeover-any-call", "P256RecoveryProof.check_takeover_otherCall", "validateUserOp",
+     "return keccak256(userOp.callData) == keccak256(takeover) ? SIG_VALIDATION_SUCCESS_UINT : SIG_VALIDATION_FAILED_UINT;",
+     "return takeover.length != 0 ? SIG_VALIDATION_SUCCESS_UINT : SIG_VALIDATION_FAILED_UINT;", "P256RecoveryValidator.sol"),
+    ("recovery-takeover-unsigned", "P256RecoveryProof.check_takeover", "validateUserOp",
+     "if (!_verify(msg.sender, userOpHash, userOp.signature)) return SIG_VALIDATION_FAILED_UINT;", "", "P256RecoveryValidator.sol"),
+    ("recovery-root-signs-the-takeover-alone", "P256RecoveryProof.check_validate", "validateUserOp",
+     "if (IKernelRoot(msg.sender).rootValidator() == id) return SIG_VALIDATION_SUCCESS_UINT;", "", "P256RecoveryValidator.sol"),
+    ("recovery-key-of-the-account-named", "P256RecoveryProof.check_isolation", "validateUserOp",
+     "_verify(msg.sender, userOpHash, userOp.signature)", "_verify(userOp.sender, userOpHash, userOp.signature)", "P256RecoveryValidator.sol"),
     # the gas sponsor (#663, item C); the last two are rules of the library it extends, taken away by an override
     ("paymaster-cap", "PaymasterProof.check_charge", "_validatePaymasterUserOp",
      "maxCost > s.maxPerOp || maxCost > s.remaining", "maxCost > s.remaining", "WhitelistPaymaster.sol"),

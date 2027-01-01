@@ -50,7 +50,15 @@ import {deployed} from "./Deployed.sol";
 /// is empty. Install data and signatures of other lengths are proven at the
 /// lengths around the right one, with any content. Kernel's side, that it
 /// calls the module as the account and heeds the answer, is not modelled.
+/// The account answers which validation is its root, as Kernel does: the
+/// recovery validator asks (`P256RecoveryProof.t.sol`), this one does not.
 contract Account {
+    bytes21 public rootValidator;
+
+    function setRoot(bytes21 id) external {
+        rootValidator = id;
+    }
+
     function install(P256Validator v, bytes calldata data) external {
         v.onInstall(data);
     }
@@ -168,7 +176,7 @@ contract P256ValidatorProof is P256ProofBase {
 
     // ------------------------------------------------------- the signature
 
-    function check_validate(bytes32 x, bytes32 y, bytes32 hash, bytes32 r, bytes32 s, bool yes) public {
+    function check_validate(bytes32 x, bytes32 y, bytes32 hash, bytes32 r, bytes32 s, bool yes) public virtual {
         if (x == 0) return;
         _hold(account, x, y);
         _precompileAccepts(yes, hash, r, s, x, y);
@@ -216,7 +224,7 @@ contract P256ValidatorProof is P256ProofBase {
         assert(account.ask(validator, address(0), hash, sig) == bytes4(0xffffffff));
     }
 
-    function check_isolation(address named, bytes32 hash, bytes32 r, bytes32 s) public {
+    function check_isolation(address named, bytes32 hash, bytes32 r, bytes32 s) public virtual {
         assert(_install(account, abi.encode(GX, GY)));
         assert(_install(other, abi.encode(G2X, G2Y)));
         _assertKey(account, GX, GY);

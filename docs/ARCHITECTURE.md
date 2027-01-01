@@ -273,8 +273,8 @@ so it was divided (#251), step by step, each step measured. The goal:
 one policy at one address for good, and every part that may change, or be
 switched off, outside it. This section describes the division as it
 stands in the source, which is what the test networks run: the instance
-they have now was deployed on 2026-12-31 from
-commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`
+they have now was deployed on 2027-01-01 from
+commit `3b9ce1a843149b4bc276110018a649c45d702728`
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The first instance of the division, of
 2026-11-28, had the install alone in a part of its own, created by the
 policy's constructor. The one of 2026-12-22 went two steps further, and the

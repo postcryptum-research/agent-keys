@@ -17,8 +17,9 @@
 >    regardless of the selectors granted to it, so a recovery key could have
 >    signed permits for the account. `P256RecoveryValidator` now refuses
 >    every ERC-1271 request: the current instance
->    (`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`), the two before it
->    (`0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` and
+>    (`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`), the three before it
+>    (`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`,
+>    `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` and
 >    `0xb7a06e6c7B5cC9852578EF89f38d161C31218047`) and the one installed
 >    here on 2026-10-20 (`0x63dd80Fc5E109A44fd179F85050487E02c5e6958`), all
 >    on Base Sepolia; the earlier build that did not
@@ -821,7 +822,17 @@ The minimum that actually removes "one Clear = the end".
 
 **Status today [V]:** items 1–4 are in the code. `P256RecoveryValidator`
 exists, refuses ERC-1271 and is in `contracts/deployments/84532.json`; the
-encrypted key file is `keyfile.rs` (`key create --keyfile`). The procedure
+encrypted key file is `keyfile.rs` (`key create --keyfile`). In the source
+since 2027-01-01 (#816) the validator itself accepts, until it is the root,
+one call, the takeover to itself, byte for byte
+(`changeRootValidator(its own id, address(1), "", "")`): Kernel would make
+any validator the call names the root, and before this the grant and the
+CLI were all that held the recovery key to its own
+(`test_recovery_takesOverToItselfAlone`); the instances on the test
+networks hold it since the redeploy of 2027-01-01, at
+`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`, and the one of 2026-12-31
+that it replaced does not
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md#the-instances-of-2026-12-31-that-it-replaced)). The procedure
 of item 3 is two commands: `owner recover`, then
 `owner set-root --as-recovery --retire <old validator> …`, whose batch is
 `installValidations(new key)` → `changeRootValidator` →
@@ -931,7 +942,10 @@ list as written at the time of the study:
   the key comes off the earlier recovery validator, once `owner
   add-recovery` has put it on the current one. Until then the earlier
   validator can still take root, and `owner recover` runs from it where no
-  current one holds a key of the account (2026-12-31, #812).
+  current one holds a key of the account (2026-12-31, #812). The command
+  chooses its validator once, and only one that can sign a recovery: one
+  that `invalidateNonce` revoked is still installed, and is said and passed
+  over (2027-01-01, #816, #818).
 - `owner recover --new-owner <spec>`:
   - step 1: recovery-op `changeRootValidator(recoveryVId)`; with a timelock —
     first `recover initiate`, then `recover execute` after `D`;

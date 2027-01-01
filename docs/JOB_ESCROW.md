@@ -20,9 +20,11 @@ testnet. On 2026-12-28 it was tried on that network, with a policy and a decoder
 deployed for the trial: one job done and paid, one left unanswered whose money
 came back to the account and to the budget, and a third paid from that budget
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md#a-trial-of-the-source-after-v010-pre5-2026-12-28)).
-Since 2026-12-31 that policy and that decoder are the current ones on Arc
-testnet, and the phone's build knows them from its core 0.4.4 on: it reviews
-such a mandate and signs it. An earlier build refuses it.
+On 2026-12-31 that policy and that decoder became the current ones on Arc
+testnet. The decoder still is. The policy was replaced on 2027-01-01 by the
+instance of that day ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), and the phone's
+build knows it from its core 0.4.6 on: it reviews such a mandate and signs
+it. An earlier build refuses it there.
 
 ## The mandate
 

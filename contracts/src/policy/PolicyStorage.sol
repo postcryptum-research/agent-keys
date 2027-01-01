@@ -91,6 +91,18 @@ struct VenuePin {
     bytes32 configHash;
 }
 
+/// Where one of a mandate's venues is, as the decoder's pinned code
+/// answered at install, per (mandate, decoder, account): two slots (#817).
+/// The policy asks the decoder for neither again. A decoder whose answer is
+/// not fixed in its code could name another contract later, the account
+/// itself among them, and a call it judged would then be made there.
+struct VenueAt {
+    // The venue's own contract: where a call the decoder judged is made
+    address venue;
+    // Who takes the sold token there: whom an approval for such a call names
+    address spender;
+}
+
 /// What `tokenLimit()` answers for one token: the limit and what it has
 /// spent. The policy keeps it as `TokenState`; this shape stays, whatever
 /// the storage holds beside it.
@@ -310,6 +322,9 @@ library PolicyStorage {
     // Map of key => account => what the mandate paid at a venue and may get
     // back (#674). key: `PolicyRules.paid`
     mapping(bytes32 key => mapping(address account => Paid)) paid;
+    // Map of key => account => the venue's own contract and its spender, as
+    // install read them of the decoder (#817). key: `keccak256(mandate, decoder)`
+    mapping(bytes32 key => mapping(address account => VenueAt)) venueAt;
     }
 
     /// @dev The layout, at its slot.

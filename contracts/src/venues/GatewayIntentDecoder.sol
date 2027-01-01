@@ -356,7 +356,9 @@ contract GatewayIntentDecoder is IVenueDecoder {
     /// @dev The route the intent takes: its tokens, its destination and its
     /// recipient listed exactly once. Every route is read, not only up to
     /// the first match, so that one listed twice is caught (which of its two
-    /// fee caps would hold?).
+    /// fee caps would hold?). A route with no destination contract or no
+    /// destination token, which `checkConfig` refuses, matches nothing
+    /// (#820): `judge` does not rest on `checkConfig` having been asked.
     /// @param routes The routes of the owner's config.
     /// @param i The intent.
     /// @param account The account: the recipient of a route that names none.
@@ -367,7 +369,8 @@ contract GatewayIntentDecoder is IVenueDecoder {
         for (uint256 k; k < routes.length; k++) {
             Route memory x = routes[k];
             if (
-                _word(x.sourceToken) != i.sourceToken || x.destinationDomain != i.destinationDomain
+                x.destinationContract == address(0) || x.destinationToken == address(0)
+                    || _word(x.sourceToken) != i.sourceToken || x.destinationDomain != i.destinationDomain
                     || _word(x.destinationContract) != i.destinationContract
                     || _word(x.destinationToken) != i.destinationToken
             ) continue;

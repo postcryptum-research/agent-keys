@@ -6485,7 +6485,7 @@ mod tests {
         let policy = f.trading_policy_modules[0];
         let signer = f.signer_modules[0];
         // CoW Swap's venue among those the build knows there
-        let decoder = address!("AEF952C21B998D595e49Fc2ee8b3835405076DA0");
+        let decoder = address!("1b002dBb3E58f00de2de635B4A79D0B339F8495a");
         let venue = f.venues[&decoder].clone();
         let usdc = address!("1c7D4B196Cb0C7B01d743Fbc6116a902379C7238");
         let weth = address!("fFf9976782d46CC05630D1f6eBAb18b2324d6B14");
@@ -6525,7 +6525,7 @@ mod tests {
         let t = r.text();
         assert_eq!(r.verdict, Verdict::Sign, "{t}");
         for needed in [
-            "Trading on: CoW Swap (decoder 0xAEF952C21B998D595e49Fc2ee8b3835405076DA0 verified in this build)",
+            "Trading on: CoW Swap (decoder 0x1b002dBb3E58f00de2de635B4A79D0B339F8495a verified in this build)",
             "never for less than 0.0002 WETH per 1 USDC",
             "Orders live: at most 30 minutes",
             "Tokens are taken by: 0xC92E8bdf79f0507f65a392b0ab4667716BFE0110 — CoW Swap vault relayer (verified in this build)",
@@ -6556,7 +6556,7 @@ mod tests {
     fn the_venues_deployed_with_the_current_policy_are_read_from_the_build_facts() {
         let f = crate::facts::for_chain(84532);
         let policy = f.trading_policy_modules[0];
-        assert_eq!(policy, address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3"));
+        assert_eq!(policy, address!("a644A43C5D1AdF2fa719A3eF4892751fFA8918f8"));
         let signer = f.signer_modules[0];
         let usdc = address!("036CbD53842c5426634e7929541eC2318f3dCF7e");
         let weth = address!("4200000000000000000000000000000000000006");
@@ -6623,7 +6623,7 @@ mod tests {
         let cases: [(Address, Bytes, &str, &[&str]); 5] = [
             (
                 // one item of a collection for at most 20 USDC
-                address!("5E79B32F4173C3a6F933f7e0a0b79de4bc564194"),
+                address!("D15ebf123367FCa1fdb97034d2f18E3DA5108DD7"),
                 kernel::seaport_config(1800, &[(usdc, Address::with_last_byte(0x21), U256::from(1u8), U256::from(20_000_000u64))]),
                 "Seaport",
                 &[
@@ -6634,13 +6634,13 @@ mod tests {
                 ],
             ),
             (
-                address!("8E41C8078Ad38A93C3cCC8BE16730fdFfa40b730"),
+                address!("6fcc3076ae3A61fD5861a286f922B2b44407eE98"),
                 kernel::swap_config(&price),
                 "Uniswap",
                 &["A swap is: made by the account itself, at once", "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4 — Uniswap router (verified in this build)"],
             ),
             (
-                address!("31874ceCB1772ef309AE608960699a29e17fCf04"),
+                address!("9bDa51b71b09422521973d2cddaa1502871E4cFf"),
                 kernel::one_inch_config(1800, &price),
                 "1inch",
                 &["Orders live: at most 30 minutes", "0x111111125421cA6dc452d289314280a0f8842A65 — 1inch router (verified in this build)"],
@@ -6659,7 +6659,7 @@ mod tests {
             ),
         ];
         // the instance the current policy replaced: a name, and no module the build reads
-        let replaced = address!("6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37");
+        let replaced = address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3");
         for (decoder, config, name, needed) in cases {
             let code = f.venues[&decoder].code_hash;
             let r = show(policy, decoder, code, &config);
@@ -6694,7 +6694,7 @@ mod tests {
     fn the_usyc_mandate_on_arc_is_read_from_the_build_facts() {
         let f = crate::facts::for_chain(5042002);
         let policy = f.trading_policy_modules[0];
-        assert_eq!(policy, address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3"));
+        assert_eq!(policy, address!("a644A43C5D1AdF2fa719A3eF4892751fFA8918f8"));
         let signer = f.signer_modules[0];
         let usdc = address!("3600000000000000000000000000000000000000");
         let teller = address!("9fdF14c5B14173D74C08Af27AebFf39240dC105A");

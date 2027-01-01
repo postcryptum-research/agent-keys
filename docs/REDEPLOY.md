@@ -296,6 +296,27 @@ rule 5).
   guesses none: it lists them, the newest first, each with its key's
   fingerprint and its delay, and takes `--validator <address>` [V the test
   `two_earlier_recovery_validators_with_a_key_are_listed_and_one_is_named`].
+  A command chooses its recovery validator once: the call that makes it the
+  root, the nonce key that tells Kernel which validator checks the signature,
+  and the check of the key about to sign are all of that one. Kernel does not
+  compare the validator that signs with the one the call names, so a second
+  choice that a node answered otherwise would have the operation name one
+  validator and be signed through another [V the test
+  `a_recovery_names_and_signs_through_one_validator`; #816].
+  Only a validator that can sign a recovery is chosen. One whose install is
+  older than the account's nonce floor (`invalidateNonce` moves the floor and
+  leaves the install), or that no longer holds the grant of
+  `changeRootValidator`, is named with the reason and passed over; `health`
+  and `owner status` say the same, `owner remove-recovery --earlier` does not
+  count it as the key the account is left with, and `owner replace-recovery`
+  installs the same key afresh [V `recovery_cannot_sign` in
+  `agent-signer/src/recovery.rs`; the test
+  `a_recovery_validator_that_can_sign_nothing_is_said_and_not_chosen`; #818].
+  `health` reads an earlier validator that holds a key as it reads a current
+  one: which key, its delay, and a recovery that has started there, with the
+  command that ends one that is not the owner's, `owner remove-recovery
+  --earlier <its address>` [V the test
+  `a_recovery_runs_from_an_earlier_validator_after_a_redeploy`; #821].
   The deployments file has to keep the earlier validator under its versioned
   name (`p256RecoveryValidatorV<n>`, `timelockedP256RecoveryValidatorV<n>`):
   one that the file does not name is not looked at.
@@ -312,6 +333,17 @@ rule 5).
   the old mandate kept them; its `spent amounts:` and `totals:` lines say
   which, before the owner signs
   ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#a-total-over-the-mandates-life)).
+- **The validator of vouchers**, where the account pays through payment
+  channels ([`X402_CHANNELS.md`](X402_CHANNELS.md)). Its code names the
+  policy and the signer it answers for, so a redeploy that replaces either
+  comes with a new instance, and the deployments file keeps the earlier one
+  as `voucherValidatorV<n>`. After the permission's rotation `owner
+  remove-vouchers` takes the earlier instance off and `owner add-vouchers`
+  installs the current one. Between the rotation and these two steps the
+  account pays through no channel: `channel pay` finds that the mandate is
+  of another policy than the module speaks for, before a deposit is charged
+  [V the tests `the_validator_of_vouchers_comes_off_whatever_the_file_says_of_it`
+  and `requests_paid_through_a_payment_channel`].
 - **The phone apps**, rebuilt so that they embed the new facts, and
   installed in place (`adb install -r`, `mobile/ios/install-phone.sh`);
   never uninstalled, since the app holds key handles
