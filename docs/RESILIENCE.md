@@ -931,7 +931,10 @@ list as written at the time of the study:
   the key comes off the earlier recovery validator, once `owner
   add-recovery` has put it on the current one. Until then the earlier
   validator can still take root, and `owner recover` runs from it where no
-  current one holds a key of the account (2026-12-31, #812).
+  current one holds a key of the account (2026-12-31, #812). The command
+  chooses its validator once, and only one that can sign a recovery: one
+  that `invalidateNonce` revoked is still installed, and is said and passed
+  over (2027-01-01, #816, #818).
 - `owner recover --new-owner <spec>`:
   - step 1: recovery-op `changeRootValidator(recoveryVId)`; with a timelock —
     first `recover initiate`, then `recover execute` after `D`;

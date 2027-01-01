@@ -317,8 +317,10 @@ pub enum SignAs {
     Agent,
     /// The owner key on the root path.
     Owner,
-    /// The recovery key on its own validator: `changeRootValidator` only.
-    Recovery,
+    /// The recovery key on its own validator, named here: `changeRootValidator`
+    /// only. The validator is chosen once, and that choice serves the call,
+    /// the nonce key and the check of the key (#816).
+    Recovery(Address),
     /// The recovery key on the root path, after it took root over.
     RecoveryAsRoot,
 }
@@ -2032,7 +2034,7 @@ impl Session {
         let command = match sign_as {
             SignAs::Agent => "agent operation",
             SignAs::Owner => "owner operation (root)",
-            SignAs::Recovery => "recovery: take root",
+            SignAs::Recovery(_) => "recovery: take root",
             SignAs::RecoveryAsRoot => "owner operation (recovery key as root)",
         };
         let mut request = owner_core::request::SignRequest::new(
@@ -2469,7 +2471,9 @@ impl Session {
         let validator = self.recovery_validator_for(delay)?;
         if let [(at, installed)] = on.as_slice() {
             let state = self.recovery_state(*at).await?;
-            if installed == key && state.as_ref().map(|s| s.delay) == delay && !state.is_some_and(|s| s.ready_at != 0) {
+            // the same key installed afresh is a change where the one installed can sign nothing (#818)
+            let unchanged = installed == key && state.as_ref().map(|s| s.delay) == delay && !state.is_some_and(|s| s.ready_at != 0);
+            if unchanged && self.recovery_cannot_sign(*at).await?.is_none() {
                 bail!("the config's recovery key is the one installed already, with the same `recoveryDelay`: {}", key_text(key, "  "));
             }
         }
@@ -2504,7 +2508,16 @@ impl Session {
                  timelockedP256RecoveryValidatorV<n>)"
             );
         }
-        if !leave_no_recovery && self.recovery_installed().await?.is_empty() {
+        // a current one that holds a key and can sign nothing is no recovery key to be left with (#818)
+        let mut cannot = String::new();
+        if !leave_no_recovery && self.recovery_able(&self.current_recovery_validators(), &mut cannot).await?.is_empty() {
+            if !cannot.is_empty() {
+                bail!(
+                    "the current recovery validator holds a key on this account and can sign no recovery with it:\n{cannot}\
+                     `owner replace-recovery` installs it afresh first, so that removing the earlier one does not leave the account \
+                     without a recovery key (or add --leave-no-recovery)"
+                );
+            }
             bail!(
                 "the current recovery validator holds no key on this account: `owner add-recovery` installs one first, \
                  so that removing the earlier one does not leave the account without a recovery key (or add --leave-no-recovery)"
@@ -2522,8 +2535,10 @@ impl Session {
         self.say_recovery_from_earlier(validator);
         // with a delay: only while a start on record is due
         self.recovery_is_due(validator).await?;
+        // the one choice above is the call's, the nonce key's and the key check's (#816): the
+        // validator that checks the signature is the one the call makes the root
         let call = kernel::change_root_calldata(validator, None);
-        self.send_raw_at(call, SignAs::Recovery, sponsored, None).await
+        self.send_raw_at(call, SignAs::Recovery(validator), sponsored, None).await
     }
 
     /// Root operation: hand root to `validator` holding `key`, and retire
@@ -3572,16 +3587,16 @@ impl Session {
     }
 
     /// Before the recovery key signs on its own path (`owner recover`): it
-    /// must be the key installed in the account's recovery validator, read
-    /// from the chain, so a wrong recovery file is refused before its
-    /// passphrase is typed.
-    pub(crate) async fn check_recovery_key(&self, ours: &hw_signer::PublicKey) -> Result<()> {
-        // the hybrid experiment: the recovery pair, once it is installed
+    /// must be the key installed in `validator`, read from the chain, so a
+    /// wrong recovery file is refused before its passphrase is typed.
+    /// `validator` is the one the command chose, and is not chosen again
+    /// here (#816).
+    pub(crate) async fn check_recovery_key(&self, validator: Address, ours: &hw_signer::PublicKey) -> Result<()> {
+        // the hybrid experiment: the recovery pair
         #[cfg(feature = "hybrid-experimental")]
-        if let Some(module) = self.hybrid_recovery_in_use().await? {
-            return self.check_hybrid_keys(module, ours, self.cfg.recovery_second_key.as_ref(), "recovery").await;
+        if self.cfg.hybrid_recovery_validator(&self.dep)? == Some(validator) {
+            return self.check_hybrid_keys(validator, ours, self.cfg.recovery_second_key.as_ref(), "recovery").await;
         }
-        let validator = self.recovery_in_use().await?;
         let on_chain = IP256ValidatorView::new(validator, self.provider.clone()).publicKeys(self.account).call().await?;
         if on_chain.x.is_zero() {
             // no advice that needs the owner key: this is the recovery key's own path (#812)
@@ -3656,6 +3671,12 @@ impl Session {
                     "                an earlier recovery validator: `owner add-recovery` puts the key on the current one, and \
                      `owner remove-recovery --earlier {v}` takes it off this one"
                 );
+            }
+            // installed, and Kernel would refuse what it signs (#818)
+            if installed {
+                if let Some(why) = self.recovery_cannot_sign(v).await? {
+                    println!("                CAN SIGN NO RECOVERY: {why}");
+                }
             }
             // what the three mean (#405)
             println!(
@@ -4750,7 +4771,7 @@ impl Session {
         let key = match sign_as {
             SignAs::Owner | SignAs::RecoveryAsRoot => kernel::root_nonce_key(),
             SignAs::Agent => kernel::permission_nonce_key(self.cfg.permission_id()?),
-            SignAs::Recovery => kernel::validator_nonce_key(self.recovery_in_use().await?),
+            SignAs::Recovery(validator) => kernel::validator_nonce_key(validator),
         };
         let next = ep.getNonce(self.account, key).call().await?;
         // EntryPoint nonces are `key (192 bits) ‖ sequence (64 bits)`.
@@ -4836,8 +4857,8 @@ impl Session {
                     (Some(spec), Some(module)) if self.root_is(module).await? => Some(spec),
                     _ => None,
                 },
-                SignAs::Recovery if deployed => match (&self.cfg.recovery_second_key, self.hybrid_recovery_in_use().await?) {
-                    (Some(spec), Some(_)) => Some(spec),
+                SignAs::Recovery(validator) if deployed => match (&self.cfg.recovery_second_key, self.cfg.hybrid_recovery_validator(&self.dep)?) {
+                    (Some(spec), Some(module)) if module == validator => Some(spec),
                     _ => None,
                 },
                 SignAs::RecoveryAsRoot if deployed => {
@@ -4876,9 +4897,9 @@ impl Session {
 
         // A recovery key file's public half is readable without the
         // passphrase: check it against the chain before asking for one.
-        if deployed && sign_as == SignAs::Recovery {
+        if let (true, SignAs::Recovery(validator)) = (deployed, sign_as) {
             if let Some(KeySpec::Keyfile(path)) = &self.cfg.recovery {
-                self.check_recovery_key(&crate::keyfile::public_key(path)?).await?;
+                self.check_recovery_key(validator, &crate::keyfile::public_key(path)?).await?;
             }
         }
         // The only place the owner's (or the recovery) key is opened: an
@@ -4886,7 +4907,7 @@ impl Session {
         let signer = match sign_as {
             SignAs::Owner => open_signer(&self.cfg.owner, Role::Owner)?,
             SignAs::Agent => open_signer(&self.cfg.agent, Role::Agent)?,
-            SignAs::Recovery | SignAs::RecoveryAsRoot => open_signer(
+            SignAs::Recovery(_) | SignAs::RecoveryAsRoot => open_signer(
                 self.cfg.recovery.as_ref().context("the config has no `recovery` key")?,
                 Role::Recovery,
             )?,
@@ -4897,8 +4918,8 @@ impl Session {
             match sign_as {
                 SignAs::Owner | SignAs::RecoveryAsRoot => self.check_root_key(signer.as_ref()).await?,
                 // a key file was checked above, before its passphrase
-                SignAs::Recovery if !matches!(self.cfg.recovery, Some(KeySpec::Keyfile(_))) => {
-                    self.check_recovery_key(&signer.public_key()?).await?
+                SignAs::Recovery(validator) if !matches!(self.cfg.recovery, Some(KeySpec::Keyfile(_))) => {
+                    self.check_recovery_key(validator, &signer.public_key()?).await?
                 }
                 _ => {}
             }
@@ -4913,7 +4934,7 @@ impl Session {
         // signer module takes both signatures or nothing.
         #[cfg(feature = "hybrid-experimental")]
         let second = match (&self.cfg.second_key, sign_as, owner_pair) {
-            (Some(spec), SignAs::Agent, _) | (_, SignAs::Owner | SignAs::Recovery | SignAs::RecoveryAsRoot, Some(spec)) => {
+            (Some(spec), SignAs::Agent, _) | (_, SignAs::Owner | SignAs::Recovery(_) | SignAs::RecoveryAsRoot, Some(spec)) => {
                 let key = crate::hybrid::SecondKey::open(spec)?;
                 let public = key.public_key()?;
                 Some((key, public))
@@ -4925,7 +4946,7 @@ impl Session {
         let frame = |sig: &hw_signer::Signature, _: Option<B256>| -> Result<Bytes> {
             Ok(match sign_as {
                 SignAs::Agent => kernel::permission_signature_of(period, &[sig.r, sig.s].concat()),
-                SignAs::Owner | SignAs::Recovery | SignAs::RecoveryAsRoot => kernel::root_signature(sig),
+                SignAs::Owner | SignAs::Recovery(_) | SignAs::RecoveryAsRoot => kernel::root_signature(sig),
             })
         };
         // `hash` is the operation's; without one the signature is a placeholder of the real one's length
@@ -4941,7 +4962,7 @@ impl Session {
                 }
                 (SignAs::Agent, None) => kernel::permission_signature_of(period, &[sig.r, sig.s].concat()),
                 // the root validator takes its own bytes: both signatures, as the hybrid modules take them
-                (SignAs::Owner | SignAs::Recovery | SignAs::RecoveryAsRoot, Some((key, public))) => {
+                (SignAs::Owner | SignAs::Recovery(_) | SignAs::RecoveryAsRoot, Some((key, public))) => {
                     let second_signature = match hash {
                         Some(hash) => key.sign(&hash)?,
                         None => vec![0u8; key.scheme.signature_bytes()],
@@ -4989,7 +5010,7 @@ impl Session {
             match sign_as {
                 SignAs::Owner => "root (owner key)",
                 SignAs::Agent => "permission (agent key)",
-                SignAs::Recovery => "recovery validator (changeRootValidator only)",
+                SignAs::Recovery(_) => "recovery validator (changeRootValidator only)",
                 SignAs::RecoveryAsRoot => "root (recovery key)",
             }
         );

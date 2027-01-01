@@ -171,6 +171,30 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   of them the message says where the tool looked and names `health`. `health` and
   `owner status` name an earlier validator that holds the key, and `health` no longer
   says of such an account that it has no recovery key.
+- `agent-signer`: `owner recover` chose the recovery validator three times, for the
+  call that makes it the root, for the nonce key that tells Kernel which validator
+  checks the signature, and for the check of the key about to sign (#816, High, from a
+  second reading of the tree before the tag). Kernel does not compare the validator
+  that signs with the one the call names. On an account with two recovery validators
+  that hold different keys, a node that answered one validator at the first choice and
+  the other after had the operation name the first and be signed through the second:
+  the first validator's key became the root by a signature that was not its own, even
+  where its right to take the account over had been withdrawn. The command chooses
+  once, and the three are of that one validator. Under the experimental hybrid
+  feature `--validator` is looked at before the hybrid pair.
+- `agent-signer`: a recovery validator that is installed and can sign nothing was
+  chosen ahead of one that works, and the EntryPoint refused the recovery (#818). Kernel
+  refuses what a validator signs once `invalidateNonce` has moved the account's nonce
+  floor past its install, or once its grant of `changeRootValidator` is withdrawn; the
+  install stays. Such a validator is named with the reason by `owner recover`, `owner
+  status` and `health` and is passed over, it does not count as the recovery key an
+  account is left with when `owner remove-recovery --earlier` is asked, and `owner
+  replace-recovery` installs the same key afresh.
+- `agent-signer health` said nothing new when a recovery was started on an earlier
+  recovery validator (#821). It reads an earlier validator that holds a key as it reads
+  a current one: the key, its delay, and "STARTED" with the time from which the account
+  can be taken over. For such a start `health` and `owner status` name the command
+  that ends it, `owner remove-recovery --earlier <address>`.
 
 ### Changed
 
