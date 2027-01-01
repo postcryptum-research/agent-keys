@@ -251,7 +251,13 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
      the OpenSSF Scorecard's check reads. Of the bundler's package the
      ERC-7562 check loads one file, the tracer's result parser, and what
      it imports (viem, zod, pino, prom-client, the OpenTelemetry API);
-     the server, the job queue and the telemetry are not run [V];
+     the server, the job queue and the telemetry are not run [V]. Four
+     more arrived after that day, all on `ws` 8.23.1, the WebSocket
+     package `viem` brings; the check opens no WebSocket. The lock file
+     moved to `ws` 8.23.4 and `viem` 2.58.19, inside the ranges the
+     bundler accepts, and four are left again (#824) [V `osv-scanner`
+     2.7.0, 2027-01-01: "No issues found", the four entries filtered
+     with their reasons; `npm run check` passes on the new lock file];
    - the four `Cargo.lock` files hold the two advisories accepted in the
      `.cargo/audit.toml` files and five "unmaintained" notices: `chrono`,
      `derivative` and `pin-utils` are in the lock files through an optional
