@@ -469,6 +469,28 @@ contract GatewayIntentDecoderTest is Test {
         _refused(i, abi.encodeWithSelector(GatewayIntentDecoder.RouteNotListed.selector));
     }
 
+    /// #820: a route without a destination contract or a destination token,
+    /// which `checkConfig` refuses, matches no intent in `judge` either: not
+    /// one that names the same nothing.
+    function test_judge_aRouteWithoutADestinationMatchesNothing() public {
+        GatewayIntentDecoder.Config memory c = _config();
+        GatewayIntentDecoder.Intent memory i = _intent();
+        (c.routes[0].destinationContract, c.routes[1].destinationContract) = (address(0), address(0));
+        i.destinationContract = bytes32(0);
+        vm.expectRevert(GatewayIntentDecoder.InvalidConfig.selector);
+        decoder.checkConfig(abi.encode(c));
+        vm.expectRevert(GatewayIntentDecoder.RouteNotListed.selector);
+        decoder.judge(ACCOUNT, abi.encode(c), abi.encode(i));
+        c = _config();
+        i = _intent();
+        (c.routes[0].destinationToken, c.routes[1].destinationToken) = (address(0), address(0));
+        i.destinationToken = bytes32(0);
+        vm.expectRevert(GatewayIntentDecoder.InvalidConfig.selector);
+        decoder.checkConfig(abi.encode(c));
+        vm.expectRevert(GatewayIntentDecoder.RouteNotListed.selector);
+        decoder.judge(ACCOUNT, abi.encode(c), abi.encode(i));
+    }
+
     function test_judge_theAccountOrTheRoutesRecipientOnly() public {
         GatewayIntentDecoder.Intent memory i = _intent();
         // the account's own address there, and the one recipient listed: both pass

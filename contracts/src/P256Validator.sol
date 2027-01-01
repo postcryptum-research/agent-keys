@@ -112,7 +112,8 @@ contract P256Validator is IValidator {
     /// nonce selects this validator, or selects root while this validator is root.
     /// A bad signature returns a failure and does not revert, as ERC-4337 asks:
     /// the EntryPoint then refuses the operation (AA24). The result carries no
-    /// time range.
+    /// time range. `virtual` so that `P256RecoveryValidator` can hold its key
+    /// to one call until it is root.
     /// @param userOp The user operation; only its `signature` is read.
     /// @param userOpHash The EntryPoint's hash of the operation: the digest the chip signed.
     /// @return `SIG_VALIDATION_SUCCESS_UINT` (0) if the signature verifies,
@@ -120,6 +121,7 @@ contract P256Validator is IValidator {
     function validateUserOp(PackedUserOperation calldata userOp, bytes32 userOpHash)
         external
         payable
+        virtual
         override
         returns (uint256)
     {

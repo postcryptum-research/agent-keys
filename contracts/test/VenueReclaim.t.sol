@@ -397,17 +397,27 @@ contract VenueReclaimTest is Test {
         _booked(eur, 100e6, 100e6);
     }
 
-    /// The same name at another venue is another payment.
-    function test_reclaim_ofTheVenueThatWasPaid() public {
+    /// The venue asked is the one the install read and the payment went to. A
+    /// decoder that names another afterwards moves neither the call nor the
+    /// record (#817): the other venue is not asked, and what it would pay
+    /// returns nothing to the budget.
+    function test_reclaim_atTheVenueOfTheInstall() public {
         _pay(usd, JOB, 100e6, W);
         Payback elsewhere = new Payback();
         usd.mint(address(elsewhere), 100e6);
         elsewhere.pays(usd, address(account), 100e6);
         decoder.setVenue(address(elsewhere));
-        _refused(AgentPolicy.NothingPaid.selector, usd, JOB);
-        decoder.setVenue(address(venue));
-        _record(usd, JOB, 100e6, 100e6);
+        // the venue that was paid is asked, and pays nothing yet
+        _refused(AgentPolicy.NothingCameBack.selector, usd, JOB);
+        assertEq(elsewhere.caller(), address(0), "the other venue is not asked");
         _booked(usd, 100e6, 100e6);
+        venue.pays(usd, address(account), 100e6);
+        _reclaim(usd, JOB);
+        assertEq(venue.caller(), address(policy));
+        assertEq(elsewhere.caller(), address(0), "the other venue is not asked");
+        _booked(usd, 0, 0);
+        // the same name at another venue is another payment, and none was made there
+        assertEq(policy.venuePaid(address(account), ID, address(elsewhere), address(usd), decoder.named(JOB)).sum, 0);
     }
 
     // --- the periods ---
@@ -530,14 +540,17 @@ contract VenueReclaimTest is Test {
     /// The policy makes a call its caller's decoder names, and any account may
     /// name a decoder, and a token that says what it likes. The call is the
     /// policy's own, and the policy has no mandate, no allowance and no say
-    /// over anybody's: a stranger who has it call itself, or the account's
-    /// token, reaches nothing of the account's.
+    /// over anybody's: a stranger who has it call the account's token reaches
+    /// nothing of the account's. The policy itself is never the venue: install
+    /// refuses it, and a decoder that names it afterwards is not asked again
+    /// (#817), so the four calls of the policy below go to the token, which
+    /// has none of them.
     function test_reclaim_theCallCarriesNoRight() public {
         _pay(usd, JOB, 100e6, W);
         vm.prank(address(account));
         usd.approve(address(venue), 1);
         CallingAccount stranger = new CallingAccount();
-        RefundSaying theirs = new RefundSaying(address(venue), address(0x5BE7));
+        RefundSaying theirs = new RefundSaying(address(usd), address(0x5BE7));
         MockToken growing = MockToken(address(new GrowingToken()));
         Mandate memory m = _mandate();
         // it does not limit the account's token, so the account's token may be its venue
@@ -556,15 +569,16 @@ contract VenueReclaimTest is Test {
             abi.encodeCall(MockToken.approve, (address(stranger), 1))
         ];
         for (uint256 i; i < calls.length; i++) {
-            theirs.setVenue(i < 4 ? address(policy) : address(usd));
+            theirs.setVenue(address(usd));
             decoder = theirs;
             stranger.validate(policy, ID, _payment(growing, bytes32(i), 1, W));
             decoder = ours;
+            theirs.setVenue(i < 4 ? address(policy) : address(usd));
             theirs.setRefund(address(growing), theirs.named(bytes32(i)), calls[i]);
             try stranger.run(
                 address(policy), abi.encodeCall(IAgentPolicy.venueReclaim, (ID, address(theirs), _order(growing, bytes32(i))))
             ) {
-                assertTrue(i == 2 || i == 5, "only what the policy may do for itself");
+                assertEq(i, 5, "only what the policy may do for itself");
             } catch {}
         }
         _booked(usd, 100e6, 100e6);

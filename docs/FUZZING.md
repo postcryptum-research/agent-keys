@@ -839,8 +839,36 @@ router, and against Uniswap's router as deployed.
 | `test_call_chargedAsTheDecoderSays`, `test_call_aTokenWithAPayeeListIsNotCharged`, `test_call_itsNativeValueCounts` | what a call is charged: the decoder's price against the token's cap and budget, never a token with a payee list, and the call's native value like any leg's |
 | `test_call_anAnswerWithAnEndIsAnOrder`, `test_call_anOrderEndingAtZeroIsNotACall` | an order stays an order: recorded, vouched for, taking no leg along; an order that ends at second zero is refused |
 | `test_call_aDecodersNotBeforeHolds` | a decoder's "not before" holds for a call as for an order: the operation is refused earlier and passes at that time |
+| `test_kept_theCallIsAtTheVenueOfTheInstall` | a decoder whose `venue()` its code does not fix names another venue after the install: the call it judged is refused there and passes at the venue the install read (#817) |
+| `test_kept_aDecoderCannotNameTheAccountOrThePolicyLater` | the same decoder names the account, then the policy: eight of Kernel's functions for the account itself, and the policy's `onUninstall`, are refused as its judged call |
+| `test_kept_theAccountAndThePolicyAreNeverAJudgedCallsTarget` | with the account or the policy written into the mandate's record of the venue, which install never does, a judged call to either is still refused |
+| `test_kept_theApprovalIsToTheSpenderOfTheInstall` | an approval to the spender the decoder names after the install pays for no call; one to the spender of the install does |
 | `test_swap_*` (7) | a swap under a mandate of two venues: made and charged, no other call of the router, the decoder's refusals, the cap and the shared budget, a reverting swap still charged, the router off every allow-list, the decoder's code pinned |
 | `test_decoder_*` (9) | the decoder alone: the call it builds, word for word; the recipient; the lowest price at its boundary; five clean words; a broken config; `checkConfig`; the constructor |
+
+**Each rule of #816, #817, #819 and #820 broken once.** The contract
+rules of 2027-01-01 were each taken out in a copy of the source, and the
+test named had to fail [V a run on a Linux machine on 2027-01-01, forge
+1.10.0, ten copies: each test failed under its break and passes without].
+
+| The rule taken out | The test that fails |
+|---|---|
+| the recovery validator accepts only the takeover to itself before it is the root (#816) | `test_recovery_takesOverToItselfAlone`, `test_recovery_aWiderGrantOpensNothing`, `test_samples_takeover_otherCall` |
+| as the root it signs for the account | `test_recovery_replacesALostOwner`, `test_samples_validate` |
+| a registration binds the call to the venue the install kept (#817) | `test_kept_theCallIsAtTheVenueOfTheInstall` |
+| a judged call is never to the account or the policy | `test_kept_theAccountAndThePolicyAreNeverAJudgedCallsTarget` |
+| the approval that pays for a call is to the spender the install kept | `test_kept_theApprovalIsToTheSpenderOfTheInstall` |
+| a reclaim asks the venue the install kept | `test_reclaim_atTheVenueOfTheInstall` (`VenueReclaim.t.sol`) |
+| a shape judge named twice in a mandate is refused (#819) | `test_shapes_aJudgeNamedTwiceIsRefusedWhateverItAnswers` |
+| `VenuePairs.check` refuses a pair with a token at the zero address (#820) | `test_judge_aTokenAtTheZeroAddressIsNotAPair` (1inch), `test_decoder_aTokenAtTheZeroAddressIsNotAPair` (SwapRouter02), `test_aTokenAtTheZeroAddressIsNotAPair` (Seaport) |
+| CoW's `_checkPair` refuses one | `test_judge_aTokenAtTheZeroAddressIsNotAPair` (CoW Swap) |
+| the Gateway decoder's route without a destination matches nothing | `test_judge_aRouteWithoutADestinationMatchesNothing` |
+
+The decoder of the `test_kept_*` tests holds its venue and its spender in
+storage and answers what the test sets after the install; the judge of the
+#819 test answers one list the first time it is asked in a transaction and
+another after that, telling the two apart by what a first read of its own
+storage costs.
 
 **Against Uniswap's router.** `SwapRouter02ForkTest` runs on a fork of Base
 Sepolia with the router `0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4` and
@@ -3751,7 +3779,25 @@ Times are of 40 bits, about 34,000 years. That two calls, or two starts, have no
 
 ### The recovery key without a delay
 
-`P256RecoveryValidator` is `P256Validator` under an address of its own, for a cold key, with one rule changed: it vouches for no message. `contracts/test/P256RecoveryProof.t.sol` runs the validator's eleven statements on this contract's own code, ten of them as they are, and `check_erc1271` with the answer it must give: refused, whatever the key, the signature and the precompile's answer. The break `recovery-answers-erc1271` fails it.
+`P256RecoveryValidator` is `P256Validator` under an address of its own, for a cold key, with two rules changed: it vouches for no message, and until it is the account's root it accepts one call, the takeover to itself (#816). `contracts/test/P256RecoveryProof.t.sol` runs the validator's eleven statements on this contract's own code, eight of them as they are, and three with what this contract must answer:
+
+- `check_erc1271`: refused, whatever the key, the signature and the precompile's answer;
+- `check_validate` and `check_isolation`: of the validator as the account's root, where it accepts an operation exactly as `P256Validator` does. The account of the statements answers which validation is its root, as Kernel does.
+
+Two statements are of the validator before it is the root:
+
+- `check_takeover`: the call that makes it the root, `changeRootValidator(its own id, address(1), "", "")`, is accepted exactly when the precompile accepts the operation's signature and `s` is in the lower half, under any other root;
+- `check_takeover_otherCall`: a call whose hash is not that call's is refused whatever the signature, with the precompile accepting everything: at the takeover's length, with every word and the selector symbolic, and at four other lengths. That no other call has the takeover's hash is assumed, as for the key behind a delay.
+
+What the statements do not cover is Kernel's part: that a validator which is not the root is asked only for a call whose selector it was granted, and that `changeRootValidator` makes its argument the root. `AgentPermission.t.sol` runs both on Kernel (`test_recovery_takesOverToItselfAlone`, over a takeover to an earlier recovery validator without a grant, to the owner's validator, with another hook word, with something to install and with bytes after the call; `test_recovery_aWiderGrantOpensNothing`).
+
+| Broken in a copy | The proof that fails |
+|---|---|
+| `recovery-answers-erc1271`: a signature vouched for | `check_erc1271` |
+| `recovery-takeover-any-call`: any call accepted before it is the root | `check_takeover_otherCall` |
+| `recovery-takeover-unsigned`: the takeover without the key's signature | `check_takeover` |
+| `recovery-root-signs-the-takeover-alone`: the root refused everything but the takeover | `check_validate` |
+| `recovery-key-of-the-account-named`: the key of the account the operation names | `check_isolation` |
 
 ### Of all four
 

@@ -275,6 +275,23 @@ contract SwapRouter02DecoderTest is Test {
         decoder.judge(ACCOUNT, abi.encode(c), order);
     }
 
+    /// #820: a pair with a token at the zero address is no pair for `judge`
+    /// either, as for `checkConfig`.
+    function test_decoder_aTokenAtTheZeroAddressIsNotAPair() public {
+        SwapRouter02Decoder.Config memory c;
+        c.pairs = new VenuePairs.Pair[](1);
+        c.pairs[0] = VenuePairs.Pair(address(usd), address(0), 1, 1);
+        vm.expectRevert(VenuePairs.InvalidConfig.selector);
+        decoder.checkConfig(abi.encode(c));
+        vm.expectRevert(abi.encodeWithSelector(VenuePairs.PairNotListed.selector, address(usd), address(0)));
+        decoder.judge(ACCOUNT, abi.encode(c), abi.encode(SwapRouter02Decoder.Swap(address(usd), address(0), 3000, 100e6, 1 ether)));
+        c.pairs[0] = VenuePairs.Pair(address(0), address(weth), 1, 1);
+        vm.expectRevert(VenuePairs.InvalidConfig.selector);
+        decoder.checkConfig(abi.encode(c));
+        vm.expectRevert(abi.encodeWithSelector(VenuePairs.PairNotListed.selector, address(0), address(weth)));
+        decoder.judge(ACCOUNT, abi.encode(c), abi.encode(SwapRouter02Decoder.Swap(address(0), address(weth), 3000, 100e6, 1 ether)));
+    }
+
     function test_decoder_checkConfig() public {
         assertTrue(decoder.checkConfig(_config()));
         SwapRouter02Decoder.Config memory c;

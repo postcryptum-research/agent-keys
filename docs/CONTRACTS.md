@@ -138,14 +138,32 @@ call Kernel admits only if its selector was granted to this validator [V
 `contracts/lib/kernel/src/Kernel.sol` `validateUserOp`, `grantAccess`].
 
 **State per account, functions, events and errors.** Those of
-`P256Validator`, inherited unchanged, with one exception:
+`P256Validator`, inherited unchanged, with two exceptions:
 `isValidSignatureWithSender` returns `0xffffffff` (`ERC1271_INVALID`) to
-every request [V source].
+every request, and `validateUserOp` asks the account which validation is
+its root (`rootValidator()`, the account's own storage) [V source].
 
-**Rule.** It never vouches for an ERC-1271 signature. Kernel asks an
-installed validator to check one without looking at the selectors granted
-to it, so a recovery key that could sign messages would sign permits for the
-account without ever becoming root [V source; `docs/RESILIENCE.md` §0, item 5].
+**Rules.**
+
+- It never vouches for an ERC-1271 signature. Kernel asks an
+  installed validator to check one without looking at the selectors granted
+  to it, so a recovery key that could sign messages would sign permits for the
+  account without ever becoming root [V source; `docs/RESILIENCE.md` §0, item 5].
+- Until it is the account's root it accepts one call, byte for byte:
+  `changeRootValidator(this validator, address(1), "", "")`, the takeover
+  to itself with nothing to install, the form the CLI sends (#816). Kernel
+  asks a validator that is not the root only whether the call's selector
+  was granted to it, and `changeRootValidator` makes its argument the root
+  without comparing it with the validator that signed: without this rule
+  the recovery key's signature on a takeover that named another validator
+  of the account would make that one the root, and a grant of a second
+  selector would give the key that function before any takeover. As root
+  it signs for the account, as `P256Validator` does
+  (`test_recovery_takesOverToItselfAlone`,
+  `test_recovery_aWiderGrantOpensNothing`; proven in
+  `contracts/test/P256RecoveryProof.t.sol`, `docs/FUZZING.md`).
+  `TimelockedP256RecoveryValidator` has held the same rule since it was
+  written.
 
 **Base Sepolia.** `0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`
 (`p256RecoveryValidator`); earlier, `p256RecoveryValidatorV1` to
@@ -384,7 +402,9 @@ source].
   `paid[keccak256(m, payment, token)]` (`Paid`, two slots: the sum, the part
   of it charged in the period of the last charge, and that period plus one),
   where `payment` is the judged call's hash bound to the venue (#674); the venues
-  `venues[keccak256(m, decoder)]` (`VenuePin`, two slots).
+  `venues[keccak256(m, decoder)]` (`VenuePin`, two slots) and
+  `venueAt[keccak256(m, decoder)]` (`VenueAt`, two slots: the venue's own
+  contract and its spender, as install read them, #817).
 - `venuePlaces[place][account]`: every venue's own contract, decoder and
   spender the account has pinned in any mandate; never cleared.
 
@@ -1013,8 +1033,9 @@ which refuses the operation all the same [I].
   a `validTo` of zero has judged a call the account makes now, not an
   order a venue fills later; its `digest` is then the hash of that call's
   value and calldata ([`VenueCalls`](#venuecalls)). The policy binds that
-  hash to the decoder's own venue (`venue()`, as the pinned code gives
-  it) and keeps it for the length of the operation. The next leg of the
+  hash to the decoder's own venue, the address install read from
+  `venue()` and kept in the mandate (#817), and keeps it for the length
+  of the operation. The next leg of the
   account's batch must then be exactly that call, at that venue, or the
   operation is refused; a registration that is the batch's last leg, or
   that is not in a batch, is refused where validation ends. So:
@@ -1022,6 +1043,18 @@ which refuses the operation all the same [I].
     not this policy, not a contract on the allow-list, not another venue's
     contract, not its own spender
     (`test_call_onlyAtTheDecodersOwnVenue`);
+  - the venue is the one install judged, whatever the decoder answers
+    afterwards. The pinned code hash does not fix what `venue()` answers
+    where the decoder is a proxy or reads state, and install refuses the
+    account, the policy, the EntryPoint and the account's validators as a
+    venue: a decoder asked again at each registration could name one of
+    them then, and the call after the registration would be the account's
+    call to itself, `changeRootValidator` or `upgradeTo`. So the decoder is
+    not asked again, and a call a decoder judged is never a call to the
+    account or to the policy, whatever the record holds
+    (`test_kept_theCallIsAtTheVenueOfTheInstall`,
+    `test_kept_aDecoderCannotNameTheAccountOrThePolicyLater`,
+    `test_kept_theAccountAndThePolicyAreNeverAJudgedCallsTarget`);
   - even where an owner pinned a decoder that names one as its venue, a
     call is never admitted at Permit2, at a token with a limit or at an
     ERC-6909 contract with id limits: what the mandate counts itself is
@@ -1040,7 +1073,9 @@ which refuses the operation all the same [I].
     mark ([`VenueCalls`](#venuecalls)). The policy keeps, for the length of
     the operation, what the account's last `approve` set for each token and
     spender; the registration asks for one of the decoder's token to its
-    `spender()` and uses it up. The approval was charged when it was judged,
+    spender, the address install read from `spender()` and kept (#817;
+    `test_kept_theApprovalIsToTheSpenderOfTheInstall`), and uses it up.
+    The approval was charged when it was judged,
     so nothing is charged a second time. Without one the operation is
     refused: an allowance somebody else left is counted by no budget. The
     token must have a limit and no payee list here too. An approval inside a
@@ -1094,13 +1129,19 @@ which refuses the operation all the same [I].
     are recorded under the one name, and the refund is still at most what came
     back (`test_job_paidAtTheSecondAttempt`).
 
+  The venue asked is the one the mandate kept at install, and a decoder that
+  names another afterwards moves neither the call nor the record (#817;
+  `test_reclaim_atTheVenueOfTheInstall`).
+
   The call is the policy's own, and whoever calls `venueReclaim` under a
-  mandate of theirs chooses the decoder that names it. So anyone can have the
-  policy call any function of any contract, with no value. It holds no
+  mandate of theirs chooses the decoder that names it, and with the decoder
+  the venue their own install kept. So anyone can have the
+  policy call any function of any contract that may be a venue, with no
+  value; never the policy itself, which install refuses as a venue and which
+  a decoder can no longer name afterwards (#817). It holds no
   mandate, no allowance and no token, and no contract here gives its address
-  a right (`test_reclaim_theCallCarriesNoRight`). Two things follow for an
-  owner: a token sent to the policy by mistake is anyone's, and the policy
-  named as a mandate's guardian would let anyone pause that mandate.
+  a right (`test_reclaim_theCallCarriesNoRight`). One thing follows for an
+  owner: a token sent to the policy by mistake is anyone's.
 - *Budget per period.* With `period` set, every budget, native and per
   token, counts in windows of `period` seconds from the Unix epoch.
   Validation reads no clock, so the operation names its window in six
@@ -1115,7 +1156,9 @@ which refuses the operation all the same [I].
   venues needs a period: it is what returns an unfilled order's part of
   the budget.
 - *Venue places.* Installing a venue asks its decoder for the venue's own
-  contract (`venue()`) and its spender (`spender()`). The venue, the
+  contract (`venue()`) and its spender (`spender()`), once: the mandate
+  keeps both answers, and a registration, the call after it and a reclaim
+  go by what it kept (#817). The venue, the
   decoder and the spender may not be among the mandate's targets, and are
   marked for the account: no mandate of the account may name them,
   whichever was installed first, at install and again in validation. At
@@ -1358,7 +1401,12 @@ most, none of them a selector the policy owns (no data, the token
 functions it meters, its own entry points), and the judge's selectors are
 recorded so that `pause` never calls it. Install
 pins each selector to it, once per mandate, and writes each such
-allow-list entry with its kind.
+allow-list entry with its kind. A judge named twice in one mandate is
+refused, whatever it answers the second time (#819): a judge whose
+`shapes()` is not fixed could answer two lists with no selector in common,
+both would be pinned, and the one record `pause` goes by would hold the
+second alone, so that a pause left the first list working
+(`test_shapes_aJudgeNamedTwiceIsRefusedWhateverItAnswers`).
 
 **Asked as a decoder is asked** (#263). Validation calls the pinned judge
 by `STATICCALL` with at most `SHAPE_GAS` (300,000 gas), and takes its
@@ -1688,7 +1736,8 @@ and records what it answers, so a decoder reads no storage there [V source].
 `AgentPolicy` asks `judge` when the agent registers an order, from the code
 of its `PolicyRecords` run by DELEGATECALL, so that the decoder sees the
 policy as its caller, and `venue()` and `spender()` when a mandate that
-trades at the venue is installed [V `contracts/src/policy/PolicyRecords.sol`
+trades at the venue is installed, and not again: the mandate keeps what they
+answered (#817) [V `contracts/src/policy/PolicyRecords.sol`
 `_askDecoder`, `contracts/src/policy/PolicyInstall.sol` `_installTrading`].
 
 **Functions.**
@@ -1710,7 +1759,8 @@ trades at the venue is installed [V `contracts/src/policy/PolicyRecords.sol`
 
 **An order, or a call.** A decoder says which it judged by `validTo`. Not
 zero: an order, recorded and vouched for until then. Zero: a call the
-account makes in the next leg of the same operation, at `venue()`; `digest`
+account makes in the next leg of the same operation, at the venue the
+mandate kept at install; `digest`
 is then `VenueCalls.digest(value, calldata)`, `notBefore` is zero or the
 earliest time the call may be made, and `mostSold` may be zero when the
 call takes nothing the decoder prices; a token the decoder names must then
@@ -1780,7 +1830,7 @@ the price; there is no oracle [V source].
 - the pinned `appData` (`OtherAppData`); a non-zero `sellAmount`
   (`NothingToSell`); a zero `feeAmount` (`FeeNotZero`);
 - the pair listed exactly once (`PairNotListed`, `PairListedTwice`), with
-  two different tokens and a price, and
+  two different tokens, neither at the zero address (#820), and a price, and
   `buyAmount · perSell ≥ sellAmount · minBuy` in 512 bits
   (`BelowTheLowestPrice`);
 - a config of more than `MAX_PAIRS` pairs allows nothing (`InvalidConfig`).
@@ -1815,9 +1865,15 @@ change when a second venue arrives.
 
 - `check(pairs, sellToken, buyToken, sellAmount, buyAmount)` reverts unless
   the pair is listed exactly once (`PairNotListed`, `PairListedTwice`), with
-  two different tokens and a price, and
+  two different tokens, neither at the zero address, and a price, and
   `buyAmount · perSell ≥ sellAmount · minBuy` in 512 bits
-  (`BelowTheLowestPrice`). A list of more than `MAX_PAIRS` = 16 allows
+  (`BelowTheLowestPrice`). `judge` holds what `checkList` holds for the
+  order's pair, without resting on `checkConfig` having been asked: a venue
+  may count a call to an address without code as a transfer made, so a pair
+  with a token at zero could give the sold token away (#820;
+  `test_judge_aTokenAtTheZeroAddressIsNotAPair` for 1inch and CoW Swap,
+  `test_decoder_aTokenAtTheZeroAddressIsNotAPair` for SwapRouter02,
+  `test_aTokenAtTheZeroAddressIsNotAPair` for Seaport). A list of more than `MAX_PAIRS` = 16 allows
   nothing (`InvalidConfig`). It does not rest on `checkList`.
 - `checkList(pairs)` reverts `InvalidConfig` unless the list has one to
   `MAX_PAIRS` pairs, non-zero and distinct tokens, a price in both terms and
@@ -1923,11 +1979,12 @@ how a call the account is to make is named between a decoder and the policy
   what a decoder answers with for a call. The target is not in it: a
   decoder does not name one.
 - `bound(place, callDigest)` is `keccak256(abi.encode(place, callDigest))`:
-  what the policy keeps, with `place` the decoder's `venue()`, and compares
+  what the policy keeps, with `place` the venue the mandate kept at install
+  (what the decoder's `venue()` answered then), and compares
   with the same hash of the leg after the registration.
 
 And of two constants, a decoder's answer for a call that names no amount and
-takes what the same operation approved to the decoder's `spender()` (#674):
+takes what the same operation approved to the decoder's spender, as the mandate kept it at install (#674, #817):
 `AS_APPROVED`, the largest `uint256`, as `mostSold`, and `AS_APPROVED_MARK`,
 the largest `uint48`, as `notBefore`. It takes both. `CallRulesDecoder` passes
 on an amount the agent wrote, and the agent can write the largest one: at a
@@ -2322,7 +2379,7 @@ sixty-eight bytes of `deposit(token, value)`.
 | it debits the account's balance and is signed by the account (`sourceDepositor`, `sourceSigner`): not a delegate's | `NotTheAccountsIntent` |
 | its mint may be submitted by anyone or by the account only (`destinationCaller` zero or the account) | `MintHeldByAnother` |
 | it sends something, and the account's word ends (`vouchUntil` above zero) | `NothingToMove`, `NeverEnds` |
-| a route lists its source token, destination domain, minter and destination token | `RouteNotListed` |
+| a route lists its source token, destination domain, minter and destination token; a route without a minter or without a destination token, which `checkConfig` refuses, matches nothing (#820, `test_judge_aRouteWithoutADestinationMatchesNothing`) | `RouteNotListed` |
 | that route's recipient is its recipient, and only one route matches | `RecipientNotListed`, `RouteListedTwice` |
 | its `maxFee` is at most the route's | `FeeAboveTheCap` |
 

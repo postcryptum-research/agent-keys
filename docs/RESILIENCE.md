@@ -821,7 +821,15 @@ The minimum that actually removes "one Clear = the end".
 
 **Status today [V]:** items 1–4 are in the code. `P256RecoveryValidator`
 exists, refuses ERC-1271 and is in `contracts/deployments/84532.json`; the
-encrypted key file is `keyfile.rs` (`key create --keyfile`). The procedure
+encrypted key file is `keyfile.rs` (`key create --keyfile`). In the source
+since 2027-01-01 (#816) the validator itself accepts, until it is the root,
+one call, the takeover to itself, byte for byte
+(`changeRootValidator(its own id, address(1), "", "")`): Kernel would make
+any validator the call names the root, and before this the grant and the
+CLI were all that held the recovery key to its own
+(`test_recovery_takesOverToItselfAlone`); the instances on the test
+networks carry it with their next redeploy
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The procedure
 of item 3 is two commands: `owner recover`, then
 `owner set-root --as-recovery --retire <old validator> …`, whose batch is
 `installValidations(new key)` → `changeRootValidator` →
