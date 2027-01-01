@@ -348,9 +348,12 @@ tests, and the addresses in the tests of the CLI's `read.rs`; the lock
 files carry that version alone. In those three files, as in `read.rs`,
 every changed line is inside `mod tests`: outside the test modules,
 `mobile/owner-core/src` changed in `facts.rs` alone, and that table is the
-whole of the product code that moved in the range beside #814 `[V]`. The
-range changes 40 more files outside the docs and the audit pages, none of
-them product code under house rule 10: the six deployments files, six
+whole of the product code that moved in the range beside #814 `[V]`.
+Outside `docs/`, `audits/` and the Markdown pages the range changes 40
+files. Twenty are the ones above: the CLI's five source files and its
+local-chain tests, the phone core's four source files, its six test files,
+its manifest and the three lock files. The other twenty, none of them
+product code under house rule 10, are: the six deployments files, six
 agent configs under `signer/`, the phone apps' version `0.4.27` to
 `0.4.28` (`build.gradle.kts` with `versionCode` 37 to 38, `APP_VERSION` in
 `MainActivity.kt`, `project.yml`), five expected names in
