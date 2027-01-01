@@ -546,6 +546,29 @@ contract OneInchLimitOrderDecoderTest is Test {
         decoder.judge(account, abi.encode(c), abi.encode(o));
     }
 
+    /// #820: a pair with a token at the zero address is no pair for `judge`
+    /// either. The router counts a call to an address without code as a
+    /// transfer made, so such an order could give the sold token away.
+    function test_judge_aTokenAtTheZeroAddressIsNotAPair() public {
+        OneInchLimitOrderDecoder.Config memory c = _config();
+        OneInchLimitOrderDecoder.Order memory o = _order();
+        // bought for nothing that exists
+        c.pairs[0] = VenuePairs.Pair(USDC, address(0), 1, 1);
+        o.takerAsset = 0;
+        vm.expectRevert(abi.encodeWithSelector(VenuePairs.InvalidConfig.selector));
+        decoder.checkConfig(abi.encode(c));
+        vm.expectRevert(abi.encodeWithSelector(VenuePairs.PairNotListed.selector, USDC, address(0)));
+        decoder.judge(account, abi.encode(c), abi.encode(o));
+        // sold from nothing that exists
+        c.pairs[0] = VenuePairs.Pair(address(0), WETH, 1, 1);
+        o = _order();
+        o.makerAsset = 0;
+        vm.expectRevert(abi.encodeWithSelector(VenuePairs.InvalidConfig.selector));
+        decoder.checkConfig(abi.encode(c));
+        vm.expectRevert(abi.encodeWithSelector(VenuePairs.PairNotListed.selector, address(0), WETH));
+        decoder.judge(account, abi.encode(c), abi.encode(o));
+    }
+
     /// The sixteen pairs a config may list, the order's the last: inside the
     /// gas the policy gives a decoder (`PolicyRecords.JUDGE_GAS`, 150,000).
     function test_judge_fitsThePolicysGasWithTheMostPairs() public view {

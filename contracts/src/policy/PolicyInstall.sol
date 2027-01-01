@@ -14,6 +14,7 @@ import {
     ShapePin,
     TokenState,
     TotalState,
+    VenueAt,
     VenuePin
 } from "./PolicyStorage.sol";
 import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "../judges/IShapeJudge.sol";
@@ -357,7 +358,10 @@ contract PolicyInstall {
 
     /// @dev The shape judges of the twelve-word form. Each judge once, with
     /// code, and with the code the owner pinned; each selector it names gets
-    /// it, once per mandate, with its role.
+    /// it, once per mandate, with its role. A judge named twice is refused
+    /// whatever it answers the second time (#819): `pause` finds a judge's
+    /// pins by the one record of its selectors, and a second answer with
+    /// other selectors would leave the first ones out of a pause.
     /// @param m The mandate key.
     /// @param params The mandate's parameters, after the permission id.
     function _installShapes(bytes32 m, bytes calldata params) internal {
@@ -384,6 +388,10 @@ contract PolicyInstall {
             if (_isDelegation(judge)) revert InvalidConfig();
             // a judge that is the account or this policy would close the account's own paths
             if (judge == msg.sender || judge == address(this)) revert InvalidConfig();
+            // each judge once: its record of selectors is written below, and is never zero
+            if (PolicyStorage.store().judgeSelectors[keccak256(abi.encode(m, judge))][msg.sender] != bytes32(0)) {
+                revert InvalidConfig();
+            }
             (bytes4[] memory selectors, uint8[] memory roles) = IShapeJudge(judge).shapes();
             // eight at most: they are recorded in one word for `pause`
             if (selectors.length == 0 || selectors.length > 8 || selectors.length != roles.length) revert InvalidConfig();
@@ -543,7 +551,9 @@ contract PolicyInstall {
     /// among the mandate's targets: only orders the decoder judged reach it.
     /// Nor may the decoder, or the venue's spender (CoW's vault relayer),
     /// which holds the owner's allowance of the sold tokens. The venue and
-    /// the spender are asked of the decoder whose code was just pinned.
+    /// the spender are asked of the decoder whose code was just pinned, once:
+    /// they are kept with the mandate, and validation uses what is kept
+    /// (`VenueAt`, #817).
     /// @param m The mandate key.
     /// @param params The install data after the permission id.
     /// @param targets The mandate's targets, already allow-listed.
@@ -595,6 +605,10 @@ contract PolicyInstall {
             // nor a validator the account has installed: a decoder's word would
             // name its functions, as the allow-list may not (`_isValidatorOf`)
             if (_isValidatorOf(msg.sender, place) || _isValidatorOf(msg.sender, spender)) revert InvalidConfig();
+            // Kept as judged here: a registration, the call after it and a
+            // reclaim go by these, whatever the decoder answers later (#817)
+            VenueAt storage kept = PolicyRules.venueAt(msg.sender, m, decoder);
+            (kept.venue, kept.spender) = (place, spender);
             // Out of the agent's reach under every mandate of the account, for good
             PolicyStorage.store().venuePlaces[place][msg.sender] = true;
             PolicyStorage.store().venuePlaces[decoder][msg.sender] = true;

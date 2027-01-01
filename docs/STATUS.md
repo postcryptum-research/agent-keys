@@ -258,6 +258,10 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   ten more, eight signed on the phone
   ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-the-recovery-keys-to-the-validators-of-2026-12-31));
   their roots stay on the `P256Validator` of 2026-12-24.
+  Since 2027-01-01 the source holds four rules that these instances lack
+  until the next redeploy, the contract fixes of a second reading of the
+  tree (#816, #817, #819, #820): [`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)
+  says what holds meanwhile.
   The source without the channels was tried first on Arc
   testnet on 2026-12-28, with an account of the trial's own
   ([the record](DEPLOYMENTS.md#a-trial-of-the-source-after-v010-pre5-2026-12-28)).

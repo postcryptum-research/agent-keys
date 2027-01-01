@@ -264,8 +264,9 @@ contract CowSwapDecoder is IVenueDecoder {
     }
 
     /// @dev `judge` does not rest on `checkConfig` having been asked: a
-    /// config with too many pairs, a pair without a price or a pair listed
-    /// twice (which of its two prices would hold?) allows nothing.
+    /// config with too many pairs, a pair without a price, a pair with a
+    /// token at the zero address (#820) or a pair listed twice (which of its
+    /// two prices would hold?) allows nothing.
     /// It reverts unless the order's pair is listed exactly once, with a
     /// valid price, and the order asks for no less than that price.
     /// @param pairs The pairs of the owner's config.
@@ -280,8 +281,12 @@ contract CowSwapDecoder is IVenueDecoder {
             if (p.sellToken != o.sellToken || p.buyToken != o.buyToken) continue;
             if (found) revert PairListedTwice();
             found = true;
-            // The matching pair must be one `checkConfig` accepts: two tokens and a price
-            if (p.sellToken == p.buyToken || p.minBuy == 0 || p.perSell == 0) {
+            // The matching pair must be one `checkConfig` accepts: two tokens,
+            // neither at the zero address (#820), and a price
+            if (
+                p.sellToken == address(0) || p.buyToken == address(0) || p.sellToken == p.buyToken || p.minBuy == 0
+                    || p.perSell == 0
+            ) {
                 revert PairNotListed(o.sellToken, o.buyToken);
             }
             // buyAmount / sellAmount >= minBuy / perSell, in 512 bits

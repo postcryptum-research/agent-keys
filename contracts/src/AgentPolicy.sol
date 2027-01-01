@@ -1092,6 +1092,11 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         // registration bound the call's hash to it
         uint256 slot = _thisOperation(EXPECTED_CALL);
         if (uint256(VenueCalls.bound(target, VenueCalls.digest(value, data))) != _tload(slot)) return false;
+        // Never the account itself or this policy, whatever venue is on
+        // record: there a call is Kernel's own (`changeRootValidator`,
+        // `upgradeTo`) or one of this policy's entry points, and no
+        // allow-list may hold either (`targetAllowed`, #817)
+        if (target == msg.sender || target == address(this)) return false;
         // Never Permit2 or a contract the mandate meters, even where a decoder
         // names one as its venue: a decoder's word does not open what the
         // mandate counts itself

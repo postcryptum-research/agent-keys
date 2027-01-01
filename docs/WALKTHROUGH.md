@@ -1062,6 +1062,8 @@ before the first operation went through the staked factory.
   `P256RecoveryValidator`, which the owner installs and grants one function
   of the account: `changeRootValidator`. `owner recover` is an operation
   whose nonce names that validator and whose `callData` is that one call.
+  The validator accepts it only as the takeover to itself, byte for byte:
+  Kernel would make any validator the call names the root (#816).
   After it the recovery key is root and hands root to a new owner key.
   [`RESILIENCE.md`](RESILIENCE.md), [`RECOVERY_DRILL.md`](RECOVERY_DRILL.md).
 - **The hybrid experiment** (a second, post-quantum signature beside the

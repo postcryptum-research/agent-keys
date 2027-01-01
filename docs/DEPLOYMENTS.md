@@ -174,6 +174,36 @@ since the instances of 2026-12-24:
 `scripts/source-record.sh 4f608cd8eeb52f84671d4c1648e93f3a981e44a5` on 2026-12-31, on the
 master this record was written on: no contract's bytecode differs].
 
+**Since 2027-01-01 the source holds four rules these instances lack** [V
+`scripts/source-record.sh 4f608cd8eeb52f84671d4c1648e93f3a981e44a5` on 2027-01-01, on the
+branch that added them: the bytecode of nine contracts differs, `AgentPolicy`,
+`PolicyInstall`, `PolicyRecords`, `P256RecoveryValidator` and the decoders of CoW
+Swap, 1inch, SwapRouter02, Seaport and Gateway; every other contract's is the
+same]. They are the contract fixes of a second reading of the tree before the
+tag of `v0.1.0-pre.6`, and the five networks carry them with their next
+redeploy. Until then, on every network:
+
+- **The recovery validator that takes over at once** (`p256RecoveryValidator`,
+  and the earlier instances an account may still hold a key on) accepts from the
+  recovery key, before it is the root, any call whose selector the owner
+  granted to it, and so a takeover that names another validator of the account
+  (#816). The tools grant it `changeRootValidator` alone, and since #826 the
+  CLI signs only the takeover to the validator it signs through. The validator
+  behind a delay holds the rule in its own code.
+- **`AgentPolicy`** asks a venue's decoder for `venue()` and `spender()` again
+  at each registration and each reclaim, and a call a decoder judged is not
+  refused at the account or at the policy by a rule of its own (#817). Every
+  decoder of this repository holds its venue and its spender as immutables, so
+  a mandate over them is not open to it; a mandate that pins another's decoder
+  whose venue its code does not fix is.
+- **`PolicyInstall`** takes a shape judge named twice in one mandate where the
+  judge answers two lists that share no selector (#819). `SafeShapes` answers
+  one fixed list, and the tools write one entry for a judge.
+- **The decoders of 1inch, CoW Swap, the swap routers and Seaport** accept in
+  `judge` a pair with a token at the zero address, and the Gateway decoder a
+  route without a minter or a destination token (#820): only under a config
+  that lists one, which `checkConfig` refuses and the tools do not write.
+
 It is the divided policy (#251): a fixed policy whose install, and the
 functions `setGuardian` and `pause`, run in `PolicyInstall`, whose views run
 in `PolicyViews`, and whose registrations of x402 authorizations and of

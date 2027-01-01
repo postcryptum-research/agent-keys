@@ -818,7 +818,14 @@ seed-backed** — разумна, потому что роли разные:
 **Состояние сегодня [V]:** пункты 1–4 есть в коде. `P256RecoveryValidator`
 существует, отклоняет ERC-1271 и записан в
 `contracts/deployments/84532.json`; зашифрованный key-файл — это
-`keyfile.rs` (`key create --keyfile`). Процедура из пункта 3 — две команды:
+`keyfile.rs` (`key create --keyfile`). В исходном коде с 2027-01-01 (#816)
+сам валидатор, пока он не root, принимает один вызов, захват root на самого
+себя, байт в байт (`changeRootValidator(свой id, address(1), "", "")`):
+Kernel сделал бы root любой валидатор, названный в вызове, и до этого ключ
+recovery удерживали на своём валидаторе только grant и CLI
+(`test_recovery_takesOverToItselfAlone`); экземпляры в тестовых сетях
+получат это правило при следующем передеплое
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). Процедура из пункта 3 — две команды:
 `owner recover`, затем
 `owner set-root --as-recovery --retire <старый валидатор> …`, batch которой:
 `installValidations(новый ключ)` → `changeRootValidator` →

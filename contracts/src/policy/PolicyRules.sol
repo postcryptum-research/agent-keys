@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {Paid, Pending, PolicyStorage, TokenState, TotalState, VenuePin} from "./PolicyStorage.sol";
+import {Paid, Pending, PolicyStorage, TokenState, TotalState, VenueAt, VenuePin} from "./PolicyStorage.sol";
 
 // What the policy's validation and its install both apply (issue #251):
 // selectors, Permit2's address, and the rules below, compiled into both.
@@ -153,6 +153,16 @@ library PolicyRules {
     /// @return The `VenuePin`; a zero `codeHash` if the decoder is not a venue of the mandate.
     function venue(address account, bytes32 m, address decoder) internal view returns (VenuePin storage) {
         return PolicyStorage.store().venues[keccak256(abi.encode(m, decoder))][account];
+    }
+
+    /// @dev Where a venue of the mandate is: its own contract and its spender,
+    /// as install read them of the decoder (#817).
+    /// @param account The account.
+    /// @param m The mandate key.
+    /// @param decoder The decoder.
+    /// @return The `VenueAt`; zeros if the decoder is not a venue of the mandate.
+    function venueAt(address account, bytes32 m, address decoder) internal view returns (VenueAt storage) {
+        return PolicyStorage.store().venueAt[keccak256(abi.encode(m, decoder))][account];
     }
 
     /// @dev Whether the mandate limits ids of the contract.

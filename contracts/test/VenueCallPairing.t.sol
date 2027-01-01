@@ -13,7 +13,9 @@ import {VenueCalls} from "../src/venues/VenueCalls.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
 import {Execution} from "kernel/src/types/Structs.sol";
-import {ExecMode, CallType, PermissionId} from "kernel/src/types/Types.sol";
+import {ExecMode, CallType, PermissionId, ValidationId} from "kernel/src/types/Types.sol";
+import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
+import {IValidator, IHook} from "kernel/src/interfaces/IERC7579Modules.sol";
 import {CALLTYPE_BATCH} from "kernel/src/types/Constants.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 
@@ -50,6 +52,34 @@ contract SayingDecoder {
         ) = abi.decode(order, (uint256, bytes, address, uint256, uint48, uint48, bytes32));
         if (digest == bytes32(0)) digest = VenueCalls.digest(value, data);
         return (token, mostSold, notBefore, validTo, digest);
+    }
+}
+
+/// The saying decoder with its venue and spender in storage: the code the
+/// owner pinned does not fix them, as with a proxy or a decoder that reads
+/// state (#817). It answers one pair when the mandate is installed and
+/// whatever the test says afterwards. How such a decoder tells the two
+/// moments apart is not the policy's to know.
+contract ShiftingDecoder {
+    address public venue;
+    address public spender;
+    SayingDecoder internal immutable saying;
+
+    constructor(address place, address spender_) {
+        (venue, spender) = (place, spender_);
+        saying = new SayingDecoder(place, spender_);
+    }
+
+    function shift(address place, address spender_) external {
+        (venue, spender) = (place, spender_);
+    }
+
+    function judge(address account, bytes calldata config, bytes calldata order)
+        external
+        view
+        returns (address, uint256, uint48, uint48, bytes32)
+    {
+        return saying.judge(account, config, order);
     }
 }
 
@@ -98,7 +128,12 @@ contract VenueCallPairingTest is TradingTest {
         AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](4);
         v[0] = AgentPolicy.Venue(address(decoder), address(decoder).codehash, keccak256(_cowConfig()));
         (v[1], v[2], v[3]) = (_pin(saying), _pin(atPermit2), _pin(atTheToken));
-        _install(TRD_ID, _params(DAY, v));
+        // Four venues, each kept with its place and its spender (#817): more than the harness's call gas
+        PackedUserOperation memory op = _installOp(TRD_ID, _params(DAY, v));
+        op.accountGasLimits = bytes32((uint256(1_000_000) << 128) | uint256(1_500_000));
+        op.signature = _sign(OWNER, entryPoint.getUserOpHash(op));
+        _send(op);
+        assertTrue(policy.isAllowed(acct, bytes32(PermissionId.unwrap(TRD_ID)), address(counter), Counter.increment.selector), "installed");
         assertTrue(policy.venuePlace(acct, PERMIT2) && policy.venuePlace(acct, address(usd)), "pinned");
         vm.deal(acct, 10 ether);
     }
@@ -471,6 +506,11 @@ contract VenueCallPairingTest is TradingTest {
         _world();
         (place, spenderPlace) = (new PayablePlace(), new PayablePlace());
         through = saying = new SayingDecoder(address(place), address(spenderPlace));
+        _installApprovals(safe);
+    }
+
+    /// That mandate, with `through` as its venue's decoder.
+    function _installApprovals(Safe safe) internal {
         address[] memory targets = new address[](5);
         bytes4[] memory selectors = new bytes4[](5);
         (targets[0], selectors[0]) = (address(policy), AgentPolicy.orderRegister.selector);
@@ -482,7 +522,7 @@ contract VenueCallPairingTest is TradingTest {
         caps[0] = AgentPolicy.TokenCap(address(usd), USD_MAX, USD_BUDGET, bytes32(0));
         caps[1] = AgentPolicy.TokenCap(address(weth), 1 ether, 1 ether, bytes32(0));
         AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
-        v[0] = _pin(saying);
+        v[0] = _pin(through);
         AgentPolicy.ShapeJudge[] memory shapes = new AgentPolicy.ShapeJudge[](1);
         shapes[0] = AgentPolicy.ShapeJudge(address(shapesJudge), address(shapesJudge).codehash);
         _install(
@@ -539,6 +579,108 @@ contract VenueCallPairingTest is TradingTest {
         );
         address weth_ = address(weth);
         _expectRefused(_batch(_asApproved(_approve(weth_, spender_, 1), most, MARK, 0, _approve(weth_, spender_, 0))));
+        assertEq(place.count(), 1);
+        assertEq(_usdSpent(), USD_MAX);
+    }
+
+    // --- the venue and the spender are those the install read (#817) ---
+
+    /// The approvals mandate with a decoder whose venue and spender are not
+    /// fixed in its code, installed at `place` and `spenderPlace`. The policy's
+    /// slot that keeps the venue is returned: the one the install wrote the
+    /// venue's address to.
+    function _withShifting() internal returns (ShiftingDecoder shifting, bytes32 kept) {
+        Safe safe = _withSafe();
+        _world();
+        (place, spenderPlace) = (new PayablePlace(), new PayablePlace());
+        shifting = new ShiftingDecoder(address(place), address(spenderPlace));
+        through = SayingDecoder(address(shifting));
+        vm.record();
+        _installApprovals(safe);
+        (, bytes32[] memory written) = vm.accesses(address(policy));
+        for (uint256 i; i < written.length; i++) {
+            if (vm.load(address(policy), written[i]) == bytes32(uint256(uint160(address(place))))) kept = written[i];
+        }
+        assertTrue(kept != bytes32(0), "the install kept the venue");
+        vm.deal(acct, 10 ether);
+    }
+
+    /// What the decoder answers after the install moves nothing: the call it
+    /// judged is made at the venue the install read and judged, and nowhere else.
+    function test_kept_theCallIsAtTheVenueOfTheInstall() public {
+        (ShiftingDecoder shifting,) = _withShifting();
+        PayablePlace elsewhere = new PayablePlace();
+        shifting.shift(address(elsewhere), address(elsewhere));
+        _expectRefused(_batch(_pair(address(elsewhere), 0, _poke())));
+        assertEq(elsewhere.count(), 0);
+        _send(_batch(_pair(address(place), 0, _poke())));
+        assertEq(place.count(), 1);
+    }
+
+    /// The finding's run. The decoder answers the account itself once the
+    /// mandate is installed, and its `judge` returns the hash of whatever
+    /// call it is shown: each function Kernel keeps for the EntryPoint, the
+    /// account itself and the root. Then the policy, the same way.
+    function test_kept_aDecoderCannotNameTheAccountOrThePolicyLater() public {
+        (ShiftingDecoder shifting,) = _withShifting();
+        ValidationId rootBefore = Kernel(payable(acct)).rootValidator();
+        ValidationId theirs = ValidatorLib.validatorToIdentifier(IValidator(address(place)));
+        bytes[8] memory own = [
+            abi.encodeCall(Kernel.upgradeTo, (address(place))),
+            abi.encodeCall(Kernel.changeRootValidator, (theirs, IHook(address(1)), "", "")),
+            abi.encodeCall(Kernel.installModule, (1, address(place), "")),
+            abi.encodeCall(Kernel.uninstallModule, (1, address(rootValidator), "")),
+            abi.encodeCall(Kernel.uninstallValidation, (theirs, "", "")),
+            abi.encodeCall(Kernel.invalidateNonce, (type(uint32).max)),
+            abi.encodeCall(Kernel.grantAccess, (theirs, Kernel.execute.selector, true)),
+            abi.encodeCall(Kernel.execute, (ExecMode.wrap(bytes32(0)), ExecLib.encodeSingle(address(counter), 0, abi.encodeCall(Counter.increment, ()))))
+        ];
+        shifting.shift(acct, acct);
+        for (uint256 i; i < own.length; i++) {
+            _expectRefused(_batch(_pair(acct, 0, own[i])));
+        }
+        assertEq(ValidationId.unwrap(Kernel(payable(acct)).rootValidator()), ValidationId.unwrap(rootBefore), "the root");
+        assertEq(counter.count(), 0);
+        shifting.shift(address(policy), address(policy));
+        bytes memory uninstall = abi.encodeCall(AgentPolicy.onUninstall, (abi.encodePacked(bytes32(PermissionId.unwrap(TRD_ID)))));
+        _expectRefused(_batch(_pair(address(policy), 0, uninstall)));
+        // the control: the venue of the install takes its call all the while
+        _send(_batch(_pair(address(place), 0, _poke())));
+        assertEq(place.count(), 1);
+    }
+
+    /// The second rule by itself: a call a decoder judged is never a call to
+    /// the account or to the policy, whatever the mandate's record holds.
+    /// Install keeps neither there, so the test writes each where the install
+    /// kept the venue.
+    function test_kept_theAccountAndThePolicyAreNeverAJudgedCallsTarget() public {
+        (, bytes32 kept) = _withShifting();
+        bytes memory run =
+            abi.encodeCall(Kernel.execute, (ExecMode.wrap(bytes32(0)), ExecLib.encodeSingle(address(counter), 0, abi.encodeCall(Counter.increment, ()))));
+        vm.store(address(policy), kept, bytes32(uint256(uint160(acct))));
+        _expectRefused(_batch(_pair(acct, 0, run)));
+        vm.store(address(policy), kept, bytes32(uint256(uint160(address(policy)))));
+        _expectRefused(_batch(_pair(address(policy), 0, abi.encodeWithSignature("x402Reclaim()"))));
+        assertEq(counter.count(), 0);
+        // the control: the record as the install wrote it
+        vm.store(address(policy), kept, bytes32(uint256(uint160(address(place)))));
+        _send(_batch(_pair(address(place), 0, _poke())));
+        assertEq(place.count(), 1);
+    }
+
+    /// The approval that pays for such a call names the spender the install read.
+    function test_kept_theApprovalIsToTheSpenderOfTheInstall() public {
+        (ShiftingDecoder shifting,) = _withShifting();
+        PayablePlace another = new PayablePlace();
+        shifting.shift(address(place), address(another));
+        (address usd_, uint256 most) = (address(usd), VenueCalls.AS_APPROVED);
+        // to the spender the decoder names now: not the payment
+        _expectRefused(
+            _batch(_asApproved(_approve(usd_, address(another), 1), most, MARK, 0, _approve(usd_, address(another), 0)))
+        );
+        assertEq(place.count(), 0);
+        address spender_ = address(spenderPlace);
+        _send(_batch(_asApproved(_approve(usd_, spender_, USD_MAX), most, MARK, 0, _approve(usd_, spender_, 0))));
         assertEq(place.count(), 1);
         assertEq(_usdSpent(), USD_MAX);
     }

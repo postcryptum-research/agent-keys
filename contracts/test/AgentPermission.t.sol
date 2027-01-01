@@ -347,6 +347,36 @@ contract ListJudge is IShapeJudge {
     }
 }
 
+/// A judge whose `shapes()` is not fixed: the first time it is asked in a
+/// transaction it names the Safe's transaction and its batch, and after that
+/// one selector of its own (#819). It tells the two apart by what a first
+/// read of its own storage costs, which is neither a clock nor another
+/// contract's state.
+contract TwoListJudge is IShapeJudge {
+    bytes4 internal constant SECOND = 0x51000001;
+    uint256 internal word = 1;
+
+    function shapes() external view returns (bytes4[] memory selectors, uint8[] memory roles) {
+        uint256 before = gasleft();
+        uint256 read = word;
+        // a first read of a slot in a transaction costs 2,100 gas, a later one 100 (EIP-2929)
+        if (before - gasleft() > 1000 && read == 1) {
+            selectors = new bytes4[](2);
+            roles = new uint8[](2);
+            (selectors[0], roles[0]) = (Safe.execTransaction.selector, SHAPE_WALLET);
+            (selectors[1], roles[1]) = (MultiSendCallOnly.multiSend.selector, SHAPE_BATCH);
+        } else {
+            selectors = new bytes4[](1);
+            roles = new uint8[](1);
+            (selectors[0], roles[0]) = (SECOND, SHAPE_BATCH);
+        }
+    }
+
+    function read(bytes4, bytes calldata) external pure returns (bool, Inner[] memory calls) {
+        return (false, calls);
+    }
+}
+
 /// SafeShapes, until it is told to stop answering `shapes()`: a judge that
 /// would keep itself from being paused if `pause` asked it which selectors
 /// it reads.
@@ -1206,6 +1236,26 @@ contract AgentPermissionTest is Test {
             eight[i] = bytes4(uint32(0x51000000 + i));
         }
         this.installShapedFor(safe, _pin(address(new ListJudge(eight))));
+        assertTrue(policy.isAllowed(acct, bytes32(PermissionId.unwrap(SHAPED_ID)), address(safe), Safe.execTransaction.selector));
+    }
+
+    /// #819: a judge named twice in one mandate is refused whatever it answers
+    /// the second time. This one answers two lists with no selector in
+    /// common, so the rule that gives each selector one judge does not catch
+    /// it: both lists would be pinned, the record `pause` goes by would keep
+    /// the second alone, and a pause would leave the first list working.
+    function test_shapes_aJudgeNamedTwiceIsRefusedWhateverItAnswers() public {
+        Safe safe = _withSafe();
+        TwoListJudge two = new TwoListJudge();
+        // its constructor wrote the slot in this transaction: as in a transaction of its own, it has not been read
+        vm.cool(address(two));
+        AgentPolicy.ShapeJudge[] memory shapes = new AgentPolicy.ShapeJudge[](2);
+        shapes[0] = AgentPolicy.ShapeJudge(address(two), address(two).codehash);
+        shapes[1] = shapes[0];
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installShapedFor(safe, shapes);
+        // the control: named once, it installs, with the list it answers first
+        this.installShapedFor(safe, _pin(address(two)));
         assertTrue(policy.isAllowed(acct, bytes32(PermissionId.unwrap(SHAPED_ID)), address(safe), Safe.execTransaction.selector));
     }
 
@@ -3210,6 +3260,82 @@ contract AgentPermissionTest is Test {
         op.signature = _sign(priv, entryPoint.getUserOpHash(op));
     }
 
+    /// The one call the recovery key signs before it is root: root to its own
+    /// validator, which is installed, so with nothing to install.
+    function _takeoverTo(ValidationId vId) internal pure returns (bytes memory) {
+        return abi.encodeCall(Kernel.changeRootValidator, (vId, IHook(address(1)), "", ""));
+    }
+
+    /// A second instance of the recovery validator on the account, with
+    /// another key and without the grant of `changeRootValidator`: what an
+    /// account has after a redeploy, an earlier validator beside the current.
+    function _withEarlierRecovery(uint256 key) internal returns (ValidationId vId) {
+        address earlier = deployed("P256RecoveryValidator");
+        vId = ValidatorLib.validatorToIdentifier(IValidator(earlier));
+        (uint256 x, uint256 y) = vm.publicKeyP256(key);
+        ValidationId[] memory vIds = new ValidationId[](1);
+        vIds[0] = vId;
+        ValidationManager.ValidationConfig[] memory cfgs = new ValidationManager.ValidationConfig[](1);
+        cfgs[0] = ValidationManager.ValidationConfig({nonce: Kernel(payable(acct)).currentNonce(), hook: IHook(address(1))});
+        bytes[] memory vData = new bytes[](1);
+        vData[0] = abi.encode(bytes32(x), bytes32(y));
+        _send(_rootOp(_singleCall(acct, 0, abi.encodeCall(Kernel.installValidations, (vIds, cfgs, vData, new bytes[](1))))));
+        assertTrue(P256Validator(earlier).isInitialized(acct), "the earlier validator holds a key");
+    }
+
+    /// #816: Kernel asks a validator that is not the root only for the grant
+    /// of the selector called, and `changeRootValidator` makes its argument
+    /// the root without comparing it with the validator that signed. So the
+    /// recovery key's signature on a takeover that names another validator
+    /// would make that one the root, a validator that holds no grant among
+    /// them. The validator signs the takeover to itself alone, byte for byte.
+    function test_recovery_takesOverToItselfAlone() public {
+        (P256Validator recovery, ValidationId rVId) = _withRecovery();
+        ValidationId ownerVId = ValidatorLib.validatorToIdentifier(IValidator(address(rootValidator)));
+        ValidationId earlier = _withEarlierRecovery(NEW_OWNER);
+        assertFalse(Kernel(payable(acct)).isAllowedSelector(earlier, Kernel.changeRootValidator.selector), "no grant");
+        (uint256 x, uint256 y) = vm.publicKeyP256(NEW_OWNER);
+        bytes memory exact = _takeoverTo(rVId);
+
+        bytes[7] memory refused = [
+            // another validator of the account, which could not take over itself: the finding's run
+            _takeoverTo(earlier),
+            // the owner's validator, and no validator at all
+            _takeoverTo(ownerVId),
+            abi.encodeCall(Kernel.changeRootValidator, (rVId, IHook(address(0)), "", "")),
+            // something to install with it, which Kernel would ignore here and a reader would not
+            abi.encodeCall(Kernel.changeRootValidator, (rVId, IHook(address(1)), abi.encode(bytes32(x), bytes32(y)), "")),
+            abi.encodeCall(Kernel.changeRootValidator, (rVId, IHook(address(1)), "", hex"00")),
+            // the call itself with a byte, and with a word, after it
+            abi.encodePacked(exact, bytes1(0)),
+            abi.encodePacked(exact, bytes32(0))
+        ];
+        for (uint256 i; i < refused.length; i++) {
+            _expectRefused(_recoveryOp(recovery, refused[i]));
+            assertEq(ValidationId.unwrap(Kernel(payable(acct)).rootValidator()), ValidationId.unwrap(ownerVId), "the root has not moved");
+        }
+
+        // the takeover itself
+        _send(_recoveryOp(recovery, exact));
+        assertEq(ValidationId.unwrap(Kernel(payable(acct)).rootValidator()), ValidationId.unwrap(rVId));
+    }
+
+    /// #816: "and nothing else" is the validator's own rule, not only the
+    /// grant's. An owner who grants the recovery validator `execute` too has
+    /// given its key nothing before it is root.
+    function test_recovery_aWiderGrantOpensNothing() public {
+        (P256Validator recovery, ValidationId rVId) = _withRecovery();
+        _send(_rootOp(_singleCall(acct, 0, abi.encodeCall(Kernel.grantAccess, (rVId, Kernel.execute.selector, true)))));
+        assertTrue(Kernel(payable(acct)).isAllowedSelector(rVId, Kernel.execute.selector), "granted");
+        bytes memory inc = _singleCall(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector));
+        _expectRefused(_recoveryOp(recovery, inc));
+        assertEq(counter.count(), 0);
+        // as root the key signs for the account
+        _send(_recoveryOp(recovery, _takeoverTo(rVId)));
+        _send(_rootOpWith(RECOVERY, inc));
+        assertEq(counter.count(), 1);
+    }
+
     function test_recovery_canOnlyTakeOverRoot() public {
         (P256Validator recovery,) = _withRecovery();
         // anything but changeRootValidator is refused for the recovery key
@@ -3237,7 +3363,7 @@ contract AgentPermissionTest is Test {
         ValidationId ownerVId = ValidatorLib.validatorToIdentifier(IValidator(address(rootValidator)));
 
         // the owner key is lost: the recovery key makes itself root ...
-        _send(_recoveryOp(recovery, abi.encodeCall(Kernel.changeRootValidator, (rVId, IHook(address(0)), "", ""))));
+        _send(_recoveryOp(recovery, _takeoverTo(rVId)));
         assertEq(ValidationId.unwrap(Kernel(payable(acct)).rootValidator()), ValidationId.unwrap(rVId));
 
         // ... the old owner key no longer controls the account ...

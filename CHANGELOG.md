@@ -213,6 +213,34 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   a current one: the key, its delay, and "STARTED" with the time from which the account
   can be taken over. For such a start `health` and `owner status` name the command
   that ends it, `owner remove-recovery --earlier <address>`.
+- `P256RecoveryValidator`: until it is the account's root it accepts one call, the
+  takeover to itself, byte for byte: `changeRootValidator(this validator, address(1),
+  "", "")`, the form the CLI sends (#816, High, the contract's part). Kernel asks a
+  validator that is not the root only whether the call's selector was granted to it, and
+  `changeRootValidator` makes its argument the root without comparing it with the
+  validator that signed. The recovery key's signature on a takeover that named another
+  validator of the account made that one the root, and the rule that stopped it was the
+  CLI's alone. As root the validator signs as before. `TimelockedP256RecoveryValidator`
+  held this rule already.
+- `AgentPolicy`: a mandate keeps a venue's own contract and its spender as install read
+  and judged them, and a registration, the call after it and a reclaim go by what it
+  kept (#817, Medium, from the same reading). They asked the decoder again each time. A
+  decoder with the pinned code whose `venue()` is not fixed in that code, a proxy or one
+  that reads state, could answer a harmless address at install and the account itself
+  in validation: the call it then judged was the account's call to itself, Kernel's
+  `changeRootValidator` or `upgradeTo`. A call a decoder judged is also refused outright
+  at the account and at the policy. Every decoder of this repository holds its venue as
+  an immutable, so no mandate over them was open to it.
+- `AgentPolicy`: a shape judge named twice in one mandate is refused (#819, Low). A
+  judge whose `shapes()` answered two lists with no selector in common was pinned for
+  both, and a pause of it stopped the second list alone.
+- The decoders of 1inch, CoW Swap, SwapRouter02 and Seaport: `judge` refuses a pair
+  with a token at the zero address, which `checkConfig` refused and `judge` did not
+  (#820, Low). A router may count a call to an address without code as a transfer made.
+  The Gateway decoder's `judge` matches no route without a minter or a destination
+  token.
+- These four change contract code: the instances on the test networks carry them with
+  their next redeploy, and `docs/DEPLOYMENTS.md` says what they lack until then.
 
 ### Changed
 
