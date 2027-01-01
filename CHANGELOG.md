@@ -153,6 +153,19 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   times and reading nothing (#785). It could sign nothing and learn nothing the
   session does not serve. The answers are written apart from the session, and at most
   200 at a time.
+- The phone's review named a venue's superseded decoder by the general name of its
+  kind (#822, Low, from a second reading of the tree before the tag). On BNB Smart Chain
+  testnet, where the swap decoder is PancakeSwap's, the one before it read "Uniswap swap
+  decoder v1 (superseded)" under the mark "verified in this build", and a rotation off
+  a mandate that named it showed a Uniswap venue removed and a PancakeSwap one added.
+  A superseded decoder is named after its venue, as the current one is. Core 0.4.5,
+  apps 0.4.29.
+- A development build of the phone's core (`test-chains`) took every current contract
+  of Base Sepolia's deployments file as known on the local test chain, and the CLI's
+  tests install only part of them there (#823, Info, from the same reading). The
+  module of the payment channels was trusted, and the venues' decoders named, at
+  addresses that hold no code on that chain. The local chain's facts are the contracts
+  of the tests' fixture and no other. No regular build knows that chain.
 - `permission rotate --add-payee` writes the config in one piece, and not over an
   edit saved while the owner signed (#785). A mandate for jobs or channels that could
   never pay one is refused where it would be installed, and a rotation of one asks for

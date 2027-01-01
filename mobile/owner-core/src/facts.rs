@@ -692,6 +692,8 @@ fn decoder_name(kind: VenueKind, venue: &str) -> String {
 /// current contracts of the file whose code the CLI's harness installs
 /// there, as `for_chain` has them.
 pub fn recorded_as(chain_id: u64, address: Address) -> Option<String> {
+    #[cfg(feature = "test-chains")]
+    let local;
     let (file, own_chain) = match chain_id {
         84532 => (BASE_SEPOLIA, true),
         11155111 => (SEPOLIA, true),
@@ -699,7 +701,10 @@ pub fn recorded_as(chain_id: u64, address: Address) -> Option<String> {
         97 => (BSC_TESTNET, true),
         421614 => (ARBITRUM_SEPOLIA, true),
         #[cfg(feature = "test-chains")]
-        31337 => (BASE_SEPOLIA, false),
+        31337 => {
+            local = local_deployments();
+            (local.as_str(), false)
+        }
         _ => return None,
     };
     let map = serde_json::from_str::<BTreeMap<String, serde_json::Value>>(file).ok()?;
@@ -739,12 +744,42 @@ const SHAPE_JUDGES: &[(u64, Address, B256, &str)] = &[
 const SAFE_SHAPES: Address = address!("CAa4Cfcf96fF2069d4A158C5df625963854dBD14");
 const SAFE_SHAPES_CODE_HASH: B256 = b256!("207ed8b8691dcbe2de023cf786e4a1bf28d2e59f863e13e5eef7dd38e8af5133");
 
+/// Development builds: what the CLI's harness installs on the local test
+/// chain, its fixture, which `scripts/test-fixtures.py` holds to the build.
+#[cfg(feature = "test-chains")]
+const CHAIN_CODE: &str = include_str!("../../../signer/crates/agent-signer/tests/fixtures/chain-code.json");
+
+/// Development builds: the deployments file the local test chain's facts are
+/// read from. It is Base Sepolia's, cut to the keys whose address holds code
+/// in the fixture: the harness installs this build's contracts at the
+/// addresses they have on Base Sepolia, and not every contract of that
+/// file. One that it does not install is at no address of the local chain,
+/// and the build verifies nothing there (#823): the module that answers for
+/// vouchers and the venues' decoders, which the tests that need them deploy
+/// afresh at addresses of their own.
+#[cfg(feature = "test-chains")]
+fn local_deployments() -> String {
+    let fixture = serde_json::from_str::<serde_json::Value>(CHAIN_CODE).unwrap_or_default();
+    let installed: Vec<Address> = fixture["contracts"]
+        .as_object()
+        .into_iter()
+        .flat_map(|contracts| contracts.values())
+        .filter(|contract| contract["code"].as_str().is_some_and(|code| code.len() > 2))
+        .filter_map(|contract| contract["address"].as_str()?.parse().ok())
+        .collect();
+    let file = serde_json::from_str::<BTreeMap<String, serde_json::Value>>(BASE_SEPOLIA).unwrap_or_default();
+    let there: BTreeMap<String, serde_json::Value> = file
+        .into_iter()
+        .filter(|(_, value)| value.as_str().and_then(|s| s.parse::<Address>().ok()).is_some_and(|at| installed.contains(&at)))
+        .collect();
+    serde_json::to_string(&there).unwrap_or_default()
+}
+
 /// Development builds: the local test chain's Safe judge, at the address and
-/// with the code of the CLI's fixtures, which `scripts/test-fixtures.py`
-/// holds to the build, so that its code hash follows every change of it.
+/// with the code of the CLI's fixtures, so that its code hash follows every
+/// change of it.
 #[cfg(feature = "test-chains")]
 fn local_safe_shapes(f: &mut Facts) {
-    const CHAIN_CODE: &str = include_str!("../../../signer/crates/agent-signer/tests/fixtures/chain-code.json");
     let Ok(fixture) = serde_json::from_str::<serde_json::Value>(CHAIN_CODE) else { return };
     let judge = &fixture["contracts"]["safeShapes"];
     let address = judge["address"].as_str().and_then(|a| a.parse::<Address>().ok());
@@ -767,14 +802,15 @@ pub fn for_chain(chain_id: u64) -> Facts {
         5042002 => of_file(ARC_TESTNET, chain_id),
         97 => of_file(BSC_TESTNET, chain_id),
         421614 => of_file(ARBITRUM_SEPOLIA, chain_id),
-        // Development builds only. The CLI's anvil harness installs Base
-        // Sepolia's runtime code at the same addresses
-        // (agent-signer/tests/fixtures/chain-code.json), so the current
-        // contracts are the same facts there; its paymaster and its tokens
-        // are deployed afresh by each test and are not.
+        // Development builds only. The CLI's anvil harness installs this
+        // build's runtime code at the addresses of Base Sepolia's file
+        // (agent-signer/tests/fixtures/chain-code.json), so the contracts
+        // it installs are the same facts there; the file's other contracts,
+        // its paymaster and its tokens are deployed afresh by the tests
+        // that need them and are not (`local_deployments`).
         #[cfg(feature = "test-chains")]
         31337 => {
-            let mut f = from_deployments(BASE_SEPOLIA, chain_id, false);
+            let mut f = from_deployments(&local_deployments(), chain_id, false);
             local_safe_shapes(&mut f);
             f
         }
@@ -962,6 +998,17 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
             // the decoder by its venue, the venue's own contract, then who takes the tokens: one
             // address at 1inch, whose router is both
             f.names.insert(*decoder, decoder_name(*kind, name));
+            // The decoders it replaced on this chain were this venue's too, and are named after
+            // it (#822): where the swap decoder is PancakeSwap's, the one before it was not Uniswap's
+            for (earlier, value) in &map {
+                let (Some((base, _, Some(version))), Some(at)) = (contract_key(earlier), value.as_str().and_then(|s| s.parse::<Address>().ok()))
+                else {
+                    continue;
+                };
+                if base == *key {
+                    f.names.insert(at, superseded_name(&decoder_name(*kind, name), version));
+                }
+            }
             f.names.insert(*place, place_name(*kind, name));
             f.names.insert(*spender, spender_name.to_string());
             f.venues.insert(
@@ -1047,17 +1094,34 @@ const CONTRACTS: &[(&str, &str, bool)] = &[
     ("entryPoint", "EntryPoint v0.7", false),
 ];
 
-/// The display name for a key of a deployments file, and whether it is a
-/// superseded version: `agentPolicyV5` → `AgentPolicy v5 (superseded)`.
-/// `None` for a key the review does not name.
-fn contract_name(key: &str) -> Option<(String, bool)> {
+/// The entry of `CONTRACTS` a key of a deployments file belongs to: its base
+/// key, its display name, and the version where the key is a superseded
+/// instance's (`agentPolicyV5`: `5`). `None` for a key the review does not
+/// name.
+fn contract_key(key: &str) -> Option<(&'static str, &'static str, Option<&str>)> {
     CONTRACTS.iter().find_map(|(base, name, versioned)| {
         if key == *base {
-            return Some((name.to_string(), false));
+            return Some((*base, *name, None));
         }
         let version = key.strip_prefix(base)?.strip_prefix('V')?;
-        (*versioned && !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| (format!("{name} v{version} (superseded)"), true))
+        (*versioned && !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit())).then_some((*base, *name, Some(version)))
+    })
+}
+
+/// The name of a superseded instance: `AgentPolicy v5 (superseded)`.
+fn superseded_name(name: &str, version: &str) -> String {
+    format!("{name} v{version} (superseded)")
+}
+
+/// The display name for a key of a deployments file, and whether it is a
+/// superseded version: `agentPolicyV5` → `AgentPolicy v5 (superseded)`.
+/// `None` for a key the review does not name. A venue's decoder is named
+/// after its venue where the facts of a chain are built (`from_deployments`),
+/// its superseded versions with it.
+fn contract_name(key: &str) -> Option<(String, bool)> {
+    contract_key(key).map(|(_, name, version)| match version {
+        Some(version) => (superseded_name(name, version), true),
+        None => (name.to_string(), false),
     })
 }
 
