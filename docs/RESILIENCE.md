@@ -930,7 +930,8 @@ list as written at the time of the study:
 - `owner remove-recovery --earlier <address>` (2026-11-25): after a redeploy
   the key comes off the earlier recovery validator, once `owner
   add-recovery` has put it on the current one. Until then the earlier
-  validator can still take root.
+  validator can still take root, and `owner recover` runs from it where no
+  current one holds a key of the account (2026-12-31, #812).
 - `owner recover --new-owner <spec>`:
   - step 1: recovery-op `changeRootValidator(recoveryVId)`; with a timelock —
     first `recover initiate`, then `recover execute` after `D`;

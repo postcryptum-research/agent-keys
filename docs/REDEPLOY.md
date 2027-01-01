@@ -276,8 +276,8 @@ rule 5).
   `--to-phone <label>` for a phone's key or `--not-a-phone --new-key '<the
   owner key as the config names it>'` (`AGENT_CONFIG.md`), signed with the
   current owner key. `owner status` afterwards shows the new validator.
-- **Each test account's recovery key**, where one is installed. The CLI's
-  recovery commands use the current `P256RecoveryValidator` and
+- **Each test account's recovery key**, where one is installed. The owner's
+  commands on a recovery key use the current `P256RecoveryValidator` and
   `TimelockedP256RecoveryValidator` only [V `recovery_installed` in
   `agent-signer/src/recovery.rs`]: `owner add-recovery` installs the config's
   recovery key on the one its `recoveryDelay` asks for. The superseded recovery
@@ -286,6 +286,19 @@ rule 5).
   after `add-recovery` has installed the key on the current one [V
   `RemoveRecovery` in `agent-signer/src/main.rs`; the test
   `the_recovery_key_moves_to_a_redeployed_validator`; the run below].
+  Until the key is moved, a recovery runs from the earlier validator: where
+  no current one holds a key of the account, `owner recover`, with and
+  without `--start`, uses an earlier one that the deployments file names
+  and says so, and `health` and `owner status` name it [V `recovery_in_use`
+  in `agent-signer/src/recovery.rs`; the test
+  `a_recovery_runs_from_an_earlier_validator_after_a_redeploy`; #812]. Where
+  more than one earlier validator holds a key of the account, the command
+  guesses none: it lists them, the newest first, each with its key's
+  fingerprint and its delay, and takes `--validator <address>` [V the test
+  `two_earlier_recovery_validators_with_a_key_are_listed_and_one_is_named`].
+  The deployments file has to keep the earlier validator under its versioned
+  name (`p256RecoveryValidatorV<n>`, `timelockedP256RecoveryValidatorV<n>`):
+  one that the file does not name is not looked at.
 - **Each permission**: `permission rotate --agent <config> --old-id <its id>`
   moves it onto the new `P256Signer` and `AgentPolicy`, with the config's
   allow-list already on the new instances; `--old-config` when the config no
@@ -1469,11 +1482,14 @@ named next read with Kernel's `permissionConfig` at 16:26 UTC].
   those of the phone's four accounts are on
   `TimelockedP256RecoveryValidator`
   `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860`; the other four accounts hold
-  none. The CLI's recovery commands look for a recovery key on the current
-  recovery validators only
-  (["After: the owner's steps"](#after-the-owners-steps)), so with the
-  current deployments file the CLI finds none for these five accounts [I
-  from `recovery_in_use` in `agent-signer/src/recovery.rs`; not tried].
+  none. The CLI of that day looked for a recovery key on the current
+  recovery validators only, so with the current deployments file its
+  `owner recover` found none for these five accounts [V for
+  `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` on a local fork of Base
+  Sepolia, with a stand-in recovery key, on 2026-12-31; the CLI built from
+  commit `0eb3456ff45e152adb70eef794950c2eb41eacae`]. Since #812 a recovery
+  runs from an earlier validator that still holds the key
+  (["After: the owner's steps"](#after-the-owners-steps)).
   Their owner moved the five keys later that day
   ([below](#moving-the-recovery-keys-to-the-validators-of-2026-12-31)).
 - **One mandate on the instance of 2026-12-24:** `0x62736335` on BNB Smart

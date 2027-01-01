@@ -896,6 +896,8 @@ pub struct Session {
     /// than stated, the figure and the fee it was proposed from.
     gas: Option<kernel::Gas>,
     gas_proposed: Option<(u64, u128)>,
+    /// The recovery validator `owner recover --validator` names (#812).
+    pub recovery_validator: Option<Address>,
     /// The config's file, as the owner's commands a refusal prints name it
     /// (`--agent`).
     pub config_file: PathBuf,
@@ -1585,6 +1587,7 @@ impl Session {
             shapes,
             gas,
             gas_proposed,
+            recovery_validator: None,
             config_file: file.to_path_buf(),
         };
         // #316, the notice at every command: the modules the config names were said when the file
@@ -2516,6 +2519,7 @@ impl Session {
         // no key installed is said here, for every kind of key: without this a removed
         // recovery key shows as a revert at estimation
         let validator = self.recovery_in_use().await?;
+        self.say_recovery_from_earlier(validator);
         // with a delay: only while a start on record is due
         self.recovery_is_due(validator).await?;
         let call = kernel::change_root_calldata(validator, None);
@@ -3580,7 +3584,8 @@ impl Session {
         let validator = self.recovery_in_use().await?;
         let on_chain = IP256ValidatorView::new(validator, self.provider.clone()).publicKeys(self.account).call().await?;
         if on_chain.x.is_zero() {
-            bail!("no recovery key is installed on this account ({validator}): `owner add-recovery` first");
+            // no advice that needs the owner key: this is the recovery key's own path (#812)
+            bail!("the recovery validator {validator} gives no key for this account");
         }
         if on_chain.x.0 != ours.x || on_chain.y.0 != ours.y {
             let on_chain = hw_signer::PublicKey { x: on_chain.x.0, y: on_chain.y.0 };
@@ -3628,6 +3633,13 @@ impl Session {
         if recovery.is_empty() {
             println!("recovery:       (no p256RecoveryValidator in deployments)");
         }
+        // an earlier one that still holds a key of the account: a recovery runs from it while no current one does (#812)
+        let earlier = self.earlier_recovery_validators();
+        for &v in &earlier {
+            if self.is_installed(v).await? {
+                recovery.push(v);
+            }
+        }
         for v in recovery {
             let vid = kernel::validator_id(v);
             let installed = self.is_installed(v).await?;
@@ -3639,6 +3651,12 @@ impl Session {
             println!(
                 "recovery:       {v} (installed = {installed}, may take root = {may_take_root}, is root now = {is_root})"
             );
+            if earlier.contains(&v) {
+                println!(
+                    "                an earlier recovery validator: `owner add-recovery` puts the key on the current one, and \
+                     `owner remove-recovery --earlier {v}` takes it off this one"
+                );
+            }
             // what the three mean (#405)
             println!(
                 "                installed: the module is on the account. may take root: the account allows it the one call that\n                makes it the root, which is how the recovery key replaces a lost owner key. is root now: it has made that call"
@@ -6005,6 +6023,15 @@ mod forbidden_target_tests {
         let mut d = deployments();
         d.other.insert("p256ValidatorV3".into(), serde_json::json!("not an address"));
         assert!(d.check_superseded().unwrap_err().to_string().contains("p256ValidatorV3 is not an address"));
+        // the newest first is by the number, not by the text: V10, then V3, then the file's V2 (#812)
+        let mut d = deployments();
+        d.other.insert("p256RecoveryValidatorV10".into(), serde_json::json!("0x100000000000000000000000000000000000001a"));
+        d.other.insert("p256RecoveryValidatorV3".into(), serde_json::json!("0x100000000000000000000000000000000000002a"));
+        assert_eq!(
+            d.superseded_newest_first("p256RecoveryValidator"),
+            vec![at("0x100000000000000000000000000000000000001a"), at("0x100000000000000000000000000000000000002a"), at("0x100000000000000000000000000000000000000a")]
+        );
+        assert!(d.superseded_newest_first("solc").is_empty());
     }
 
     #[test]
