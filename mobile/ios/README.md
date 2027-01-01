@@ -568,6 +568,26 @@ everything the build before it knew.
 
 No run of this build is recorded here yet.
 
+## A replaced decoder keeps its venue's name (version 0.4.29, core 0.4.5)
+
+The review names a decoder that a later one replaced after its venue
+([#822](https://github.com/postcryptum-research/agent-keys/issues/822)). On
+BNB Smart Chain testnet the swap decoder is PancakeSwap's, and so was the
+one before it, `0x1aa0562c7552e3B8b944f52C7F7ECa902C31416F`: it reads
+"PancakeSwap swap decoder v1 (superseded)". The build before this one
+called it "Uniswap swap decoder v1 (superseded)", and a rotation off a
+mandate that named it then showed a Uniswap venue removed and a PancakeSwap
+one added. On the other four networks every name is as it was. The build
+knows the modules of the build before it and nothing else changes.
+
+A build with `test-chains`, the one for the CLI's local test chain, knows
+there only the contracts that the CLI's tests install
+([#823](https://github.com/postcryptum-research/agent-keys/issues/823)). It
+took the rest of Base Sepolia's list as known at addresses that hold no
+code on the local chain, the module of the payment channels among them.
+
+No run of this build is recorded here yet.
+
 ## A chain whose gas token is not ether (version 0.4.7)
 
 The core this app is built on knows Arc testnet (chain 5042002), where the
