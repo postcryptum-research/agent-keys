@@ -5,12 +5,21 @@ agent-keys runs on test networks only and has had no external audit
 are deployed, chain by chain, with every earlier instance that is still
 recorded. How a redeploy is done and recorded: [`docs/REDEPLOY.md`](REDEPLOY.md).
 
-**An account set up before 2026-12-31 still uses instances this page lists
+**An account set up before 2027-01-01 still uses instances this page lists
 as earlier ones, unless its owner has moved it since.** A permission keeps
 its policy and signer, and an account its root validator and its recovery
 validator, until the owner moves them (`REDEPLOY.md`, "After: the owner's
 steps"). Until then the phone names those instances as superseded and reads
 no mandate on them, and a config written before that date names them too.
+An account set up or moved between 2026-12-31 and 2027-01-01, and not moved
+since, has its mandates on the `AgentPolicy` of 2026-12-31,
+`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`, and a recovery key that takes
+over at once on the `P256RecoveryValidator` of that day,
+`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`; what the two do not hold is
+[below](#the-instances-of-2026-12-31-that-it-replaced). Its root's
+`P256Validator`, its `P256Signer` and a recovery validator behind a delay are
+the current ones. A rotation off that policy to the current one carries the
+spent amounts and what each total was charged.
 An account set up or moved between 2026-12-24 and 2026-12-31, and not moved
 since, is on the instances of that day:
 its keys on `P256Validator` `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e`,
@@ -109,31 +118,119 @@ paymaster and hold its bill to the mandate's USDC limits
 [V each account's root, and `usedIds(account)` on every policy instance
 the chain's deployments file names, read on 2026-12-26 at 13:32 UTC].
 **On 2026-12-31 their owner moved the mandates of those nine accounts to the
-current `P256Signer` and `AgentPolicy`,** in fifteen operations, seven of
+current `P256Signer` and the `AgentPolicy` of that day,** in fifteen operations, seven of
 them signed on the phone
 ([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-instances-of-2026-12-31)).
 Each root stays on the `P256Validator` of 2026-12-24. The five recovery
-keys those accounts hold went to the current recovery validators the same
+keys those accounts hold went to the recovery validators of that day the same
 day, in ten more operations, eight of them signed on the phone
 ([`REDEPLOY.md`](REDEPLOY.md#moving-the-recovery-keys-to-the-validators-of-2026-12-31))
-[V each key on the current validator of its kind and none on an earlier
+[V each key on that day's validator of its kind and none on an earlier
 one, read on 2026-12-31 at 20:19 UTC]. The
 instance of 2026-12-24 holds one mandate of those accounts since, the wrap
 mandate `0x62736335` on BNB Smart Chain testnet, which ends on 2027-01-31,
 and the instance of 2026-12-18 still the three first mandates
 [V each account's root, and `usedIds(account)` on every policy instance its
 chain's deployments file names, read on 2026-12-31 at 16:21 UTC].
+**The redeploy of 2027-01-01 replaced that policy and the recovery validator
+without a delay, and the validator of vouchers that answers for that policy.**
+The mandates, the one recovery key and the one installed validator of vouchers
+stay on them until their owner moves them
+([`REDEPLOY.md`](REDEPLOY.md#after-the-owners-steps)).
 
-**The current `AgentPolicy`** was deployed on 2026-12-31 on Base Sepolia, Sepolia,
-BNB Smart Chain testnet and Arbitrum Sepolia from commit
-`4f608cd8eeb52f84671d4c1648e93f3a981e44a5`, at
+**The current `AgentPolicy`** was deployed on 2027-01-01 on the five test networks
+from commit `3b9ce1a843149b4bc276110018a649c45d702728`, at
+`0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8` on each. The redeploy put at a new
+address each contract whose code that commit builds anew since the instances of
+2026-12-31, and left every other contract where it was; each transaction is in
+its chain's section. Each was sent by the gas wallet
+`0x52370eE170c0E2767B32687166791973a0dE7966` to the CREATE2 deployer and succeeded
+[V each transaction, its receipt and its block, read from the chain on 2027-01-01
+through a node the broadcast did not use: status 1, and the hash, the block, the
+gas used and the gas limit the broadcast recorded]. What the source had gained
+since the instances of 2026-12-31 is the contract fixes of a second reading of
+the tree before the tag of `v0.1.0-pre.6`
+([`audits/reading-2027-01-01`](../audits/reading-2027-01-01/README.md)):
+
+- **The recovery validator that takes over at once.** `P256RecoveryValidator`
+  at `0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0` accepts from the recovery
+  key, until it is the account's root, the takeover to itself and no other
+  call, whatever selector the owner granted to it (#816). The validator behind
+  a delay has held the rule in its own code since it was written, and stays.
+- **The policy and two of its parts.** `PolicyInstall` is at
+  `0xF85106135c2becaE384C19677927099beC784B7b` and `PolicyRecords` at
+  `0xB057b23cd583D79B44205454533c847FaF17fbD3`; `PolicyViews` stays at
+  `0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b`, its code the same. The policy
+  names each by address and code hash.
+  - Install keeps a venue's own contract and its spender as its decoder
+    answered them, and a registration, the call after it and a reclaim are
+    judged by what was kept. A call a decoder judged is also refused outright
+    when it is at the account or at the policy (#817).
+  - Install refuses a shape judge named twice in one mandate (#819).
+- **The decoders of signed orders, of swaps and of Gateway.** `judge` refuses a
+  pair with a token at the zero address, and the Gateway decoder's a route
+  without a minter or a destination token (#820). Each is in its chain's table.
+- **The validator of vouchers** has the source it had. `VoucherValidator` at
+  `0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6` is deployed again because the
+  policy's address is a constructor argument, and so part of its creation
+  code. An account that pays through channels under a mandate on the current
+  policy installs this instance in place of the earlier one (`owner
+  remove-vouchers`, then `owner add-vouchers`).
+- **Every other contract is the instance of 2026-12-31:** `P256Validator`,
+  `TimelockedP256RecoveryValidator`, `P256Signer`, `PolicyViews`, `SafeShapes`,
+  `SafeNonceAssert`, the paymaster, the demo counter, and the decoders of the
+  payment channels and of the job escrow. The deploy script found each at the
+  address its creation code gives and left it [V the broadcast sent no
+  transaction for them]. The decoders of rules (`CallRulesDecoder`), which
+  another script deploys, stay as they were deployed.
+
+**The instances lack nothing the source has at this record** [V
+`scripts/source-record.sh 3b9ce1a843149b4bc276110018a649c45d702728` on 2027-01-01, on the
+tree this record was written on: `contracts/src` and `foundry.toml` are as at
+that commit, so no contract's bytecode differs].
+
+It is the divided policy (#251): a fixed policy whose install, and the
+functions `setGuardian` and `pause`, run in `PolicyInstall`, whose views run
+in `PolicyViews`, and whose registrations of x402 authorizations and of
+orders run in `PolicyRecords`. It has a Safe transaction read by a shape judge the mandate pins
+(`SafeShapes`), a guardian per mandate who may pause one of its modules, a
+pause that voids a venue's orders registered before it (#259), and one
+budget where the native token is an ERC-20 too (#261)
+([`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-on-chain-in-parts)), and
+the totals over a mandate's life that the instance of 2026-12-17 brought
+(#470): the twenty-one-word install form, which sets a total beside the
+native budget, a token's or an id's, and the views `total`, `tokenTotal`,
+`idTotal`, `totalSpentBefore` and `tokenTotalSpentBefore`
+([`CONTRACTS.md`](CONTRACTS.md#agentpolicy)). It keeps the target rule of
+#495 (the third finding of the audit of #486), which came with the instance
+of 2026-12-18: a mandate may not name, on its allow-list or as a venue's place or
+spender, a validator the account has installed, nor a module's `onInstall`
+or `onUninstall` on any target, and an account that does not answer
+`validationConfig` gets no mandate (`UnreadValidators`).
+
+**It holds the rules of #514,** which the instance of 2026-12-22 was the
+first to hold and which close the ways left for an agent to choose who is
+paid:
+
+- **A token is paid to a list of addresses or to nobody.** The install
+  refuses a token without a payee list beside a `transfer` or
+  `transferFrom` of it, or with x402 in it, and so an ERC-6909 id without
+  one beside its contract's transfer; an id takes a payee list of its own.
+- **A ceiling on the price per gas,** in the twenty-two-word install form.
+- **The paymasters a mandate names,** in the twenty-three-word form: no
+  other may sponsor its operations, and what a token paymaster may bill is
+  charged to that token's cap, budget and total at the mandate's price.
+
+<a id="the-instances-of-2026-12-31-that-it-replaced"></a>
+**The instances of 2026-12-31 that it replaced** were deployed that day on Base
+Sepolia, Sepolia, BNB Smart Chain testnet and Arbitrum Sepolia from commit
+`4f608cd8eeb52f84671d4c1648e93f3a981e44a5`, the policy at
 `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3` on each. On Arc testnet the same code is at
 the same address since 2026-12-28, from
 [a trial](#a-trial-of-the-source-after-v010-pre5-2026-12-28) whose commit builds it
-the same. The redeploy put every contract of the deploy script at a new address,
-because all of them are compiled through solc's IR now
-([`ARCHITECTURE.md`](ARCHITECTURE.md)); each transaction is in its chain's
-section. Each was sent by the gas wallet
+the same. That redeploy put every contract of the deploy script at a new address,
+because all of them are compiled through solc's IR since
+([`ARCHITECTURE.md`](ARCHITECTURE.md)). Each transaction was sent by the gas wallet
 `0x52370eE170c0E2767B32687166791973a0dE7966` to the CREATE2 deployer and succeeded
 [V each transaction, its receipt and its block, read from the chain on 2026-12-31
 through a node the broadcast did not use: status 1, and the hash, the block, the
@@ -170,74 +267,42 @@ since the instances of 2026-12-24:
   rules (`CallRulesDecoder`), which another script deploys, stay as they were
   deployed.
 
-**The instances lacked nothing the source had at this record** [V
+**The instances lacked nothing the source had at that record** [V
 `scripts/source-record.sh 4f608cd8eeb52f84671d4c1648e93f3a981e44a5` on 2026-12-31, on the
-master this record was written on: no contract's bytecode differs].
+master that record was written on: no contract's bytecode differs].
 
-**Since 2027-01-01 the source holds four rules these instances lack** [V
-`scripts/source-record.sh 4f608cd8eeb52f84671d4c1648e93f3a981e44a5` on 2027-01-01, on the
-branch that added them: the bytecode of nine contracts differs, `AgentPolicy`,
-`PolicyInstall`, `PolicyRecords`, `P256RecoveryValidator` and the decoders of CoW
-Swap, 1inch, SwapRouter02, Seaport and Gateway; every other contract's is the
-same]. They are the contract fixes of a second reading of the tree before the
-tag of `v0.1.0-pre.6`, and the five networks carry them with their next
-redeploy. Until then, on every network:
+**What those instances do not hold, and the current ones do:**
 
-- **The recovery validator that takes over at once** (`p256RecoveryValidator`,
-  and the earlier instances an account may still hold a key on) accepts from the
-  recovery key, before it is the root, any call whose selector the owner
-  granted to it, and so a takeover that names another validator of the account
-  (#816). The tools grant it `changeRootValidator` alone, and since #826 the
-  CLI signs only the takeover to the validator it signs through. The validator
-  behind a delay holds the rule in its own code.
-- **`AgentPolicy`** asks a venue's decoder for `venue()` and `spender()` again
-  at each registration and each reclaim, and a call a decoder judged is not
-  refused at the account or at the policy by a rule of its own (#817). Every
-  decoder of this repository holds its venue and its spender as immutables, so
-  a mandate over them is not open to it; a mandate that pins another's decoder
-  whose venue its code does not fix is.
-- **`PolicyInstall`** takes a shape judge named twice in one mandate where the
-  judge answers two lists that share no selector (#819). `SafeShapes` answers
-  one fixed list, and the tools write one entry for a judge.
-- **The decoders of 1inch, CoW Swap, the swap routers and Seaport** accept in
-  `judge` a pair with a token at the zero address, and the Gateway decoder a
-  route without a minter or a destination token (#820): only under a config
-  that lists one, which `checkConfig` refuses and the tools do not write.
+- **The recovery validator that took over at once,**
+  `0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`, and the earlier instances an
+  account may still hold a key on, accept from the recovery key, before it is
+  the root, any call whose selector the owner granted to it, and so a takeover
+  that names another validator of the account (#816). The tools grant it
+  `changeRootValidator` alone, and since #826 the CLI signs only the takeover
+  to the validator it signs through.
+- **`AgentPolicy`** `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3` asks a venue's
+  decoder for `venue()` and `spender()` again at each registration and each
+  reclaim, and has no rule of its own that refuses a call a decoder judged at
+  the account or at the policy (#817). Every decoder of this repository holds
+  its venue and its spender as immutables, so a mandate over them is not open
+  to it; a mandate that pins another's decoder whose venue its code does not
+  fix is.
+- **`PolicyInstall`** `0x505E7d9Cd593995F97830be300E71F719d5397EB` takes a shape
+  judge named twice in one mandate: a judge that answers two lists with no
+  selector in common is pinned for both, and a pause of it stops the second
+  list alone (#819). `SafeShapes` answers one fixed list, and the tools write
+  one entry for a judge.
+- **The decoders of 1inch, CoW Swap, the swap routers and Seaport** of that day
+  accept in `judge` a pair with a token at the zero address, and the Gateway
+  decoder a route without a minter or a destination token (#820): only under a
+  config that lists one, which `checkConfig` refuses and the tools do not
+  write.
 
-It is the divided policy (#251): a fixed policy whose install, and the
-functions `setGuardian` and `pause`, run in `PolicyInstall`, whose views run
-in `PolicyViews`, and whose registrations of x402 authorizations and of
-orders run in `PolicyRecords`. It has a Safe transaction read by a shape judge the mandate pins
-(`SafeShapes`), a guardian per mandate who may pause one of its modules, a
-pause that voids a venue's orders registered before it (#259), and one
-budget where the native token is an ERC-20 too (#261)
-([`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-on-chain-in-parts)), and
-the totals over a mandate's life that the instance of 2026-12-17 brought
-(#470): the twenty-one-word install form, which sets a total beside the
-native budget, a token's or an id's, and the views `total`, `tokenTotal`,
-`idTotal`, `totalSpentBefore` and `tokenTotalSpentBefore`
-([`CONTRACTS.md`](CONTRACTS.md#agentpolicy)). It keeps the target rule of
-#495 (the third finding of the audit of #486), which came with the instance
-of 2026-12-18: a mandate may not name, on its allow-list or as a venue's place or
-spender, a validator the account has installed, nor a module's `onInstall`
-or `onUninstall` on any target, and an account that does not answer
-`validationConfig` gets no mandate (`UnreadValidators`).
-
-**It holds the rules of #514,** which the instance of 2026-12-22 was the
-first to hold and which close the ways left for an agent to choose who is
-paid:
-
-- **A token is paid to a list of addresses or to nobody.** The install
-  refuses a token without a payee list beside a `transfer` or
-  `transferFrom` of it, or with x402 in it, and so an ERC-6909 id without
-  one beside its contract's transfer; an id takes a payee list of its own.
-- **A ceiling on the price per gas,** in the twenty-two-word install form.
-- **The paymasters a mandate names,** in the twenty-three-word form: no
-  other may sponsor its operations, and what a token paymaster may bill is
-  charged to that token's cap, budget and total at the mandate's price.
+The policy holds every other rule of the current one and answers for an ended
+installation's counts and totals, so it is a predecessor.
 
 <a id="the-instance-of-2026-12-24-that-it-replaced"></a>
-**The instance of 2026-12-24 that it replaced,**
+**The instance of 2026-12-24, which that of 2026-12-31 replaced,**
 `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`, was deployed that day on all five
 test networks from commit `e43ff74dccabb8be9e9c46a72bed673f30c915d6`. It announces a
 payment, an order and a judged call when the operation runs, so an operation that
@@ -246,7 +311,7 @@ reclaim` read both); it refuses a mandate that lists `venueReclaim`
 (`ForbiddenTarget`) and a call that names no amount (#674); and its constructor took
 a `SafeNonceAssert` address without asking for code there (#717), which the recorded
 one has [V `NONCE_ASSERT()` and its code on the five test networks, 2026-12-27]. It
-holds every other rule of the current one and answers for an ended installation's
+holds every other rule of the one that replaced it and answers for an ended installation's
 counts and totals, so it is a predecessor. The redeploy of that
 day put six contracts on every chain, each in a transaction of its own and
 at one address on all five:
@@ -682,53 +747,64 @@ none of the five files has a `withdrawn` key]
 | Contract | Address | What it is |
 |---|---|---|
 | `P256Validator` | [`0xb273D9a23DaAa333E64db1ab19777E10bAC621D1`](https://sepolia.basescan.org/address/0xb273D9a23DaAa333E64db1ab19777E10bAC621D1) | the owner key: the account's root validator |
-| `P256RecoveryValidator` | [`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`](https://sepolia.basescan.org/address/0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4) | the cold recovery key, granted only `changeRootValidator` |
+| `P256RecoveryValidator` | [`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`](https://sepolia.basescan.org/address/0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0) | the cold recovery key, granted only `changeRootValidator` |
 | `TimelockedP256RecoveryValidator` | [`0x197D696d5f8001ECFFA033B6c90f5Df5398290Be`](https://sepolia.basescan.org/address/0x197D696d5f8001ECFFA033B6c90f5Df5398290Be) | the recovery key behind a delay the owner chose, between 10 minutes and 30 days: a takeover is started on chain and can be made only once the delay has passed; granted only `changeRootValidator` |
 | `P256Signer` | [`0xDe183670683619450b54123e5E922a8A59750493`](https://sepolia.basescan.org/address/0xDe183670683619450b54123e5E922a8A59750493) | the agent key, as one Kernel permission |
-| `AgentPolicy` | [`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`](https://sepolia.basescan.org/address/0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3) | the agent's mandate: targets, caps, budget, window, payees, x402, a budget per period, orders and calls through a venue's decoder, limits per ERC-6909 id, shape judges, a guardian per mandate, one budget where the native token is an ERC-20 too, the counts of an ended installation carried to the next at a rotation (#287), totals over a mandate's life (#470), no validator of the account and no install hook of a module among a mandate's targets (#495), every token and id paid to a list or to nobody, a ceiling on the price per gas and the paymasters a mandate names (#514), the native charge of a reclaimed x402 payment returned (AK8-11) |
-| `PolicyInstall` | [`0x505E7d9Cd593995F97830be300E71F719d5397EB`](https://sepolia.basescan.org/address/0x505E7d9Cd593995F97830be300E71F719d5397EB) | the policy's install code, with `setGuardian` and `pause`: the policy runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
+| `AgentPolicy` | [`0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8`](https://sepolia.basescan.org/address/0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8) | the agent's mandate: targets, caps, budget, window, payees, x402, a budget per period, orders and calls through a venue's decoder, limits per ERC-6909 id, shape judges, a guardian per mandate, one budget where the native token is an ERC-20 too, the counts of an ended installation carried to the next at a rotation (#287), totals over a mandate's life (#470), no validator of the account and no install hook of a module among a mandate's targets (#495), every token and id paid to a list or to nobody, a ceiling on the price per gas and the paymasters a mandate names (#514), the native charge of a reclaimed x402 payment returned (AK8-11) |
+| `PolicyInstall` | [`0xF85106135c2becaE384C19677927099beC784B7b`](https://sepolia.basescan.org/address/0xF85106135c2becaE384C19677927099beC784B7b) | the policy's install code, with `setGuardian` and `pause`: the policy runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
 | `PolicyViews` | [`0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b`](https://sepolia.basescan.org/address/0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b) | the policy's views: the policy's fallback runs it by DELEGATECALL; nobody calls it (`VIEWS()` on the policy answers it) |
-| `PolicyRecords` | [`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`](https://sepolia.basescan.org/address/0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F) | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization: the policy runs it by DELEGATECALL; nobody calls it (`RECORDS()` on the policy answers it) |
+| `PolicyRecords` | [`0xB057b23cd583D79B44205454533c847FaF17fbD3`](https://sepolia.basescan.org/address/0xB057b23cd583D79B44205454533c847FaF17fbD3) | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization: the policy runs it by DELEGATECALL; nobody calls it (`RECORDS()` on the policy answers it) |
 | `SafeShapes` | [`0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14`](https://sepolia.basescan.org/address/0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14) | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie; a mandate pins it by address and code hash |
 | `SafeNonceAssert` | [`0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0`](https://sepolia.basescan.org/address/0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0) | the replay guard of an agent's Safe transaction |
-| `CowSwapDecoder` | [`0xAEF952C21B998D595e49Fc2ee8b3835405076DA0`](https://sepolia.basescan.org/address/0xAEF952C21B998D595e49Fc2ee8b3835405076DA0) | reads a CoW Swap order for the policy |
-| `OneInchLimitOrderDecoder` | [`0x31874ceCB1772ef309AE608960699a29e17fCf04`](https://sepolia.basescan.org/address/0x31874ceCB1772ef309AE608960699a29e17fCf04) | reads a 1inch limit order for the policy |
-| `SwapRouter02Decoder` | [`0x8E41C8078Ad38A93C3cCC8BE16730fdFfa40b730`](https://sepolia.basescan.org/address/0x8E41C8078Ad38A93C3cCC8BE16730fdFfa40b730) | judges a swap at Uniswap's SwapRouter02, which the account makes itself |
+| `CowSwapDecoder` | [`0x1b002dBb3E58f00de2de635B4A79D0B339F8495a`](https://sepolia.basescan.org/address/0x1b002dBb3E58f00de2de635B4A79D0B339F8495a) | reads a CoW Swap order for the policy |
+| `OneInchLimitOrderDecoder` | [`0x9bDa51b71b09422521973d2cddaa1502871E4cFf`](https://sepolia.basescan.org/address/0x9bDa51b71b09422521973d2cddaa1502871E4cFf) | reads a 1inch limit order for the policy |
+| `SwapRouter02Decoder` | [`0x6fcc3076ae3A61fD5861a286f922B2b44407eE98`](https://sepolia.basescan.org/address/0x6fcc3076ae3A61fD5861a286f922B2b44407eE98) | judges a swap at Uniswap's SwapRouter02, which the account makes itself |
 | `CallRulesDecoder` for Aave V3's pool | [`0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887`](https://sepolia.basescan.org/address/0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887) | holds each argument of a call at the pool to the owner's rule (`callRulesAaveV3Pool` in the file) |
 | `CallRulesDecoder` for CCTP's messenger | [`0xC5135aC6A911B692173F2626dD57ff1D80d16F62`](https://sepolia.basescan.org/address/0xC5135aC6A911B692173F2626dD57ff1D80d16F62) | the same for Circle's `TokenMessengerV2` (`callRulesCctpMessenger` in the file) |
-| `SeaportBidDecoder` | [`0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194`](https://sepolia.basescan.org/address/0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194) | reads a bid for an NFT at Seaport for the policy; a mandate of bids is made and revoked by the CLI and shown by the phone (core 0.3.12 on); no tool of ours builds a bid ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)) |
-| `GatewayIntentDecoder` | [`0x3a125c17660468F6f9F6F5757865dF26899bCdf9`](https://sepolia.basescan.org/address/0x3a125c17660468F6f9F6F5757865dF26899bCdf9) | judges a transfer at Circle's Gateway (a burn intent of the account) and a deposit into its wallet for the policy (`gatewayIntentDecoder` in the file); the phone shows its mandates from core 0.3.18 on |
+| `SeaportBidDecoder` | [`0xD15ebf123367FCa1fdb97034d2f18E3DA5108DD7`](https://sepolia.basescan.org/address/0xD15ebf123367FCa1fdb97034d2f18E3DA5108DD7) | reads a bid for an NFT at Seaport for the policy; a mandate of bids is made and revoked by the CLI and shown by the phone (core 0.3.12 on); no tool of ours builds a bid ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)) |
+| `GatewayIntentDecoder` | [`0xB203b623D276c6655d7EB472511956E80cdc4cf0`](https://sepolia.basescan.org/address/0xB203b623D276c6655d7EB472511956E80cdc4cf0) | judges a transfer at Circle's Gateway (a burn intent of the account) and a deposit into its wallet for the policy (`gatewayIntentDecoder` in the file); the phone shows its mandates from core 0.3.18 on |
 | `WhitelistPaymaster` | [`0x38Ee9954eF664b6B5CEA0106bba6392E0551410a`](https://sepolia.basescan.org/address/0x38Ee9954eF664b6B5CEA0106bba6392E0551410a) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://sepolia.basescan.org/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
 | `DemoCounter` | [`0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3`](https://sepolia.basescan.org/address/0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3) | a demo target, with no rights over anything |
 | `X402ChannelDecoder` | [`0x7e20036d0fA06E975AF51a729f2C7370f61029e3`](https://sepolia.basescan.org/address/0x7e20036d0fA06E975AF51a729f2C7370f61029e3) | judges a deposit into a payment channel of x402's `batch-settlement` scheme, and its withdrawal, for the policy (`x402ChannelDecoder` in the file); the phone shows its mandates from core 0.4.4 on |
-| `VoucherValidator` | [`0x06ba489DDe06CAc102082aC6a769F3906AC4597a`](https://sepolia.basescan.org/address/0x06ba489DDe06CAc102082aC6a769F3906AC4597a) | answers for the vouchers an agent signs on such channels, up to what the mandate was charged for; installed once an account by its owner; it reads the `AgentPolicy` and the `P256Signer` of this table |
+| `VoucherValidator` | [`0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6`](https://sepolia.basescan.org/address/0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6) | answers for the vouchers an agent signs on such channels, up to what the mandate was charged for; installed once an account by its owner; it reads the `AgentPolicy` and the `P256Signer` of this table |
 
-As commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` builds them, every contract
-at `VERSION` 0.1.0, deployed on 2026-12-31 with `contracts/script/Deploy.s.sol` and
+As commit `3b9ce1a843149b4bc276110018a649c45d702728` builds them, every contract
+at `VERSION` 0.1.0, deployed with `contracts/script/Deploy.s.sol` and
 `REDEPLOY=true` by `0x52370eE170c0E2767B32687166791973a0dE7966`,
 each through the CREATE2 deployer, every transaction successful.
+
+On 2027-01-01, the nine whose code that commit builds anew since the redeploy of
+2026-12-31, and `VoucherValidator`, whose creation code holds the policy's
+address:
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `P256RecoveryValidator` | [`0xa005d3e7ab600c7bf5c4c051487e4e3ae4f247c04fc91350310d2d6208ff51b9`](https://sepolia.basescan.org/tx/0xa005d3e7ab600c7bf5c4c051487e4e3ae4f247c04fc91350310d2d6208ff51b9) | 79500261 | 2027-01-01 16:45:21 | 471,535 (625,762) |
+| `PolicyInstall` | [`0xde1bf586bd53227435fc8b88634b9f3e2ef05ff41c6649ada49c27f6c8eb3393`](https://sepolia.basescan.org/tx/0xde1bf586bd53227435fc8b88634b9f3e2ef05ff41c6649ada49c27f6c8eb3393) | 79500265 | 2027-01-01 16:45:21 | 3,227,743 (4,265,706) |
+| `PolicyRecords` | [`0xa3a3443b52c32eebd025d99c38e78b1afa756ea3c4433622944a8185d43d7f22`](https://sepolia.basescan.org/tx/0xa3a3443b52c32eebd025d99c38e78b1afa756ea3c4433622944a8185d43d7f22) | 79500269 | 2027-01-01 16:45:22 | 1,828,796 (2,418,209) |
+| `AgentPolicy` | [`0x4e8c4ef696d40bbfd638b28f4e9cfb1795e84a7a08342386fd3ca1e0bb1e977d`](https://sepolia.basescan.org/tx/0x4e8c4ef696d40bbfd638b28f4e9cfb1795e84a7a08342386fd3ca1e0bb1e977d) | 79500274 | 2027-01-01 16:45:23 | 2,929,978 (3,872,468) |
+| `CowSwapDecoder` | [`0x3ca607852b3cc9e5af9cb07e5a079f2bf2f485ae0efc4b17962cf37059d35af4`](https://sepolia.basescan.org/tx/0x3ca607852b3cc9e5af9cb07e5a079f2bf2f485ae0efc4b17962cf37059d35af4) | 79500278 | 2027-01-01 16:45:24 | 814,797 (1,079,085) |
+| `OneInchLimitOrderDecoder` | [`0x7d28bc170e416887c386ebbdc6d35287fe011fc94ef76a8d890710f3def952ef`](https://sepolia.basescan.org/tx/0x7d28bc170e416887c386ebbdc6d35287fe011fc94ef76a8d890710f3def952ef) | 79500282 | 2027-01-01 16:45:25 | 769,566 (1,019,352) |
+| `SwapRouter02Decoder` | [`0xe0e26b381ceb7a18bdfe18f1cce68f6ba5d0ed5892c5eabeb8f0a154cf343e32`](https://sepolia.basescan.org/tx/0xe0e26b381ceb7a18bdfe18f1cce68f6ba5d0ed5892c5eabeb8f0a154cf343e32) | 79500286 | 2027-01-01 16:45:26 | 611,306 (810,348) |
+| `SeaportBidDecoder` | [`0x1d9cba32f6bf2c7f1a8e32bbc43fca09eaed33d6bf639161a8936f0ea2522ab4`](https://sepolia.basescan.org/tx/0x1d9cba32f6bf2c7f1a8e32bbc43fca09eaed33d6bf639161a8936f0ea2522ab4) | 79500291 | 2027-01-01 16:45:27 | 1,198,360 (1,585,633) |
+| `GatewayIntentDecoder` | [`0xe97297677feea7e0207c14e4870f75eccf0d38822c0ef14f0d0beccf4245fe52`](https://sepolia.basescan.org/tx/0xe97297677feea7e0207c14e4870f75eccf0d38822c0ef14f0d0beccf4245fe52) | 79500295 | 2027-01-01 16:45:27 | 1,025,301 (1,357,085) |
+| `VoucherValidator` | [`0x4e7780c8e486be08940c256364db3fa87d0382e6d472980eea43cd882436f970`](https://sepolia.basescan.org/tx/0x4e7780c8e486be08940c256364db3fa87d0382e6d472980eea43cd882436f970) | 79500299 | 2027-01-01 16:45:28 | 986,813 (1,306,256) |
+
+On 2026-12-31, from commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`, the
+others: that commit builds them as this one does, so the redeploy of 2027-01-01
+found each at its address and left it.
 
 | Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
 |---|---|---|---|---|
 | `P256Validator` | [`0xcdf29d51d94b5c1bf20c092bbcf814c957184164501997c5a8e60f18ed7f4fa7`](https://sepolia.basescan.org/tx/0xcdf29d51d94b5c1bf20c092bbcf814c957184164501997c5a8e60f18ed7f4fa7) | 78962659 | 2026-12-31 10:53:20 | 396,622 (526,830) |
-| `P256RecoveryValidator` | [`0xafaeec2a990d0068cc88d78288e65e272220089676c884545fea718abfcff6ca`](https://sepolia.basescan.org/tx/0xafaeec2a990d0068cc88d78288e65e272220089676c884545fea718abfcff6ca) | 78962663 | 2026-12-31 10:53:21 | 387,313 (514,536) |
 | `TimelockedP256RecoveryValidator` | [`0x9767dcd5b2b5dcf7df62ed3078df25d46fec7a28ee3bbaa11315037324902f33`](https://sepolia.basescan.org/tx/0x9767dcd5b2b5dcf7df62ed3078df25d46fec7a28ee3bbaa11315037324902f33) | 78962667 | 2026-12-31 10:53:22 | 755,724 (1,001,072) |
 | `P256Signer` | [`0x63dd98c89efb501f09ee4aaa1f9137b7462992dbc36fd9cd24dca16805a674dd`](https://sepolia.basescan.org/tx/0x63dd98c89efb501f09ee4aaa1f9137b7462992dbc36fd9cd24dca16805a674dd) | 78962671 | 2026-12-31 10:53:23 | 445,089 (590,837) |
 | `SafeNonceAssert` | [`0xee31db63d98f8a741a439f22f39f3ef536062857462466b80762dad2f219cb2f`](https://sepolia.basescan.org/tx/0xee31db63d98f8a741a439f22f39f3ef536062857462466b80762dad2f219cb2f) | 78962675 | 2026-12-31 10:53:23 | 135,212 (178,687) |
 | `SafeShapes` | [`0x50ae29cdea35b1e767b58878fef52792f6cd0519e5ae0b146d0a00a0601710dd`](https://sepolia.basescan.org/tx/0x50ae29cdea35b1e767b58878fef52792f6cd0519e5ae0b146d0a00a0601710dd) | 78962679 | 2026-12-31 10:53:24 | 570,463 (756,410) |
-| `PolicyInstall` | [`0xe01f9f25e37bda41028607c4bad0c9e8bdb4bc9a3007b88342cb188528ddfd79`](https://sepolia.basescan.org/tx/0xe01f9f25e37bda41028607c4bad0c9e8bdb4bc9a3007b88342cb188528ddfd79) | 78962683 | 2026-12-31 10:53:25 | 3,190,237 (4,216,175) |
 | `PolicyViews` | [`0x82e3c27ba4903948cd93311a42e4b1e67a1c529a57e3cb563922001af191128f`](https://sepolia.basescan.org/tx/0x82e3c27ba4903948cd93311a42e4b1e67a1c529a57e3cb563922001af191128f) | 78962687 | 2026-12-31 10:53:26 | 1,119,782 (1,481,859) |
-| `PolicyRecords` | [`0x38997608675a271477b0c095a04b444b608d8cde44fad5875ac0e682a751dff9`](https://sepolia.basescan.org/tx/0x38997608675a271477b0c095a04b444b608d8cde44fad5875ac0e682a751dff9) | 78962691 | 2026-12-31 10:53:27 | 1,860,627 (2,460,246) |
-| `AgentPolicy` | [`0xa60381942e3a5ab13f9818b78ef9160e0e068928378aa9380a5fdeceaf2aba65`](https://sepolia.basescan.org/tx/0xa60381942e3a5ab13f9818b78ef9160e0e068928378aa9380a5fdeceaf2aba65) | 78962695 | 2026-12-31 10:53:27 | 2,922,803 (3,862,992) |
 | `DemoCounter` | [`0x86a22532f70ebb185d66a6c9f8eb313f6897cdc28fac9dbad195791764fa5e3c`](https://sepolia.basescan.org/tx/0x86a22532f70ebb185d66a6c9f8eb313f6897cdc28fac9dbad195791764fa5e3c) | 78962700 | 2026-12-31 10:53:28 | 124,800 (163,641) |
 | `WhitelistPaymaster` | [`0x8c6bb8d6eb1c06e1d8daf13df0641e83f4d719ba9fc8dbcfffb75537c45d1135`](https://sepolia.basescan.org/tx/0x8c6bb8d6eb1c06e1d8daf13df0641e83f4d719ba9fc8dbcfffb75537c45d1135) | 78962705 | 2026-12-31 10:53:29 | 660,989 (875,962) |
-| `CowSwapDecoder` | [`0x08fe7ef3bd38a5369680ae722763411caf2693f35bf749774e2a790161d46a7a`](https://sepolia.basescan.org/tx/0x08fe7ef3bd38a5369680ae722763411caf2693f35bf749774e2a790161d46a7a) | 78962709 | 2026-12-31 10:53:30 | 803,307 (1,063,912) |
-| `OneInchLimitOrderDecoder` | [`0x91f87aa75288beae9f3880cb6f19b92abda1de308f851db4b1eadb7d15c05535`](https://sepolia.basescan.org/tx/0x91f87aa75288beae9f3880cb6f19b92abda1de308f851db4b1eadb7d15c05535) | 78962713 | 2026-12-31 10:53:31 | 758,082 (1,004,186) |
-| `SwapRouter02Decoder` | [`0x43a64791fd981c4d2b6c88d0a99db88c3958637e69d80c610edd4296818d6192`](https://sepolia.basescan.org/tx/0x43a64791fd981c4d2b6c88d0a99db88c3958637e69d80c610edd4296818d6192) | 78962717 | 2026-12-31 10:53:32 | 599,850 (795,219) |
-| `SeaportBidDecoder` | [`0xecaadd7a638cfc1af78b07dad6633dc32cd7f559b92a197cfd9797530b39c93b`](https://sepolia.basescan.org/tx/0xecaadd7a638cfc1af78b07dad6633dc32cd7f559b92a197cfd9797530b39c93b) | 78962721 | 2026-12-31 10:53:33 | 1,186,731 (1,570,275) |
-| `GatewayIntentDecoder` | [`0x7a69e51594b63938e66eab007d7398e8857c9d67a610e57a003b563b176736a4`](https://sepolia.basescan.org/tx/0x7a69e51594b63938e66eab007d7398e8857c9d67a610e57a003b563b176736a4) | 78962726 | 2026-12-31 10:53:34 | 1,014,687 (1,343,067) |
 | `X402ChannelDecoder` | [`0x935252d0ff8bc1991fd0d75e7c548721c2d323efaa746ad93f489e65812e0313`](https://sepolia.basescan.org/tx/0x935252d0ff8bc1991fd0d75e7c548721c2d323efaa746ad93f489e65812e0313) | 78962730 | 2026-12-31 10:53:34 | 990,575 (1,311,224) |
-| `VoucherValidator` | [`0x569df1649cbe354e846d20396712be6d7900c8701bbc88cc10b8546bd8f07eaf`](https://sepolia.basescan.org/tx/0x569df1649cbe354e846d20396712be6d7900c8701bbc88cc10b8546bd8f07eaf) | 78962734 | 2026-12-31 10:53:35 | 986,813 (1,306,256) |
 
 The decoders of rules are not part of the deploy script and stay as they were
 (`contracts/script/DeployCallRules.s.sol`). Their transactions, of 2026-11-27:
@@ -738,27 +814,27 @@ The decoders of rules are not part of the deploy script and stay as they were
 | `CallRulesDecoder` for Aave V3's pool | [`0xfebd467d74a117af218586b2b3a8ad2d0a109763486879d6042e742f10906320`](https://sepolia.basescan.org/tx/0xfebd467d74a117af218586b2b3a8ad2d0a109763486879d6042e742f10906320) |
 | `CallRulesDecoder` for CCTP's messenger | [`0x117b3c7a5b47c05bda5cca9ab15a7a4d29c35597bd849c5d31544140b1f3f687`](https://sepolia.basescan.org/tx/0x117b3c7a5b47c05bda5cca9ab15a7a4d29c35597bd849c5d31544140b1f3f687) |
 
-[V] **The code,** read from each chain on 2026-12-31, after that chain's
+[V] **The code,** read from each chain on 2027-01-01, after that chain's
 transactions, through a node the broadcast did not use. These have the same code
 on every chain that has them:
 
 | Contract | Runtime code | Its keccak hash |
 |---|---|---|
-| `AgentPolicy` | 13,170 bytes | `0x4bbb5759e8abb8da14bfc985f01d7f56dab438b6c689e917f5f1135a6a65c3c5` |
-| `PolicyInstall` | 14,484 bytes | `0xf4af3c729c41ffa2ba028389302e9f3ca75007b1c295f0a6d639ac76110745a4` |
+| `AgentPolicy` | 13,203 bytes | `0x1df307c45b3999d8e7e7726d5cc2ef85d4e37bc60711a655c6381f08e9473599` |
+| `PolicyInstall` | 14,659 bytes | `0x4fa6125e4621e10e84da11430ba654f5987ae453c0825bacfd7bdd2153b09292` |
 | `PolicyViews` | 4,921 bytes | `0x3c5d8c01c8a06e3b2a8fe4c3afc9422a69a8f7faf9956fed2b94c91b4bc9d26d` |
-| `PolicyRecords` | 8,343 bytes | `0x7e06d1644cfbad10c70140ecee01079ba34bc645c3d19d6f8e3a4348b7092a62` |
+| `PolicyRecords` | 8,196 bytes | `0x0f4c8c9d28551b2e76bdd8e9a7a7df726760900f14a648e0b93ddba10c70f454` |
 | `SafeShapes` | 2,387 bytes | `0x207ed8b8691dcbe2de023cf786e4a1bf28d2e59f863e13e5eef7dd38e8af5133` |
 | `P256Validator` | 1,586 bytes | `0x31d4f7107aa35ab79f825913c332787d2422575f9a5f8129f7e183faa3a04c35` |
-| `P256RecoveryValidator` | 1,543 bytes | `0x0de082da493fff966ab8227a18f4070bcf0d8a1d0d933fa684d2e29421a7e8f7` |
+| `P256RecoveryValidator` | 1,932 bytes | `0x06ab061e9a1fd9758aeaf14b0847e28742af3281f2a4601a1fce4cbb014b1935` |
 | `TimelockedP256RecoveryValidator` | 3,235 bytes | `0x06f7aa94937d72efa086ad0d7e35351c6e3e704f99ecce9f7611fc640714a646` |
 | `P256Signer` | 1,810 bytes | `0x51ec4691b9b915e052e9f48fe768b7b553e0ed043eb0514df4995b52fd8a8b3b` |
-| `VoucherValidator` | 4,278 bytes | `0xa8d2740ccd890d71de7c665d078b56028eabf73881b0e3cb0e7d27215f8e9ec9` |
+| `VoucherValidator` | 4,278 bytes | `0x2e5d2d9ae02d5fd6cc8e76d48f57829d76f93c842868a25c855e14f98a6329bc` |
 | `SafeNonceAssert` | 377 bytes | `0x2a3c5e1128cce13c51a0f1b47ba9296db8f0b8834e8ea1b4723edc8aba33149f` |
 | `WhitelistPaymaster` | 2,642 bytes | `0x77c6a4e1483a7fafa1fe7049debcfa30b14092e60d768b2cd13a666da0ba52f4` |
 | `DemoCounter` | 329 bytes | `0x3d37e1d958cc74045d88d16c19e6b219de305d3ff29e9380a0162ab34b161343` |
 
-Each is what commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` builds, byte for byte
+Each is what commit `3b9ce1a843149b4bc276110018a649c45d702728` builds, byte for byte
 outside its immutable slots, and those were read through its getters: the policy
 answers `NONCE_ASSERT()`, `INSTALL()`, `VIEWS()` and `RECORDS()` with the
 addresses of the table above, `VoucherValidator` answers `POLICY()` and `SIGNER()`
@@ -768,18 +844,19 @@ with 0.1.0. The CLI's test fixtures hold the same code
 (`scripts/test-fixtures.py`), and the phone's build names the policy and
 `SafeShapes` with these hashes.
 
-[V] **The venue decoders' code,** read on 2026-12-31: the build's outside the
+[V] **The venue decoders' code,** read on 2027-01-01: the build's outside the
 immutable slots, which hold this chain's venue, spender and signing domains, and
-the hash the phone's build names from core 0.4.4 on. Each answers `venue()` and
+the hash the phone's build names, from core 0.4.6 on for the decoders of that day
+and from core 0.4.4 on for the others. Each answers `venue()` and
 `spender()` with the contracts of the last table of this chain.
 
 | Contract | Runtime code | Its keccak hash |
 |---|---|---|
-| `CowSwapDecoder` | 3,423 bytes | `0xda6c42d7999e2444eb96cdbd62f7067d19ceebd069eecc166ed813e1f9bcb31d` |
-| `OneInchLimitOrderDecoder` | 3,114 bytes | `0x670dbeca5808e77d11e06fc921a4ab1a259da90573c3c9fd054252f89e5f31c9` |
-| `SwapRouter02Decoder` | 2,502 bytes | `0x19ca509168d962e54bd18297dd5dd141bf1b3d65ef069d49dd4ec465ace8847f` |
-| `SeaportBidDecoder` | 4,932 bytes | `0x3f44367ed35494c126e97337c952ac85cac9d7590707566d03c33816df1530e3` |
-| `GatewayIntentDecoder` | 4,342 bytes | `0x8b8edca83989d1314aca3646673ea3c2b4e8ea3a8d30e6617a0a988734d9cb38` |
+| `CowSwapDecoder` | 3,476 bytes | `0x253d66312a115db447f08a27a3f93fa2b1358874ca610695e68cfa513c5965e3` |
+| `OneInchLimitOrderDecoder` | 3,167 bytes | `0xdc6fb04d58cde22af1804dbd079d0b799fbd1c6c4843b3a3f38a2d2c0f12d0d4` |
+| `SwapRouter02Decoder` | 2,555 bytes | `0x2023430144987208a23ca08ceca42834f0f28f53449d8f60f1b46ed8609955ad` |
+| `SeaportBidDecoder` | 4,985 bytes | `0x89e310f49a243fb29175436c92e980ced6c33a5cc6ecbfe040a623a8465756a1` |
+| `GatewayIntentDecoder` | 4,391 bytes | `0x6d05650ce63e275b8f87685b8558f8262b69f4baaec33fb5feaf38eb64417b57` |
 | `X402ChannelDecoder` | 4,122 bytes | `0x01879facc9b776795d3e96190eb18fe61895e6acdc70c3c42e106962127e7eda` |
 
 No source was submitted to the explorer with the redeploy.
@@ -794,6 +871,16 @@ instances. The paymaster it named before the one of 2026-11-25 is
 
 | Name in the file | Address | First recorded | With |
 |---|---|---|---|
+| `agentPolicyV20` | [`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`](https://sepolia.basescan.org/address/0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3) | 2026-12-31, `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (built from; transaction below) | it asks a venue's decoder for `venue()` and `spender()` again at each registration and each reclaim, where the current one judges by what install kept, and it does not refuse by a rule of its own a call a decoder judged at the account or at the policy (#817). It answers for an ended installation's counts and totals, so a rotation off it carries them |
+| `policyInstallV6` | [`0x505E7d9Cd593995F97830be300E71F719d5397EB`](https://sepolia.basescan.org/address/0x505E7d9Cd593995F97830be300E71F719d5397EB) | 2026-12-31, `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (built from; transaction below) | the install code of `agentPolicyV20`, replaced with it: it takes a shape judge named twice in one mandate (#819) |
+| `policyRecordsV3` | [`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`](https://sepolia.basescan.org/address/0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F) | 2026-12-31, `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (built from; transaction below) | the records code of `agentPolicyV20`, replaced with it (#817) |
+| `p256RecoveryValidatorV5` | [`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`](https://sepolia.basescan.org/address/0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4) | 2026-12-31, `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (built from; transaction below) | before it is the account's root it accepts from the recovery key any call whose selector the owner granted to it, and so a takeover that names another validator of the account (#816); a key on it takes the account over as before |
+| `cowSwapDecoderV2` | [`0xAEF952C21B998D595e49Fc2ee8b3835405076DA0`](https://sepolia.basescan.org/address/0xAEF952C21B998D595e49Fc2ee8b3835405076DA0) | 2026-12-31, `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (built from; transaction below) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
+| `oneInchLimitOrderDecoderV2` | [`0x31874ceCB1772ef309AE608960699a29e17fCf04`](https://sepolia.basescan.org/address/0x31874ceCB1772ef309AE608960699a29e17fCf04) | 2026-12-31, `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (built from; transaction below) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
+| `swapRouter02DecoderV2` | [`0x8E41C8078Ad38A93C3cCC8BE16730fdFfa40b730`](https://sepolia.basescan.org/address/0x8E41C8078Ad38A93C3cCC8BE16730fdFfa40b730) | 2026-12-31, `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (built from; transaction below) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
+| `seaportBidDecoderV2` | [`0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194`](https://sepolia.basescan.org/address/0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194) | 2026-12-31, `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (built from; transaction below) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
+| `gatewayIntentDecoderV2` | [`0x3a125c17660468F6f9F6F5757865dF26899bCdf9`](https://sepolia.basescan.org/address/0x3a125c17660468F6f9F6F5757865dF26899bCdf9) | 2026-12-31, `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (built from; transaction below) | its `judge` accepts a route without a minter or a destination token, under a config that lists one (#820) |
+| `voucherValidatorV1` | [`0x06ba489DDe06CAc102082aC6a769F3906AC4597a`](https://sepolia.basescan.org/address/0x06ba489DDe06CAc102082aC6a769F3906AC4597a) | 2026-12-31, `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (built from; transaction below) | it answers for `agentPolicyV20`, replaced with it; the same source |
 | `agentPolicyV19` | [`0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`](https://sepolia.basescan.org/address/0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37) | 2026-12-24, `e43ff74dccabb8be9e9c46a72bed673f30c915d6` (built from; transaction below) | it announces an x402 payment, an order or a judged call when the operation runs and not where validation books it (#702), and it has no refund from a venue and refuses a call that names no amount (#674). It answers for an ended installation's counts and totals, so a rotation off it carries them |
 | `policyInstallV5` | [`0x33Ea6608713c08197CD604008eFBF11f6399253E`](https://sepolia.basescan.org/address/0x33Ea6608713c08197CD604008eFBF11f6399253E) | 2026-12-22, `fd7833891db5a21163feeb7060dca434ccfb4d82` (built from; transaction below) | the install code of `agentPolicyV19`, replaced with it |
 | `policyViewsV1` | [`0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660`](https://sepolia.basescan.org/address/0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660) | 2026-12-22, `fd7833891db5a21163feeb7060dca434ccfb4d82` (built from; transaction below) | the views' code of `agentPolicyV19`, replaced with it |
@@ -903,6 +990,43 @@ refused as a target (#149), and then:
   mandate who may pause a judge or a venue of it, a pause that voids the
   venue's orders registered before it (#259), and one budget where the
   native token is an ERC-20 too (#261).
+
+#### The instances of 2026-12-31 that the redeploy of 2027-01-01 replaced
+
+As commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` built them, deployed on
+2026-12-31 with the contracts of that day that stay, by
+`0x52370eE170c0E2767B32687166791973a0dE7966`, each through the CREATE2 deployer,
+every transaction successful:
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `P256RecoveryValidator` | [`0xafaeec2a990d0068cc88d78288e65e272220089676c884545fea718abfcff6ca`](https://sepolia.basescan.org/tx/0xafaeec2a990d0068cc88d78288e65e272220089676c884545fea718abfcff6ca) | 78962663 | 2026-12-31 10:53:21 | 387,313 (514,536) |
+| `PolicyInstall` | [`0xe01f9f25e37bda41028607c4bad0c9e8bdb4bc9a3007b88342cb188528ddfd79`](https://sepolia.basescan.org/tx/0xe01f9f25e37bda41028607c4bad0c9e8bdb4bc9a3007b88342cb188528ddfd79) | 78962683 | 2026-12-31 10:53:25 | 3,190,237 (4,216,175) |
+| `PolicyRecords` | [`0x38997608675a271477b0c095a04b444b608d8cde44fad5875ac0e682a751dff9`](https://sepolia.basescan.org/tx/0x38997608675a271477b0c095a04b444b608d8cde44fad5875ac0e682a751dff9) | 78962691 | 2026-12-31 10:53:27 | 1,860,627 (2,460,246) |
+| `AgentPolicy` | [`0xa60381942e3a5ab13f9818b78ef9160e0e068928378aa9380a5fdeceaf2aba65`](https://sepolia.basescan.org/tx/0xa60381942e3a5ab13f9818b78ef9160e0e068928378aa9380a5fdeceaf2aba65) | 78962695 | 2026-12-31 10:53:27 | 2,922,803 (3,862,992) |
+| `CowSwapDecoder` | [`0x08fe7ef3bd38a5369680ae722763411caf2693f35bf749774e2a790161d46a7a`](https://sepolia.basescan.org/tx/0x08fe7ef3bd38a5369680ae722763411caf2693f35bf749774e2a790161d46a7a) | 78962709 | 2026-12-31 10:53:30 | 803,307 (1,063,912) |
+| `OneInchLimitOrderDecoder` | [`0x91f87aa75288beae9f3880cb6f19b92abda1de308f851db4b1eadb7d15c05535`](https://sepolia.basescan.org/tx/0x91f87aa75288beae9f3880cb6f19b92abda1de308f851db4b1eadb7d15c05535) | 78962713 | 2026-12-31 10:53:31 | 758,082 (1,004,186) |
+| `SwapRouter02Decoder` | [`0x43a64791fd981c4d2b6c88d0a99db88c3958637e69d80c610edd4296818d6192`](https://sepolia.basescan.org/tx/0x43a64791fd981c4d2b6c88d0a99db88c3958637e69d80c610edd4296818d6192) | 78962717 | 2026-12-31 10:53:32 | 599,850 (795,219) |
+| `SeaportBidDecoder` | [`0xecaadd7a638cfc1af78b07dad6633dc32cd7f559b92a197cfd9797530b39c93b`](https://sepolia.basescan.org/tx/0xecaadd7a638cfc1af78b07dad6633dc32cd7f559b92a197cfd9797530b39c93b) | 78962721 | 2026-12-31 10:53:33 | 1,186,731 (1,570,275) |
+| `GatewayIntentDecoder` | [`0x7a69e51594b63938e66eab007d7398e8857c9d67a610e57a003b563b176736a4`](https://sepolia.basescan.org/tx/0x7a69e51594b63938e66eab007d7398e8857c9d67a610e57a003b563b176736a4) | 78962726 | 2026-12-31 10:53:34 | 1,014,687 (1,343,067) |
+| `VoucherValidator` | [`0x569df1649cbe354e846d20396712be6d7900c8701bbc88cc10b8546bd8f07eaf`](https://sepolia.basescan.org/tx/0x569df1649cbe354e846d20396712be6d7900c8701bbc88cc10b8546bd8f07eaf) | 78962734 | 2026-12-31 10:53:35 | 986,813 (1,306,256) |
+
+[V] Their code, as read from this chain on 2026-12-31 after its transactions:
+
+| Contract | Runtime code | Its keccak hash |
+|---|---|---|
+| `AgentPolicy` | 13,170 bytes | `0x4bbb5759e8abb8da14bfc985f01d7f56dab438b6c689e917f5f1135a6a65c3c5` |
+| `PolicyInstall` | 14,484 bytes | `0xf4af3c729c41ffa2ba028389302e9f3ca75007b1c295f0a6d639ac76110745a4` |
+| `PolicyRecords` | 8,343 bytes | `0x7e06d1644cfbad10c70140ecee01079ba34bc645c3d19d6f8e3a4348b7092a62` |
+| `P256RecoveryValidator` | 1,543 bytes | `0x0de082da493fff966ab8227a18f4070bcf0d8a1d0d933fa684d2e29421a7e8f7` |
+| `CowSwapDecoder` | 3,423 bytes | `0xda6c42d7999e2444eb96cdbd62f7067d19ceebd069eecc166ed813e1f9bcb31d` |
+| `OneInchLimitOrderDecoder` | 3,114 bytes | `0x670dbeca5808e77d11e06fc921a4ab1a259da90573c3c9fd054252f89e5f31c9` |
+| `SwapRouter02Decoder` | 2,502 bytes | `0x19ca509168d962e54bd18297dd5dd141bf1b3d65ef069d49dd4ec465ace8847f` |
+| `SeaportBidDecoder` | 4,932 bytes | `0x3f44367ed35494c126e97337c952ac85cac9d7590707566d03c33816df1530e3` |
+| `GatewayIntentDecoder` | 4,342 bytes | `0x8b8edca83989d1314aca3646673ea3c2b4e8ea3a8d30e6617a0a988734d9cb38` |
+| `VoucherValidator` | 4,278 bytes | `0xa8d2740ccd890d71de7c665d078b56028eabf73881b0e3cb0e7d27215f8e9ec9` |
+
+What each lacks is in the table above.
 
 #### The instances current until 2026-12-31, as they were deployed and read back
 
@@ -1085,31 +1209,31 @@ tables are written from `contracts/deployments/11155111.json`.
 | Contract | Address | What it is |
 |---|---|---|
 | `P256Validator` | [`0xb273D9a23DaAa333E64db1ab19777E10bAC621D1`](https://sepolia.etherscan.io/address/0xb273D9a23DaAa333E64db1ab19777E10bAC621D1) | the owner key: the account's root validator |
-| `P256RecoveryValidator` | [`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`](https://sepolia.etherscan.io/address/0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4) | the cold recovery key, granted only `changeRootValidator` |
+| `P256RecoveryValidator` | [`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`](https://sepolia.etherscan.io/address/0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0) | the cold recovery key, granted only `changeRootValidator` |
 | `TimelockedP256RecoveryValidator` | [`0x197D696d5f8001ECFFA033B6c90f5Df5398290Be`](https://sepolia.etherscan.io/address/0x197D696d5f8001ECFFA033B6c90f5Df5398290Be) | the recovery key behind a delay the owner chose, between 10 minutes and 30 days: a takeover is started on chain and can be made only once the delay has passed; granted only `changeRootValidator` |
 | `P256Signer` | [`0xDe183670683619450b54123e5E922a8A59750493`](https://sepolia.etherscan.io/address/0xDe183670683619450b54123e5E922a8A59750493) | the agent key, as one Kernel permission |
-| `AgentPolicy` | [`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`](https://sepolia.etherscan.io/address/0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3) | the agent's mandate: targets, caps, budget, window, payees, x402, a budget per period, orders and calls through a venue's decoder, limits per ERC-6909 id, shape judges, a guardian per mandate, one budget where the native token is an ERC-20 too, the counts of an ended installation carried to the next at a rotation (#287), totals over a mandate's life (#470), no validator of the account and no install hook of a module among a mandate's targets (#495), every token and id paid to a list or to nobody, a ceiling on the price per gas and the paymasters a mandate names (#514), the native charge of a reclaimed x402 payment returned (AK8-11) |
-| `PolicyInstall` | [`0x505E7d9Cd593995F97830be300E71F719d5397EB`](https://sepolia.etherscan.io/address/0x505E7d9Cd593995F97830be300E71F719d5397EB) | the policy's install code, with `setGuardian` and `pause`: the policy runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
+| `AgentPolicy` | [`0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8`](https://sepolia.etherscan.io/address/0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8) | the agent's mandate: targets, caps, budget, window, payees, x402, a budget per period, orders and calls through a venue's decoder, limits per ERC-6909 id, shape judges, a guardian per mandate, one budget where the native token is an ERC-20 too, the counts of an ended installation carried to the next at a rotation (#287), totals over a mandate's life (#470), no validator of the account and no install hook of a module among a mandate's targets (#495), every token and id paid to a list or to nobody, a ceiling on the price per gas and the paymasters a mandate names (#514), the native charge of a reclaimed x402 payment returned (AK8-11) |
+| `PolicyInstall` | [`0xF85106135c2becaE384C19677927099beC784B7b`](https://sepolia.etherscan.io/address/0xF85106135c2becaE384C19677927099beC784B7b) | the policy's install code, with `setGuardian` and `pause`: the policy runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
 | `PolicyViews` | [`0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b`](https://sepolia.etherscan.io/address/0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b) | the policy's views: the policy's fallback runs it by DELEGATECALL; nobody calls it (`VIEWS()` on the policy answers it) |
-| `PolicyRecords` | [`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`](https://sepolia.etherscan.io/address/0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F) | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization: the policy runs it by DELEGATECALL; nobody calls it (`RECORDS()` on the policy answers it) |
+| `PolicyRecords` | [`0xB057b23cd583D79B44205454533c847FaF17fbD3`](https://sepolia.etherscan.io/address/0xB057b23cd583D79B44205454533c847FaF17fbD3) | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization: the policy runs it by DELEGATECALL; nobody calls it (`RECORDS()` on the policy answers it) |
 | `SafeShapes` | [`0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14`](https://sepolia.etherscan.io/address/0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14) | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie; a mandate pins it by address and code hash |
-| `CowSwapDecoder` | [`0xAEF952C21B998D595e49Fc2ee8b3835405076DA0`](https://sepolia.etherscan.io/address/0xAEF952C21B998D595e49Fc2ee8b3835405076DA0) | reads a CoW Swap order for the policy |
-| `OneInchLimitOrderDecoder` | [`0x31874ceCB1772ef309AE608960699a29e17fCf04`](https://sepolia.etherscan.io/address/0x31874ceCB1772ef309AE608960699a29e17fCf04) | reads a 1inch limit order for the policy |
-| `SwapRouter02Decoder` | [`0x6502D364f90Ab18D4b5F00429e2Ca803A87DE80e`](https://sepolia.etherscan.io/address/0x6502D364f90Ab18D4b5F00429e2Ca803A87DE80e) | judges a swap at Uniswap's SwapRouter02, which the account makes itself |
+| `CowSwapDecoder` | [`0x1b002dBb3E58f00de2de635B4A79D0B339F8495a`](https://sepolia.etherscan.io/address/0x1b002dBb3E58f00de2de635B4A79D0B339F8495a) | reads a CoW Swap order for the policy |
+| `OneInchLimitOrderDecoder` | [`0x9bDa51b71b09422521973d2cddaa1502871E4cFf`](https://sepolia.etherscan.io/address/0x9bDa51b71b09422521973d2cddaa1502871E4cFf) | reads a 1inch limit order for the policy |
+| `SwapRouter02Decoder` | [`0xB8dfb83c6d218E01479A6e85AC4476E2127F2da7`](https://sepolia.etherscan.io/address/0xB8dfb83c6d218E01479A6e85AC4476E2127F2da7) | judges a swap at Uniswap's SwapRouter02, which the account makes itself |
 | `CallRulesDecoder` for Aave V3's pool | [`0x112b620C87A7C4b9f53566dD422f20704140dbfe`](https://sepolia.etherscan.io/address/0x112b620C87A7C4b9f53566dD422f20704140dbfe) | holds each argument of a call at the pool to the owner's rule (`callRulesAaveV3Pool` in the file) |
 | `CallRulesDecoder` for CCTP's messenger | [`0xC5135aC6A911B692173F2626dD57ff1D80d16F62`](https://sepolia.etherscan.io/address/0xC5135aC6A911B692173F2626dD57ff1D80d16F62) | the same for Circle's `TokenMessengerV2` (`callRulesCctpMessenger` in the file) |
 | `CallRulesDecoder` for Compound v3's USDC market | [`0x467b0caE921ceEaf64D832eFD242A2260e057E60`](https://sepolia.etherscan.io/address/0x467b0caE921ceEaf64D832eFD242A2260e057E60) | the same for Compound's market [`0xAec1F48e02Cfb822Be958B68C7957156EB3F0b6e`](https://sepolia.etherscan.io/address/0xAec1F48e02Cfb822Be958B68C7957156EB3F0b6e) (`callRulesCompoundV3Usdc` in the file) |
 | `CallRulesDecoder` for Uniswap v3's position manager | [`0x1CC3c09765f4867e440Dd9b7F61c227E2338e254`](https://sepolia.etherscan.io/address/0x1CC3c09765f4867e440Dd9b7F61c227E2338e254) | the same for the position manager [`0x1238536071E1c677A632429e3655c799b22cDA52`](https://sepolia.etherscan.io/address/0x1238536071E1c677A632429e3655c799b22cDA52) (`callRulesUniswapV3Positions` in the file) |
-| `SeaportBidDecoder` | [`0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194`](https://sepolia.etherscan.io/address/0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194) | reads a bid for an NFT at Seaport for the policy; a mandate of bids is made and revoked by the CLI and shown by the phone (core 0.3.12 on); no tool of ours builds a bid ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)) |
-| `GatewayIntentDecoder` | [`0x3a125c17660468F6f9F6F5757865dF26899bCdf9`](https://sepolia.etherscan.io/address/0x3a125c17660468F6f9F6F5757865dF26899bCdf9) | judges a transfer at Circle's Gateway (a burn intent of the account) and a deposit into its wallet for the policy (`gatewayIntentDecoder` in the file); the phone shows its mandates on this chain from core 0.3.24 on |
+| `SeaportBidDecoder` | [`0xD15ebf123367FCa1fdb97034d2f18E3DA5108DD7`](https://sepolia.etherscan.io/address/0xD15ebf123367FCa1fdb97034d2f18E3DA5108DD7) | reads a bid for an NFT at Seaport for the policy; a mandate of bids is made and revoked by the CLI and shown by the phone (core 0.3.12 on); no tool of ours builds a bid ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)) |
+| `GatewayIntentDecoder` | [`0xB203b623D276c6655d7EB472511956E80cdc4cf0`](https://sepolia.etherscan.io/address/0xB203b623D276c6655d7EB472511956E80cdc4cf0) | judges a transfer at Circle's Gateway (a burn intent of the account) and a deposit into its wallet for the policy (`gatewayIntentDecoder` in the file); the phone shows its mandates on this chain from core 0.3.24 on |
 | `SafeNonceAssert` | [`0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0`](https://sepolia.etherscan.io/address/0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0) | the replay guard of an agent's Safe transaction |
 | `WhitelistPaymaster` | [`0x38Ee9954eF664b6B5CEA0106bba6392E0551410a`](https://sepolia.etherscan.io/address/0x38Ee9954eF664b6B5CEA0106bba6392E0551410a) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://sepolia.etherscan.io/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
 | `DemoCounter` | [`0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3`](https://sepolia.etherscan.io/address/0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3) | a demo target, with no rights over anything |
 | `X402ChannelDecoder` | [`0x83e9DB23711e90A011eB02730953523b187c4e6E`](https://sepolia.etherscan.io/address/0x83e9DB23711e90A011eB02730953523b187c4e6E) | judges a deposit into a payment channel of x402's `batch-settlement` scheme, and its withdrawal, for the policy (`x402ChannelDecoder` in the file); the phone shows its mandates from core 0.4.4 on |
-| `VoucherValidator` | [`0x06ba489DDe06CAc102082aC6a769F3906AC4597a`](https://sepolia.etherscan.io/address/0x06ba489DDe06CAc102082aC6a769F3906AC4597a) | answers for the vouchers an agent signs on such channels, up to what the mandate was charged for; installed once an account by its owner; it reads the `AgentPolicy` and the `P256Signer` of this table |
+| `VoucherValidator` | [`0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6`](https://sepolia.etherscan.io/address/0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6) | answers for the vouchers an agent signs on such channels, up to what the mandate was charged for; installed once an account by its owner; it reads the `AgentPolicy` and the `P256Signer` of this table |
 
-As commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` builds them, every contract
-at `VERSION` 0.1.0, deployed on 2026-12-31 with `contracts/script/Deploy.s.sol` and
+As commit `3b9ce1a843149b4bc276110018a649c45d702728` builds them, every contract
+at `VERSION` 0.1.0, deployed with `contracts/script/Deploy.s.sol` and
 `REDEPLOY=true` by `0x52370eE170c0E2767B32687166791973a0dE7966`,
 each through the CREATE2 deployer, every transaction successful. The same addresses as on Base
 Sepolia where the creation code is the same; `SwapRouter02Decoder` and
@@ -1117,31 +1241,42 @@ Sepolia where the creation code is the same; `SwapRouter02Decoder` and
 other addresses, as the decoder of rules for Aave's pool has.
 
 The chain runs Glamsterdam ([`REDEPLOY.md`](REDEPLOY.md)), which prices
-state creation higher: the largest transaction, `PolicyInstall`'s, used
-22,614,275 gas of a limit of
-29,868,238.
+state creation higher: the largest transaction of 2027-01-01, `PolicyInstall`'s,
+used 22,884,567 gas of a limit of
+30,225,195.
+
+On 2027-01-01, the nine whose code that commit builds anew since the redeploy of
+2026-12-31, and `VoucherValidator`, whose creation code holds the policy's
+address:
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `P256RecoveryValidator` | [`0x177ce725cf6e373fa42a731cd2f9258bab48cf5fc71563d53b5999515b5f9c00`](https://sepolia.etherscan.io/tx/0x177ce725cf6e373fa42a731cd2f9258bab48cf5fc71563d53b5999515b5f9c00) | 12456561 | 2027-01-01 16:48:24 | 3,199,061 (4,227,828) |
+| `PolicyInstall` | [`0x66f25294e109779275a1232d9d2128dbbea40624242d9ff4c0be664ff8ba66b0`](https://sepolia.etherscan.io/tx/0x66f25294e109779275a1232d9d2128dbbea40624242d9ff4c0be664ff8ba66b0) | 12456562 | 2027-01-01 16:48:36 | 22,884,567 (30,225,195) |
+| `PolicyRecords` | [`0x00e89e1798c630470edd63eafcbe4cecedc74f69436e32a677e93db9854834b7`](https://sepolia.etherscan.io/tx/0x00e89e1798c630470edd63eafcbe4cecedc74f69436e32a677e93db9854834b7) | 12456564 | 2027-01-01 16:49:36 | 12,888,618 (17,024,195) |
+| `AgentPolicy` | [`0x262e3114d81923e9ca29e1828d6b821946ada359e8694ba2b69c4eae7fd49851`](https://sepolia.etherscan.io/tx/0x262e3114d81923e9ca29e1828d6b821946ada359e8694ba2b69c4eae7fd49851) | 12456565 | 2027-01-01 16:49:48 | 20,652,046 (27,276,849) |
+| `CowSwapDecoder` | [`0xf1132d7c05727958c40d5b12335cfae53185391631e9f23f15bbfa1b45910740`](https://sepolia.etherscan.io/tx/0xf1132d7c05727958c40d5b12335cfae53185391631e9f23f15bbfa1b45910740) | 12456566 | 2027-01-01 16:50:00 | 5,596,531 (7,394,011) |
+| `OneInchLimitOrderDecoder` | [`0x16aa922f103a2b5b7ede4dacb7d4d03a4958da134139731549d4c27ab59641c1`](https://sepolia.etherscan.io/tx/0x16aa922f103a2b5b7ede4dacb7d4d03a4958da134139731549d4c27ab59641c1) | 12456567 | 2027-01-01 16:50:12 | 5,140,433 (6,791,671) |
+| `SwapRouter02Decoder` | [`0xebc102a2266c6160a28822e9db935b794ae0a5eb330abd4e28ed686a70f5ff51`](https://sepolia.etherscan.io/tx/0xebc102a2266c6160a28822e9db935b794ae0a5eb330abd4e28ed686a70f5ff51) | 12456568 | 2027-01-01 16:50:24 | 4,168,036 (5,507,490) |
+| `SeaportBidDecoder` | [`0xfdf281dee207cba092a2dd14b05e62e9796ac1c6b5079875f01233a41d82af41`](https://sepolia.etherscan.io/tx/0xfdf281dee207cba092a2dd14b05e62e9796ac1c6b5079875f01233a41d82af41) | 12456569 | 2027-01-01 16:50:48 | 7,988,146 (10,552,461) |
+| `GatewayIntentDecoder` | [`0x3b0c7d085d812a8f391bd74bb70b88f01ca010ae4911fd6adafba7acd68eb734`](https://sepolia.etherscan.io/tx/0x3b0c7d085d812a8f391bd74bb70b88f01ca010ae4911fd6adafba7acd68eb734) | 12456570 | 2027-01-01 16:51:00 | 7,024,659 (9,280,047) |
+| `VoucherValidator` | [`0xbf52c0fcae68327ff2489661ebc54da34f6ff26fd334fb3c3f3652b6171dec76`](https://sepolia.etherscan.io/tx/0xbf52c0fcae68327ff2489661ebc54da34f6ff26fd334fb3c3f3652b6171dec76) | 12456571 | 2027-01-01 16:51:12 | 6,835,957 (9,030,840) |
+
+On 2026-12-31, from commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`, the
+others: that commit builds them as this one does, so the redeploy of 2027-01-01
+found each at its address and left it.
 
 | Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
 |---|---|---|---|---|
 | `P256Validator` | [`0x7be94b29e811afc79217466752ca4e47eb0adf4d1e00289aaba9024f66328259`](https://sepolia.etherscan.io/tx/0x7be94b29e811afc79217466752ca4e47eb0adf4d1e00289aaba9024f66328259) | 12448652 | 2026-12-31 10:56:48 | 2,663,902 (3,521,078) |
-| `P256RecoveryValidator` | [`0xcc39389305cd23a473f7086d0dce5d65d780aa7bfed98de4ff40bae99a0eb489`](https://sepolia.etherscan.io/tx/0xcc39389305cd23a473f7086d0dce5d65d780aa7bfed98de4ff40bae99a0eb489) | 12448653 | 2026-12-31 10:57:00 | 2,597,397 (3,433,250) |
 | `TimelockedP256RecoveryValidator` | [`0x92378a84fffe5550a195ded14b997b0670e752e006334dceda3f4fb7005be4a7`](https://sepolia.etherscan.io/tx/0x92378a84fffe5550a195ded14b997b0670e752e006334dceda3f4fb7005be4a7) | 12448654 | 2026-12-31 10:57:24 | 5,216,486 (6,892,109) |
 | `P256Signer` | [`0xa2c288f33675f1c5bf032f3bff7fa0bacabd51198cf3dacbcaed7b93848a6df6`](https://sepolia.etherscan.io/tx/0xa2c288f33675f1c5bf032f3bff7fa0bacabd51198cf3dacbcaed7b93848a6df6) | 12448655 | 2026-12-31 10:57:36 | 3,010,331 (3,978,585) |
 | `SafeNonceAssert` | [`0xa7217ee588639d233f9e49f342fa7b548db42e5a2dda935a9638645cce349ff7`](https://sepolia.etherscan.io/tx/0xa7217ee588639d233f9e49f342fa7b548db42e5a2dda935a9638645cce349ff7) | 12448656 | 2026-12-31 10:57:48 | 794,294 (1,052,009) |
 | `SafeShapes` | [`0x2c963127682a7d00d7944c9eb7e530dd8f5aaab80298ad9cbf981f80019522b0`](https://sepolia.etherscan.io/tx/0x2c963127682a7d00d7944c9eb7e530dd8f5aaab80298ad9cbf981f80019522b0) | 12448657 | 2026-12-31 10:58:00 | 3,903,223 (5,157,769) |
-| `PolicyInstall` | [`0x2b51333ba4ca8ad73c9bc0e0bd44e36eab0972782d670b78ee21f75e552f094e`](https://sepolia.etherscan.io/tx/0x2b51333ba4ca8ad73c9bc0e0bd44e36eab0972782d670b78ee21f75e552f094e) | 12448658 | 2026-12-31 10:58:12 | 22,614,275 (29,868,238) |
 | `PolicyViews` | [`0xbd374f4d6972605c25dd7789a6400a767336413e7beced2b0c2fd7512a61fdf4`](https://sepolia.etherscan.io/tx/0xbd374f4d6972605c25dd7789a6400a767336413e7beced2b0c2fd7512a61fdf4) | 12448659 | 2026-12-31 10:58:24 | 7,823,236 (10,334,675) |
-| `PolicyRecords` | [`0xb9585e3f915547b62e5275444c07d99f01b73bdd02ed9d331bca169fe2d3ba13`](https://sepolia.etherscan.io/tx/0xb9585e3f915547b62e5275444c07d99f01b73bdd02ed9d331bca169fe2d3ba13) | 12448660 | 2026-12-31 10:58:36 | 13,115,983 (17,324,461) |
-| `AgentPolicy` | [`0x46026a7081fde609497eba281a04a056e3bbbdcb49894f2eb3d72f41d4a6b7c7`](https://sepolia.etherscan.io/tx/0x46026a7081fde609497eba281a04a056e3bbbdcb49894f2eb3d72f41d4a6b7c7) | 12448661 | 2026-12-31 10:58:48 | 20,600,975 (27,209,404) |
 | `DemoCounter` | [`0xb1835a04f85488da33af7073b141ad8bcd61534ad9e6a8e2aa5e92f2758aac36`](https://sepolia.etherscan.io/tx/0xb1835a04f85488da33af7073b141ad8bcd61534ad9e6a8e2aa5e92f2758aac36) | 12448662 | 2026-12-31 10:59:00 | 720,036 (953,941) |
 | `WhitelistPaymaster` | [`0x0524dcbc4163c7d0c23e703daa3e50e69879c17c4070db6de31b494752374714`](https://sepolia.etherscan.io/tx/0x0524dcbc4163c7d0c23e703daa3e50e69879c17c4070db6de31b494752374714) | 12448663 | 2026-12-31 10:59:24 | 4,421,367 (5,842,047) |
-| `CowSwapDecoder` | [`0xfdf75194b35fda0c615a02b7902298a6e0ded96aa6e18711999ff3611b1f31a0`](https://sepolia.etherscan.io/tx/0xfdf75194b35fda0c615a02b7902298a6e0ded96aa6e18711999ff3611b1f31a0) | 12448664 | 2026-12-31 10:59:36 | 5,514,539 (7,285,729) |
-| `OneInchLimitOrderDecoder` | [`0x603b1b338e2b26601cc65fc7ea6ac2bab8bbf1c641045b35b7fe8defb5c72b05`](https://sepolia.etherscan.io/tx/0x603b1b338e2b26601cc65fc7ea6ac2bab8bbf1c641045b35b7fe8defb5c72b05) | 12448665 | 2026-12-31 10:59:48 | 5,058,453 (6,683,406) |
-| `SwapRouter02Decoder` | [`0x3a8f9f9e5b5caec335cecc7d46a57d091e5c49b3919c0b4bd285c246e3ff52ea`](https://sepolia.etherscan.io/tx/0x3a8f9f9e5b5caec335cecc7d46a57d091e5c49b3919c0b4bd285c246e3ff52ea) | 12448666 | 2026-12-31 11:00:00 | 4,086,084 (5,399,261) |
-| `SeaportBidDecoder` | [`0x19bde9a6b63b6a39d518dae84790f1c2f5c2e15054a84bd05eff6c0bb70ade06`](https://sepolia.etherscan.io/tx/0x19bde9a6b63b6a39d518dae84790f1c2f5c2e15054a84bd05eff6c0bb70ade06) | 12448667 | 2026-12-31 11:00:12 | 7,906,021 (10,444,003) |
-| `GatewayIntentDecoder` | [`0x8ee9ef86999ef6429d9abf4d9ac6938f92c7bc2a603bc40e7d437c55b25e2d7d`](https://sepolia.etherscan.io/tx/0x8ee9ef86999ef6429d9abf4d9ac6938f92c7bc2a603bc40e7d437c55b25e2d7d) | 12448668 | 2026-12-31 11:00:24 | 6,948,863 (9,179,947) |
 | `X402ChannelDecoder` | [`0xcfdf518b7a4c2c889f3c0ad5c9429125f28c05955f8a8a086be5fd33f45e620c`](https://sepolia.etherscan.io/tx/0xcfdf518b7a4c2c889f3c0ad5c9429125f28c05955f8a8a086be5fd33f45e620c) | 12448669 | 2026-12-31 11:00:36 | 6,632,809 (8,762,556) |
-| `VoucherValidator` | [`0x8b9d06e188987fd100f7d9a0f4f15448de0e7ca9857cffefaab8979c48adb099`](https://sepolia.etherscan.io/tx/0x8b9d06e188987fd100f7d9a0f4f15448de0e7ca9857cffefaab8979c48adb099) | 12448670 | 2026-12-31 11:00:48 | 6,835,957 (9,030,840) |
 
 The decoders of rules are not part of the deploy script and stay as they were
 (`contracts/script/DeployCallRules.s.sol`). Their transactions, of 2026-11-27:
@@ -1153,21 +1288,22 @@ The decoders of rules are not part of the deploy script and stay as they were
 | `CallRulesDecoder` for Compound v3's USDC market | [`0x414a520146b01fc731672a5c324db23d64998e155d93c5eff6d999722401865a`](https://sepolia.etherscan.io/tx/0x414a520146b01fc731672a5c324db23d64998e155d93c5eff6d999722401865a) |
 | `CallRulesDecoder` for Uniswap v3's position manager | [`0xd0473bc3cd3596bbc1b7e500af0456c6197d27e1ccdff3a02ea6cd308d06c2b8`](https://sepolia.etherscan.io/tx/0xd0473bc3cd3596bbc1b7e500af0456c6197d27e1ccdff3a02ea6cd308d06c2b8) |
 
-[V] The policy, its parts and the other modules, read on 2026-12-31: the code and
+[V] The policy, its parts and the other modules, read on 2027-01-01: the code and
 hashes given for [Base Sepolia](#base-sepolia-chain-84532).
 
-[V] **The venue decoders' code,** read on 2026-12-31: the build's outside the
+[V] **The venue decoders' code,** read on 2027-01-01: the build's outside the
 immutable slots, which hold this chain's venue, spender and signing domains, and
-the hash the phone's build names from core 0.4.4 on. Each answers `venue()` and
+the hash the phone's build names, from core 0.4.6 on for the decoders of that day
+and from core 0.4.4 on for the others. Each answers `venue()` and
 `spender()` with the contracts of the last table of this chain.
 
 | Contract | Runtime code | Its keccak hash |
 |---|---|---|
-| `CowSwapDecoder` | 3,423 bytes | `0x829def451aafe5b7dc7a2ce7a01f968c5980dbaac0f40650d9845d7bcf001933` |
-| `OneInchLimitOrderDecoder` | 3,114 bytes | `0x5effbcbb224c71f9179a5cedb7c10d5957a74e2373809667718cc36c8fe86f2e` |
-| `SwapRouter02Decoder` | 2,502 bytes | `0xed5fa0772e6af1aecf9425b99a283ed841522f3e3cd23f9f87d51032830d14c7` |
-| `SeaportBidDecoder` | 4,932 bytes | `0xdf11f1f458cac36f88a3adb7c7e93ca11e0d2f196d87ef4a59a5a420ea69bb4f` |
-| `GatewayIntentDecoder` | 4,342 bytes | `0xfada94e3220b8c8fe7eacf3fea5049c5c10f8c8c416ae72677b2b908a000c5e5` |
+| `CowSwapDecoder` | 3,476 bytes | `0x9166020f4b1f4d37e066ffe6176950cc34195645c2003779600bc0639211bb89` |
+| `OneInchLimitOrderDecoder` | 3,167 bytes | `0xcf9c64388a8573ba54c5234b4782784d35d0004d7eaf6afc0d093c3b8aa560b5` |
+| `SwapRouter02Decoder` | 2,555 bytes | `0xa9befbf30b979a22315d1cc728cad7e3661d223fcfd1e9b2bcdda7edefef3d67` |
+| `SeaportBidDecoder` | 4,985 bytes | `0x16acfca5e5e8de55b15138360826bff475ad91786da8a34dc2184583d1f2838b` |
+| `GatewayIntentDecoder` | 4,391 bytes | `0x47ef9cd5585fdb9d418105764725b136b6d9bd09c32c815df625e743b94da72e` |
 | `X402ChannelDecoder` | 4,122 bytes | `0x37ac3c2d10bcece7d41932fce4307c7138435c6e3b37612a41e1563709bf80b1` |
 
 No source was submitted to the explorer with the redeploy.
@@ -1176,6 +1312,16 @@ No source was submitted to the explorer with the redeploy.
 
 | Key | Address | Why it was replaced |
 |---|---|---|
+| `agentPolicyV13` | [`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`](https://sepolia.etherscan.io/address/0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3) | it asks a venue's decoder for `venue()` and `spender()` again at each registration and each reclaim, where the current one judges by what install kept, and it does not refuse by a rule of its own a call a decoder judged at the account or at the policy (#817). It answers for an ended installation's counts and totals, so a rotation off it carries them |
+| `policyInstallV6` | [`0x505E7d9Cd593995F97830be300E71F719d5397EB`](https://sepolia.etherscan.io/address/0x505E7d9Cd593995F97830be300E71F719d5397EB) | the install code of `agentPolicyV13`, replaced with it: it takes a shape judge named twice in one mandate (#819) |
+| `policyRecordsV3` | [`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`](https://sepolia.etherscan.io/address/0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F) | the records code of `agentPolicyV13`, replaced with it (#817) |
+| `p256RecoveryValidatorV4` | [`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`](https://sepolia.etherscan.io/address/0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4) | before it is the account's root it accepts from the recovery key any call whose selector the owner granted to it, and so a takeover that names another validator of the account (#816); a key on it takes the account over as before |
+| `cowSwapDecoderV3` | [`0xAEF952C21B998D595e49Fc2ee8b3835405076DA0`](https://sepolia.etherscan.io/address/0xAEF952C21B998D595e49Fc2ee8b3835405076DA0) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
+| `oneInchLimitOrderDecoderV2` | [`0x31874ceCB1772ef309AE608960699a29e17fCf04`](https://sepolia.etherscan.io/address/0x31874ceCB1772ef309AE608960699a29e17fCf04) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
+| `swapRouter02DecoderV2` | [`0x6502D364f90Ab18D4b5F00429e2Ca803A87DE80e`](https://sepolia.etherscan.io/address/0x6502D364f90Ab18D4b5F00429e2Ca803A87DE80e) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
+| `seaportBidDecoderV2` | [`0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194`](https://sepolia.etherscan.io/address/0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
+| `gatewayIntentDecoderV2` | [`0x3a125c17660468F6f9F6F5757865dF26899bCdf9`](https://sepolia.etherscan.io/address/0x3a125c17660468F6f9F6F5757865dF26899bCdf9) | its `judge` accepts a route without a minter or a destination token, under a config that lists one (#820) |
+| `voucherValidatorV1` | [`0x06ba489DDe06CAc102082aC6a769F3906AC4597a`](https://sepolia.etherscan.io/address/0x06ba489DDe06CAc102082aC6a769F3906AC4597a) | it answers for `agentPolicyV13`, replaced with it; the same source |
 | `agentPolicyV12` | [`0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`](https://sepolia.etherscan.io/address/0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37) | it announces an x402 payment, an order or a judged call when the operation runs and not where validation books it (#702), and it has no refund from a venue and refuses a call that names no amount (#674). It answers for an ended installation's counts and totals, so a rotation off it carries them |
 | `policyInstallV5` | [`0x33Ea6608713c08197CD604008eFBF11f6399253E`](https://sepolia.etherscan.io/address/0x33Ea6608713c08197CD604008eFBF11f6399253E) | the install code of `agentPolicyV12`, replaced with it |
 | `policyViewsV1` | [`0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660`](https://sepolia.etherscan.io/address/0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660) | the views' code of `agentPolicyV12`, replaced with it |
@@ -1242,6 +1388,43 @@ names the spender, and so does the CLI when the mandate's config trades at
 that venue [V the tests `a_trading_mandate_the_build_cannot_vouch_for_is_refused`
 in `mobile/owner-core` and `the_agent_never_targets_a_place_of_its_venues`
 in `agent-signer`].
+
+#### The instances of 2026-12-31 that the redeploy of 2027-01-01 replaced
+
+As commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` built them, deployed on
+2026-12-31 with the contracts of that day that stay, by
+`0x52370eE170c0E2767B32687166791973a0dE7966`, each through the CREATE2 deployer,
+every transaction successful:
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `P256RecoveryValidator` | [`0xcc39389305cd23a473f7086d0dce5d65d780aa7bfed98de4ff40bae99a0eb489`](https://sepolia.etherscan.io/tx/0xcc39389305cd23a473f7086d0dce5d65d780aa7bfed98de4ff40bae99a0eb489) | 12448653 | 2026-12-31 10:57:00 | 2,597,397 (3,433,250) |
+| `PolicyInstall` | [`0x2b51333ba4ca8ad73c9bc0e0bd44e36eab0972782d670b78ee21f75e552f094e`](https://sepolia.etherscan.io/tx/0x2b51333ba4ca8ad73c9bc0e0bd44e36eab0972782d670b78ee21f75e552f094e) | 12448658 | 2026-12-31 10:58:12 | 22,614,275 (29,868,238) |
+| `PolicyRecords` | [`0xb9585e3f915547b62e5275444c07d99f01b73bdd02ed9d331bca169fe2d3ba13`](https://sepolia.etherscan.io/tx/0xb9585e3f915547b62e5275444c07d99f01b73bdd02ed9d331bca169fe2d3ba13) | 12448660 | 2026-12-31 10:58:36 | 13,115,983 (17,324,461) |
+| `AgentPolicy` | [`0x46026a7081fde609497eba281a04a056e3bbbdcb49894f2eb3d72f41d4a6b7c7`](https://sepolia.etherscan.io/tx/0x46026a7081fde609497eba281a04a056e3bbbdcb49894f2eb3d72f41d4a6b7c7) | 12448661 | 2026-12-31 10:58:48 | 20,600,975 (27,209,404) |
+| `CowSwapDecoder` | [`0xfdf75194b35fda0c615a02b7902298a6e0ded96aa6e18711999ff3611b1f31a0`](https://sepolia.etherscan.io/tx/0xfdf75194b35fda0c615a02b7902298a6e0ded96aa6e18711999ff3611b1f31a0) | 12448664 | 2026-12-31 10:59:36 | 5,514,539 (7,285,729) |
+| `OneInchLimitOrderDecoder` | [`0x603b1b338e2b26601cc65fc7ea6ac2bab8bbf1c641045b35b7fe8defb5c72b05`](https://sepolia.etherscan.io/tx/0x603b1b338e2b26601cc65fc7ea6ac2bab8bbf1c641045b35b7fe8defb5c72b05) | 12448665 | 2026-12-31 10:59:48 | 5,058,453 (6,683,406) |
+| `SwapRouter02Decoder` | [`0x3a8f9f9e5b5caec335cecc7d46a57d091e5c49b3919c0b4bd285c246e3ff52ea`](https://sepolia.etherscan.io/tx/0x3a8f9f9e5b5caec335cecc7d46a57d091e5c49b3919c0b4bd285c246e3ff52ea) | 12448666 | 2026-12-31 11:00:00 | 4,086,084 (5,399,261) |
+| `SeaportBidDecoder` | [`0x19bde9a6b63b6a39d518dae84790f1c2f5c2e15054a84bd05eff6c0bb70ade06`](https://sepolia.etherscan.io/tx/0x19bde9a6b63b6a39d518dae84790f1c2f5c2e15054a84bd05eff6c0bb70ade06) | 12448667 | 2026-12-31 11:00:12 | 7,906,021 (10,444,003) |
+| `GatewayIntentDecoder` | [`0x8ee9ef86999ef6429d9abf4d9ac6938f92c7bc2a603bc40e7d437c55b25e2d7d`](https://sepolia.etherscan.io/tx/0x8ee9ef86999ef6429d9abf4d9ac6938f92c7bc2a603bc40e7d437c55b25e2d7d) | 12448668 | 2026-12-31 11:00:24 | 6,948,863 (9,179,947) |
+| `VoucherValidator` | [`0x8b9d06e188987fd100f7d9a0f4f15448de0e7ca9857cffefaab8979c48adb099`](https://sepolia.etherscan.io/tx/0x8b9d06e188987fd100f7d9a0f4f15448de0e7ca9857cffefaab8979c48adb099) | 12448670 | 2026-12-31 11:00:48 | 6,835,957 (9,030,840) |
+
+[V] Their code, as read from this chain on 2026-12-31 after its transactions:
+
+| Contract | Runtime code | Its keccak hash |
+|---|---|---|
+| `AgentPolicy` | 13,170 bytes | `0x4bbb5759e8abb8da14bfc985f01d7f56dab438b6c689e917f5f1135a6a65c3c5` |
+| `PolicyInstall` | 14,484 bytes | `0xf4af3c729c41ffa2ba028389302e9f3ca75007b1c295f0a6d639ac76110745a4` |
+| `PolicyRecords` | 8,343 bytes | `0x7e06d1644cfbad10c70140ecee01079ba34bc645c3d19d6f8e3a4348b7092a62` |
+| `P256RecoveryValidator` | 1,543 bytes | `0x0de082da493fff966ab8227a18f4070bcf0d8a1d0d933fa684d2e29421a7e8f7` |
+| `CowSwapDecoder` | 3,423 bytes | `0x829def451aafe5b7dc7a2ce7a01f968c5980dbaac0f40650d9845d7bcf001933` |
+| `OneInchLimitOrderDecoder` | 3,114 bytes | `0x5effbcbb224c71f9179a5cedb7c10d5957a74e2373809667718cc36c8fe86f2e` |
+| `SwapRouter02Decoder` | 2,502 bytes | `0xed5fa0772e6af1aecf9425b99a283ed841522f3e3cd23f9f87d51032830d14c7` |
+| `SeaportBidDecoder` | 4,932 bytes | `0xdf11f1f458cac36f88a3adb7c7e93ca11e0d2f196d87ef4a59a5a420ea69bb4f` |
+| `GatewayIntentDecoder` | 4,342 bytes | `0xfada94e3220b8c8fe7eacf3fea5049c5c10f8c8c416ae72677b2b908a000c5e5` |
+| `VoucherValidator` | 4,278 bytes | `0xa8d2740ccd890d71de7c665d078b56028eabf73881b0e3cb0e7d27215f8e9ec9` |
+
+What each lacks is in the table above.
 
 #### The instances current until 2026-12-31, as they were deployed and read back
 
@@ -1389,36 +1572,50 @@ chains, at the same addresses. The tables are written from
 | Contract | Address | What it is |
 |---|---|---|
 | `P256Validator` | [`0xb273D9a23DaAa333E64db1ab19777E10bAC621D1`](https://explorer.testnet.arc.io/address/0xb273D9a23DaAa333E64db1ab19777E10bAC621D1) | the owner key: the account's root validator |
-| `P256RecoveryValidator` | [`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`](https://explorer.testnet.arc.io/address/0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4) | the cold recovery key, granted only `changeRootValidator` |
+| `P256RecoveryValidator` | [`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`](https://explorer.testnet.arc.io/address/0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0) | the cold recovery key, granted only `changeRootValidator` |
 | `TimelockedP256RecoveryValidator` | [`0x197D696d5f8001ECFFA033B6c90f5Df5398290Be`](https://explorer.testnet.arc.io/address/0x197D696d5f8001ECFFA033B6c90f5Df5398290Be) | the recovery key behind a delay the owner chose, between 10 minutes and 30 days: a takeover is started on chain and can be made only once the delay has passed; granted only `changeRootValidator` |
 | `P256Signer` | [`0xDe183670683619450b54123e5E922a8A59750493`](https://explorer.testnet.arc.io/address/0xDe183670683619450b54123e5E922a8A59750493) | the agent key, as one Kernel permission |
-| `AgentPolicy` | [`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`](https://explorer.testnet.arc.io/address/0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3) | the agent's mandate, with every feature of the instance on the other chains |
-| `PolicyInstall` | [`0x505E7d9Cd593995F97830be300E71F719d5397EB`](https://explorer.testnet.arc.io/address/0x505E7d9Cd593995F97830be300E71F719d5397EB) | the policy's install code, with `setGuardian` and `pause`: the policy runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
+| `AgentPolicy` | [`0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8`](https://explorer.testnet.arc.io/address/0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8) | the agent's mandate, with every feature of the instance on the other chains |
+| `PolicyInstall` | [`0xF85106135c2becaE384C19677927099beC784B7b`](https://explorer.testnet.arc.io/address/0xF85106135c2becaE384C19677927099beC784B7b) | the policy's install code, with `setGuardian` and `pause`: the policy runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
 | `PolicyViews` | [`0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b`](https://explorer.testnet.arc.io/address/0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b) | the policy's views: the policy's fallback runs it by DELEGATECALL; nobody calls it (`VIEWS()` on the policy answers it) |
-| `PolicyRecords` | [`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`](https://explorer.testnet.arc.io/address/0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F) | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization: the policy runs it by DELEGATECALL; nobody calls it (`RECORDS()` on the policy answers it) |
+| `PolicyRecords` | [`0xB057b23cd583D79B44205454533c847FaF17fbD3`](https://explorer.testnet.arc.io/address/0xB057b23cd583D79B44205454533c847FaF17fbD3) | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization: the policy runs it by DELEGATECALL; nobody calls it (`RECORDS()` on the policy answers it) |
 | `SafeShapes` | [`0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14`](https://explorer.testnet.arc.io/address/0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14) | the shape judge for Safes; a mandate pins it by address and code hash |
 | `CallRulesDecoder` for CCTP's messenger | [`0xC5135aC6A911B692173F2626dD57ff1D80d16F62`](https://explorer.testnet.arc.io/address/0xC5135aC6A911B692173F2626dD57ff1D80d16F62) | holds each argument of a call at Circle's `TokenMessengerV2` to the owner's rule (`callRulesCctpMessenger` in the file) |
 | `CallRulesDecoder` for USYC's Teller | [`0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438`](https://explorer.testnet.arc.io/address/0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438) | the same for the Teller where USYC is bought and sold (`callRulesUsycTeller` in the file) |
-| `GatewayIntentDecoder` | [`0x3a125c17660468F6f9F6F5757865dF26899bCdf9`](https://explorer.testnet.arc.io/address/0x3a125c17660468F6f9F6F5757865dF26899bCdf9) | judges a transfer at Circle's Gateway (a burn intent of the account) and a deposit into its wallet for the policy (`gatewayIntentDecoder` in the file); the phone shows its mandates from core 0.3.18 on |
+| `GatewayIntentDecoder` | [`0xB203b623D276c6655d7EB472511956E80cdc4cf0`](https://explorer.testnet.arc.io/address/0xB203b623D276c6655d7EB472511956E80cdc4cf0) | judges a transfer at Circle's Gateway (a burn intent of the account) and a deposit into its wallet for the policy (`gatewayIntentDecoder` in the file); the phone shows its mandates from core 0.3.18 on |
 | `SafeNonceAssert` | [`0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0`](https://explorer.testnet.arc.io/address/0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0) | the replay guard of an agent's Safe transaction |
 | `WhitelistPaymaster` | [`0x38Ee9954eF664b6B5CEA0106bba6392E0551410a`](https://explorer.testnet.arc.io/address/0x38Ee9954eF664b6B5CEA0106bba6392E0551410a) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://explorer.testnet.arc.io/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
 | `DemoCounter` | [`0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3`](https://explorer.testnet.arc.io/address/0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3) | a demo target, with no rights over anything |
 | `JobEscrowDecoder` | [`0x63C043e2C40E708a92277c080E86Bdd327fa5596`](https://explorer.testnet.arc.io/address/0x63C043e2C40E708a92277c080E86Bdd327fa5596) | judges the calls the account makes as the client of an ERC-8183 job escrow for the policy (`jobEscrowDecoder` in the file); the phone shows its mandates from core 0.4.4 on |
 | `X402ChannelDecoder` | [`0x868dF070c2BC1a4B5597402eD7934f89c0Ae0bf0`](https://explorer.testnet.arc.io/address/0x868dF070c2BC1a4B5597402eD7934f89c0Ae0bf0) | judges a deposit into a payment channel of x402's `batch-settlement` scheme, and its withdrawal, for the policy (`x402ChannelDecoder` in the file); the phone shows its mandates from core 0.4.4 on |
-| `VoucherValidator` | [`0x06ba489DDe06CAc102082aC6a769F3906AC4597a`](https://explorer.testnet.arc.io/address/0x06ba489DDe06CAc102082aC6a769F3906AC4597a) | answers for the vouchers an agent signs on such channels, up to what the mandate was charged for; installed once an account by its owner; it reads the `AgentPolicy` and the `P256Signer` of this table |
+| `VoucherValidator` | [`0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6`](https://explorer.testnet.arc.io/address/0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6) | answers for the vouchers an agent signs on such channels, up to what the mandate was charged for; installed once an account by its owner; it reads the `AgentPolicy` and the `P256Signer` of this table |
 
-As commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` builds them, every contract
+As commit `3b9ce1a843149b4bc276110018a649c45d702728` builds them, every contract
 at `VERSION` 0.1.0, deployed by `0x52370eE170c0E2767B32687166791973a0dE7966`
-through the CREATE2 deployer. Fourteen of them are the contracts of
+through the CREATE2 deployer, every transaction successful.
+
+On 2027-01-01, the five whose code that commit builds anew since the redeploy of
+2026-12-31, and `VoucherValidator`, whose creation code holds the policy's
+address:
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `P256RecoveryValidator` | [`0x652fd8371ce8d87241eb359eefae6ca77d33f9f0f6978fe5623a195454faf625`](https://explorer.testnet.arc.io/tx/0x652fd8371ce8d87241eb359eefae6ca77d33f9f0f6978fe5623a195454faf625) | 80426030 | 2027-01-01 16:54:14 | 471,535 (625,762) |
+| `PolicyInstall` | [`0x1b4733704fb09b34556cbac9c5fed4c1e9f4f833c022e68a85ad72000eaaac57`](https://explorer.testnet.arc.io/tx/0x1b4733704fb09b34556cbac9c5fed4c1e9f4f833c022e68a85ad72000eaaac57) | 80426033 | 2027-01-01 16:54:15 | 3,227,743 (4,265,706) |
+| `PolicyRecords` | [`0xd3f3aaf8af37ac52fa06fc3420e4f9996dca90dd7b42dcc06cc2bb9294f298c7`](https://explorer.testnet.arc.io/tx/0xd3f3aaf8af37ac52fa06fc3420e4f9996dca90dd7b42dcc06cc2bb9294f298c7) | 80426035 | 2027-01-01 16:54:16 | 1,828,796 (2,418,209) |
+| `AgentPolicy` | [`0x832bcb9afbce7b0092855857e5263d202e4e3a18a86b15e3630b23872a6f5aa8`](https://explorer.testnet.arc.io/tx/0x832bcb9afbce7b0092855857e5263d202e4e3a18a86b15e3630b23872a6f5aa8) | 80426038 | 2027-01-01 16:54:18 | 2,929,978 (3,872,468) |
+| `GatewayIntentDecoder` | [`0xeff0273a4c7fa5f33e646e64eaacfe64a95a9cb007c60dbf4a2babfbb5879d1f`](https://explorer.testnet.arc.io/tx/0xeff0273a4c7fa5f33e646e64eaacfe64a95a9cb007c60dbf4a2babfbb5879d1f) | 80426040 | 2027-01-01 16:54:19 | 1,025,301 (1,357,085) |
+| `VoucherValidator` | [`0x97396654d136545c7998f60cc4d830e62e61cf6e6a8cac5f17acb3d5833392fe`](https://explorer.testnet.arc.io/tx/0x97396654d136545c7998f60cc4d830e62e61cf6e6a8cac5f17acb3d5833392fe) | 80426043 | 2027-01-01 16:54:20 | 986,813 (1,306,256) |
+
+Nine of the others are contracts of
 [the trial of 2026-12-28](#a-trial-of-the-source-after-v010-pre5-2026-12-28), which
-has their transactions: the commit of that trial builds each the same, so the
-redeploy of 2026-12-31 found them at their addresses and left them. It deployed the
-two that came after the trial:
+has their transactions, and `X402ChannelDecoder` is of the redeploy of 2026-12-31:
+the commit of each builds them as this one does, so the redeploy of 2027-01-01
+found them at their addresses and left them.
 
 | Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
 |---|---|---|---|---|
 | `X402ChannelDecoder` | [`0xc1ac99e3206bd03cad4400c74e0e0f9cbef49ade81560fd8ed9fc3e0d2063a40`](https://explorer.testnet.arc.io/tx/0xc1ac99e3206bd03cad4400c74e0e0f9cbef49ade81560fd8ed9fc3e0d2063a40) | 80211179 | 2026-12-31 11:03:47 | 990,325 (1,310,894) |
-| `VoucherValidator` | [`0x7217a95b83e7f6adc82952f5a17a0633581365be04c5e70899d829499f634660`](https://explorer.testnet.arc.io/tx/0x7217a95b83e7f6adc82952f5a17a0633581365be04c5e70899d829499f634660) | 80211180 | 2026-12-31 11:03:48 | 986,813 (1,306,256) |
 
 The decoders of rules are not part of the deploy script and stay as they were
 (`contracts/script/DeployCallRules.s.sol`). Their transactions, of 2026-11-27 (USYC's
@@ -1429,17 +1626,18 @@ The decoders of rules are not part of the deploy script and stay as they were
 | `CallRulesDecoder` for CCTP's messenger | [`0xc6dd90aa8fe64fa33d098f62ba6ec678bf6260f7389f290a6a32e92a887c4879`](https://explorer.testnet.arc.io/tx/0xc6dd90aa8fe64fa33d098f62ba6ec678bf6260f7389f290a6a32e92a887c4879) |
 | `CallRulesDecoder` for USYC's Teller | [`0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310`](https://explorer.testnet.arc.io/tx/0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310) |
 
-[V] The policy, its parts and the other modules, read on 2026-12-31: the code and
+[V] The policy, its parts and the other modules, read on 2027-01-01: the code and
 hashes given for [Base Sepolia](#base-sepolia-chain-84532).
 
-[V] **The venue decoders' code,** read on 2026-12-31: the build's outside the
+[V] **The venue decoders' code,** read on 2027-01-01: the build's outside the
 immutable slots, which hold this chain's venue, spender and signing domains, and
-the hash the phone's build names from core 0.4.4 on. Each answers `venue()` and
+the hash the phone's build names, from core 0.4.6 on for the decoders of that day
+and from core 0.4.4 on for the others. Each answers `venue()` and
 `spender()` with the contracts of the last table of this chain.
 
 | Contract | Runtime code | Its keccak hash |
 |---|---|---|
-| `GatewayIntentDecoder` | 4,342 bytes | `0xb1382ec12bca6811dfca9b84fda9ee95176f5592666b3c335e2a77162207b43d` |
+| `GatewayIntentDecoder` | 4,391 bytes | `0x972dc9d7c9532dd4f48dd54aced4ea7c27d1017d6d920f99c1bfc0852c3ce6f8` |
 | `X402ChannelDecoder` | 4,122 bytes | `0xeaab0df3c75edc8199930641d35e2b0acb55bf8ca78b815e544b0b3a1e2ca6df` |
 | `JobEscrowDecoder` | 3,088 bytes | `0x50163776bd6d2c81e081f689b7c54bddf0920f1be057eb7b1e38411d4082cc5e` |
 
@@ -1490,10 +1688,13 @@ token's (AK8-11); on the instance of 2026-12-22 the native charge stayed.
 The source as it stood after the changes to the contracts since that release
 (#702, #717, #674, fewer storage reads, the compiler's newer mode), deployed
 beside the instances of that time to be tried on a network before it was audited.
-Built from `1bbeadf143ba06240fc92db7a8fd2f30ec7c1423`. **Since 2026-12-31 these are the
-instances of record here:** `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`, the commit of the
+Built from `1bbeadf143ba06240fc92db7a8fd2f30ec7c1423`. **From 2026-12-31 these were the
+instances of record here:** `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`, the commit of that
 redeploy, builds each of them the same, so its script found them at their
-addresses and `contracts/deployments/5042002.json` names them.
+addresses and `contracts/deployments/5042002.json` named them. Nine still are.
+The redeploy of 2027-01-01 replaced `P256RecoveryValidator`, `PolicyInstall`,
+`PolicyRecords`, `AgentPolicy` and `GatewayIntentDecoder`, which the file keeps
+under their versioned keys.
 
 | Contract | Address | Transaction |
 |---|---|---|
@@ -1554,6 +1755,12 @@ record of that time to these. No source was submitted to the explorer.
 
 | Key | Address | Why it was replaced |
 |---|---|---|
+| `agentPolicyV8` | [`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`](https://explorer.testnet.arc.io/address/0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3) | it asks a venue's decoder for `venue()` and `spender()` again at each registration and each reclaim, where the current one judges by what install kept, and it does not refuse by a rule of its own a call a decoder judged at the account or at the policy (#817). It answers for an ended installation's counts and totals, so a rotation off it carries them |
+| `policyInstallV6` | [`0x505E7d9Cd593995F97830be300E71F719d5397EB`](https://explorer.testnet.arc.io/address/0x505E7d9Cd593995F97830be300E71F719d5397EB) | the install code of `agentPolicyV8`, replaced with it: it takes a shape judge named twice in one mandate (#819) |
+| `policyRecordsV3` | [`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`](https://explorer.testnet.arc.io/address/0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F) | the records code of `agentPolicyV8`, replaced with it (#817) |
+| `p256RecoveryValidatorV3` | [`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`](https://explorer.testnet.arc.io/address/0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4) | before it is the account's root it accepts from the recovery key any call whose selector the owner granted to it, and so a takeover that names another validator of the account (#816); a key on it takes the account over as before |
+| `gatewayIntentDecoderV2` | [`0x3a125c17660468F6f9F6F5757865dF26899bCdf9`](https://explorer.testnet.arc.io/address/0x3a125c17660468F6f9F6F5757865dF26899bCdf9) | its `judge` accepts a route without a minter or a destination token, under a config that lists one (#820) |
+| `voucherValidatorV1` | [`0x06ba489DDe06CAc102082aC6a769F3906AC4597a`](https://explorer.testnet.arc.io/address/0x06ba489DDe06CAc102082aC6a769F3906AC4597a) | it answers for `agentPolicyV8`, replaced with it; the same source |
 | `agentPolicyV7` | [`0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`](https://explorer.testnet.arc.io/address/0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37) | it announces an x402 payment, an order or a judged call when the operation runs and not where validation books it (#702), and it has no refund from a venue and refuses a call that names no amount (#674). It answers for an ended installation's counts and totals, so a rotation off it carries them |
 | `policyInstallV5` | [`0x33Ea6608713c08197CD604008eFBF11f6399253E`](https://explorer.testnet.arc.io/address/0x33Ea6608713c08197CD604008eFBF11f6399253E) | the install code of `agentPolicyV7`, replaced with it |
 | `policyViewsV1` | [`0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660`](https://explorer.testnet.arc.io/address/0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660) | the views' code of `agentPolicyV7`, replaced with it |
@@ -1581,6 +1788,30 @@ record of that time to these. No source was submitted to the explorer.
 | `p256ValidatorV1` | [`0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`](https://explorer.testnet.arc.io/address/0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63) | it is from before the rule of #577: it stores the curve's point with x = 0 at install and then reads it as no key. Built from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`, deployed on 2026-11-27 in transaction [`0x7481603778e793e4689c7f198cfecebde5f1fa856dd9a75f0a0a741f00a53acf`](https://explorer.testnet.arc.io/tx/0x7481603778e793e4689c7f198cfecebde5f1fa856dd9a75f0a0a741f00a53acf), replaced on 2026-12-24 |
 | `p256RecoveryValidatorV1` | [`0xb7a06e6c7B5cC9852578EF89f38d161C31218047`](https://explorer.testnet.arc.io/address/0xb7a06e6c7B5cC9852578EF89f38d161C31218047) | it is from before the rule of #577: it stores the curve's point with x = 0 at install and then reads it as no key. Built from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`, deployed on 2026-11-27 in transaction [`0xf24b92cd3c6ade2b49fad64e80cd0b5f873461a42aa9ddaa17ce2f7fde9e6579`](https://explorer.testnet.arc.io/tx/0xf24b92cd3c6ade2b49fad64e80cd0b5f873461a42aa9ddaa17ce2f7fde9e6579), replaced on 2026-12-24 |
 | `p256SignerV1` | [`0xd88d25Ca3e042A28893781935756ee90Bc2d2769`](https://explorer.testnet.arc.io/address/0xd88d25Ca3e042A28893781935756ee90Bc2d2769) | it is from before the rule of #577: it stores the curve's point with x = 0 at install and then reads it as no key. Built from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`, deployed on 2026-11-27 in transaction [`0xf3306255854ee15e4b8aa0eaacebde088974ed35d377cfff53362ac1935648cd`](https://explorer.testnet.arc.io/tx/0xf3306255854ee15e4b8aa0eaacebde088974ed35d377cfff53362ac1935648cd), replaced on 2026-12-24 |
+
+#### The instances of 2026-12-31 that the redeploy of 2027-01-01 replaced
+
+As commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` builds them. Five of them were
+deployed by [the trial of 2026-12-28](#a-trial-of-the-source-after-v010-pre5-2026-12-28),
+which has their transactions, and `VoucherValidator` by the redeploy of
+2026-12-31:
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `VoucherValidator` | [`0x7217a95b83e7f6adc82952f5a17a0633581365be04c5e70899d829499f634660`](https://explorer.testnet.arc.io/tx/0x7217a95b83e7f6adc82952f5a17a0633581365be04c5e70899d829499f634660) | 80211180 | 2026-12-31 11:03:48 | 986,813 (1,306,256) |
+
+[V] Their code, as read from this chain on 2026-12-31 after its transactions:
+
+| Contract | Runtime code | Its keccak hash |
+|---|---|---|
+| `AgentPolicy` | 13,170 bytes | `0x4bbb5759e8abb8da14bfc985f01d7f56dab438b6c689e917f5f1135a6a65c3c5` |
+| `PolicyInstall` | 14,484 bytes | `0xf4af3c729c41ffa2ba028389302e9f3ca75007b1c295f0a6d639ac76110745a4` |
+| `PolicyRecords` | 8,343 bytes | `0x7e06d1644cfbad10c70140ecee01079ba34bc645c3d19d6f8e3a4348b7092a62` |
+| `P256RecoveryValidator` | 1,543 bytes | `0x0de082da493fff966ab8227a18f4070bcf0d8a1d0d933fa684d2e29421a7e8f7` |
+| `GatewayIntentDecoder` | 4,342 bytes | `0xb1382ec12bca6811dfca9b84fda9ee95176f5592666b3c335e2a77162207b43d` |
+| `VoucherValidator` | 4,278 bytes | `0xa8d2740ccd890d71de7c665d078b56028eabf73881b0e3cb0e7d27215f8e9ec9` |
+
+What each lacks is in the table above.
 
 #### The instances current until 2026-12-31, as they were deployed and read back
 
@@ -1868,57 +2099,67 @@ are in
 | Contract | Address | What it is |
 |---|---|---|
 | `P256Validator` | [`0xb273D9a23DaAa333E64db1ab19777E10bAC621D1`](https://testnet.bscscan.com/address/0xb273D9a23DaAa333E64db1ab19777E10bAC621D1) | the owner key: the account's root validator |
-| `P256RecoveryValidator` | [`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`](https://testnet.bscscan.com/address/0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4) | the cold recovery key, granted only `changeRootValidator` |
+| `P256RecoveryValidator` | [`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`](https://testnet.bscscan.com/address/0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0) | the cold recovery key, granted only `changeRootValidator` |
 | `TimelockedP256RecoveryValidator` | [`0x197D696d5f8001ECFFA033B6c90f5Df5398290Be`](https://testnet.bscscan.com/address/0x197D696d5f8001ECFFA033B6c90f5Df5398290Be) | the recovery key behind a delay the owner chose, between 10 minutes and 30 days: a takeover is started on chain and can be made only once the delay has passed; granted only `changeRootValidator` |
 | `P256Signer` | [`0xDe183670683619450b54123e5E922a8A59750493`](https://testnet.bscscan.com/address/0xDe183670683619450b54123e5E922a8A59750493) | the agent key, as one Kernel permission |
-| `AgentPolicy` | [`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`](https://testnet.bscscan.com/address/0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3) | the agent's mandate, the instance current on the other four chains, with every feature it has there |
-| `PolicyInstall` | [`0x505E7d9Cd593995F97830be300E71F719d5397EB`](https://testnet.bscscan.com/address/0x505E7d9Cd593995F97830be300E71F719d5397EB) | the policy's install code, with `setGuardian` and `pause`: the policy runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
+| `AgentPolicy` | [`0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8`](https://testnet.bscscan.com/address/0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8) | the agent's mandate, the instance current on the other four chains, with every feature it has there |
+| `PolicyInstall` | [`0xF85106135c2becaE384C19677927099beC784B7b`](https://testnet.bscscan.com/address/0xF85106135c2becaE384C19677927099beC784B7b) | the policy's install code, with `setGuardian` and `pause`: the policy runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
 | `PolicyViews` | [`0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b`](https://testnet.bscscan.com/address/0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b) | the policy's views: the policy's fallback runs it by DELEGATECALL; nobody calls it (`VIEWS()` on the policy answers it) |
-| `PolicyRecords` | [`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`](https://testnet.bscscan.com/address/0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F) | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization: the policy runs it by DELEGATECALL; nobody calls it (`RECORDS()` on the policy answers it) |
+| `PolicyRecords` | [`0xB057b23cd583D79B44205454533c847FaF17fbD3`](https://testnet.bscscan.com/address/0xB057b23cd583D79B44205454533c847FaF17fbD3) | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization: the policy runs it by DELEGATECALL; nobody calls it (`RECORDS()` on the policy answers it) |
 | `SafeShapes` | [`0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14`](https://testnet.bscscan.com/address/0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14) | the shape judge for Safes; a mandate pins it by address and code hash |
-| `SwapRouter02Decoder` | [`0xF63f9A3E26227E1E5831E39E8fd035ab966bc99D`](https://testnet.bscscan.com/address/0xF63f9A3E26227E1E5831E39E8fd035ab966bc99D) | judges a swap at PancakeSwap's SmartRouter, which takes SwapRouter02's `exactInputSingle` and which the account calls itself |
-| `SeaportBidDecoder` | [`0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194`](https://testnet.bscscan.com/address/0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194) | reads a bid for an NFT at Seaport for the policy; no tool of ours builds a bid ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)) |
+| `SwapRouter02Decoder` | [`0xA9325C70934886AE64dFc564F71B83B590d005b9`](https://testnet.bscscan.com/address/0xA9325C70934886AE64dFc564F71B83B590d005b9) | judges a swap at PancakeSwap's SmartRouter, which takes SwapRouter02's `exactInputSingle` and which the account calls itself |
+| `SeaportBidDecoder` | [`0xD15ebf123367FCa1fdb97034d2f18E3DA5108DD7`](https://testnet.bscscan.com/address/0xD15ebf123367FCa1fdb97034d2f18E3DA5108DD7) | reads a bid for an NFT at Seaport for the policy; no tool of ours builds a bid ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)) |
 | `SafeNonceAssert` | [`0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0`](https://testnet.bscscan.com/address/0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0) | the replay guard of an agent's Safe transaction |
 | `WhitelistPaymaster` | [`0x38Ee9954eF664b6B5CEA0106bba6392E0551410a`](https://testnet.bscscan.com/address/0x38Ee9954eF664b6B5CEA0106bba6392E0551410a) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://testnet.bscscan.com/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
 | `DemoCounter` | [`0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3`](https://testnet.bscscan.com/address/0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3) | a demo target, with no rights over anything |
 
-As commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` builds them, every contract
-at `VERSION` 0.1.0, deployed on 2026-12-31 with `contracts/script/Deploy.s.sol` and
+As commit `3b9ce1a843149b4bc276110018a649c45d702728` builds them, every contract
+at `VERSION` 0.1.0, deployed with `contracts/script/Deploy.s.sol` and
 `REDEPLOY=true` by `0x52370eE170c0E2767B32687166791973a0dE7966`,
 each through the CREATE2 deployer, every transaction successful. Every contract is at the address it
 has on Base Sepolia but the swap decoder, created with this chain's router.
 `X402ChannelDecoder` and `VoucherValidator` are not here: the chain has no USDC of
 Circle's for a channel.
 
+On 2027-01-01, the six whose code that commit builds anew since the redeploy of
+2026-12-31:
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `P256RecoveryValidator` | [`0x071d72e0199fadf14dc8e04a5b6980ab6ded586bbeec2425c5cef5b0bbd3c96e`](https://testnet.bscscan.com/tx/0x071d72e0199fadf14dc8e04a5b6980ab6ded586bbeec2425c5cef5b0bbd3c96e) | 151912361 | 2027-01-01 16:57:49 | 471,535 (625,762) |
+| `PolicyInstall` | [`0x3065420d4667bef067494ed96034c9a8dd6719d3ed4479e3e21a39cb0fe1b1c8`](https://testnet.bscscan.com/tx/0x3065420d4667bef067494ed96034c9a8dd6719d3ed4479e3e21a39cb0fe1b1c8) | 151912368 | 2027-01-01 16:57:52 | 3,227,743 (4,265,706) |
+| `PolicyRecords` | [`0x86dcc95bf98fa6470eca7aac6bbabfc7836b1a4d65ab7c02585fd0fefd7339e2`](https://testnet.bscscan.com/tx/0x86dcc95bf98fa6470eca7aac6bbabfc7836b1a4d65ab7c02585fd0fefd7339e2) | 151912373 | 2027-01-01 16:57:54 | 1,828,796 (2,418,209) |
+| `AgentPolicy` | [`0xbbc9a17168ea5e7b4125ce4f925113956522ea0f4d9e444972c390ec9383ec08`](https://testnet.bscscan.com/tx/0xbbc9a17168ea5e7b4125ce4f925113956522ea0f4d9e444972c390ec9383ec08) | 151912377 | 2027-01-01 16:57:56 | 2,929,978 (3,872,468) |
+| `SwapRouter02Decoder` | [`0x6f89f348c8713654849d4b74fffdf1cac4e5e2652ef88dfa355392369f7004ab`](https://testnet.bscscan.com/tx/0x6f89f348c8713654849d4b74fffdf1cac4e5e2652ef88dfa355392369f7004ab) | 151912381 | 2027-01-01 16:57:58 | 611,306 (810,348) |
+| `SeaportBidDecoder` | [`0x1d8f9713cc61ce27c1132be7b20a49dcfbbc33bb48b4d7ea5ea28f31579f9f1d`](https://testnet.bscscan.com/tx/0x1d8f9713cc61ce27c1132be7b20a49dcfbbc33bb48b4d7ea5ea28f31579f9f1d) | 151912386 | 2027-01-01 16:58:00 | 1,198,360 (1,585,633) |
+
+On 2026-12-31, from commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`, the
+others: that commit builds them as this one does, so the redeploy of 2027-01-01
+found each at its address and left it.
+
 | Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
 |---|---|---|---|---|
 | `P256Validator` | [`0xeadb5a89ebc7f8954fcd937dafefffb7fd70582d26493872acbedc868bc991af`](https://testnet.bscscan.com/tx/0xeadb5a89ebc7f8954fcd937dafefffb7fd70582d26493872acbedc868bc991af) | 151674089 | 2026-12-31 11:07:13 | 396,622 (526,830) |
-| `P256RecoveryValidator` | [`0xe5a085711671f01cc168d30decd9eb2c58348997c7e46ba6e9bde84af466128a`](https://testnet.bscscan.com/tx/0xe5a085711671f01cc168d30decd9eb2c58348997c7e46ba6e9bde84af466128a) | 151674094 | 2026-12-31 11:07:15 | 387,313 (514,536) |
 | `TimelockedP256RecoveryValidator` | [`0xcbb9912f75993d0ae83deb0db1a7a1f6c94c326382a0ea2a1d4586c140980d0e`](https://testnet.bscscan.com/tx/0xcbb9912f75993d0ae83deb0db1a7a1f6c94c326382a0ea2a1d4586c140980d0e) | 151674100 | 2026-12-31 11:07:18 | 755,724 (1,001,072) |
 | `P256Signer` | [`0x73829df48c1fb8d6f9c41565594b3c71a252ccc3d7207c1a7a11f325de9f05dd`](https://testnet.bscscan.com/tx/0x73829df48c1fb8d6f9c41565594b3c71a252ccc3d7207c1a7a11f325de9f05dd) | 151674105 | 2026-12-31 11:07:20 | 445,089 (590,837) |
 | `SafeNonceAssert` | [`0x77731d411068fb9baa12d9f0d80b7db2e66d557e5fd6af75e649bb85fbd1c61b`](https://testnet.bscscan.com/tx/0x77731d411068fb9baa12d9f0d80b7db2e66d557e5fd6af75e649bb85fbd1c61b) | 151674108 | 2026-12-31 11:07:22 | 135,212 (178,687) |
 | `SafeShapes` | [`0x7669b1374ed0955ada595795f97196c53b112fb4fcd801d4f9628a4d94b7f738`](https://testnet.bscscan.com/tx/0x7669b1374ed0955ada595795f97196c53b112fb4fcd801d4f9628a4d94b7f738) | 151674113 | 2026-12-31 11:07:24 | 570,463 (756,410) |
-| `PolicyInstall` | [`0xbcc040b001d6d3da36901ff336d16790c7e6303e47fb572d3ca25f168867345b`](https://testnet.bscscan.com/tx/0xbcc040b001d6d3da36901ff336d16790c7e6303e47fb572d3ca25f168867345b) | 151674120 | 2026-12-31 11:07:27 | 3,190,237 (4,216,175) |
 | `PolicyViews` | [`0x0257baec20e2ed32f2b234951f7ba757ad4811fc8bc41043af0cb40a9777d672`](https://testnet.bscscan.com/tx/0x0257baec20e2ed32f2b234951f7ba757ad4811fc8bc41043af0cb40a9777d672) | 151674123 | 2026-12-31 11:07:28 | 1,119,782 (1,481,859) |
-| `PolicyRecords` | [`0x5ec8f85f50a3fdadac690ac51f71de269a89c948a3c942bdcae248676c5ce4b9`](https://testnet.bscscan.com/tx/0x5ec8f85f50a3fdadac690ac51f71de269a89c948a3c942bdcae248676c5ce4b9) | 151674128 | 2026-12-31 11:07:31 | 1,860,627 (2,460,246) |
-| `AgentPolicy` | [`0xdbead0a770d8665b4e9976066a32f410196e8affbca6aca10b2af6db950c75c1`](https://testnet.bscscan.com/tx/0xdbead0a770d8665b4e9976066a32f410196e8affbca6aca10b2af6db950c75c1) | 151674133 | 2026-12-31 11:07:33 | 2,922,803 (3,862,992) |
 | `DemoCounter` | [`0xaec9c1d79f1a90ae291bd247f3aa0fbe1121c7ca67523ca4d839bbae9e09d0ec`](https://testnet.bscscan.com/tx/0xaec9c1d79f1a90ae291bd247f3aa0fbe1121c7ca67523ca4d839bbae9e09d0ec) | 151674138 | 2026-12-31 11:07:35 | 124,800 (163,641) |
 | `WhitelistPaymaster` | [`0x53ef975a1623f69424977b7787bdd5e902f62b42f9eb50b2ffa0a545686ba3b3`](https://testnet.bscscan.com/tx/0x53ef975a1623f69424977b7787bdd5e902f62b42f9eb50b2ffa0a545686ba3b3) | 151674142 | 2026-12-31 11:07:37 | 660,989 (875,962) |
-| `SwapRouter02Decoder` | [`0xf9d1d7ac1028c43d9aa675163dcfbb573572c320bbf951a20af77d565ba2a2f6`](https://testnet.bscscan.com/tx/0xf9d1d7ac1028c43d9aa675163dcfbb573572c320bbf951a20af77d565ba2a2f6) | 151674146 | 2026-12-31 11:07:39 | 599,850 (795,219) |
-| `SeaportBidDecoder` | [`0x443a93353460e6a2ad55df6484e2318dfed93301b0a23e91702f719d7d74a34d`](https://testnet.bscscan.com/tx/0x443a93353460e6a2ad55df6484e2318dfed93301b0a23e91702f719d7d74a34d) | 151674152 | 2026-12-31 11:07:41 | 1,186,731 (1,570,275) |
 
-[V] The policy, its parts and the other modules, read on 2026-12-31: the code and
+[V] The policy, its parts and the other modules, read on 2027-01-01: the code and
 hashes given for [Base Sepolia](#base-sepolia-chain-84532).
 
-[V] **The venue decoders' code,** read on 2026-12-31: the build's outside the
+[V] **The venue decoders' code,** read on 2027-01-01: the build's outside the
 immutable slots, which hold this chain's venue, spender and signing domains, and
-the hash the phone's build names from core 0.4.4 on. Each answers `venue()` and
+the hash the phone's build names from core 0.4.6 on. Each answers `venue()` and
 `spender()` with the contracts of the last table of this chain.
 
 | Contract | Runtime code | Its keccak hash |
 |---|---|---|
-| `SwapRouter02Decoder` | 2,502 bytes | `0x5d0013d636fe71ae7b11b218b4e589171f03533b9ba71e28ca3a817415fcdb5b` |
-| `SeaportBidDecoder` | 4,932 bytes | `0x1f8ae46e6fafc762e7446a4d5161b5cc98e630c415cd3b84113603ea7b0b6010` |
+| `SwapRouter02Decoder` | 2,555 bytes | `0x4e5ca3443675f9838204f3bddb7a8208dc97480c0fd42d8964d59820df6d5c0a` |
+| `SeaportBidDecoder` | 4,985 bytes | `0x3bc092466c209ac31793104409f254cf8c39ca3db04d845df159ad42ddb81d08` |
 
 No source was submitted to the explorer with the redeploy.
 
@@ -1954,6 +2195,12 @@ pool [I: Aave lists no V3 market on this chain; not read here].
 
 | Key | Address | Why it was replaced |
 |---|---|---|
+| `agentPolicyV4` | [`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`](https://testnet.bscscan.com/address/0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3) | it asks a venue's decoder for `venue()` and `spender()` again at each registration and each reclaim, where the current one judges by what install kept, and it does not refuse by a rule of its own a call a decoder judged at the account or at the policy (#817). It answers for an ended installation's counts and totals, so a rotation off it carries them |
+| `policyInstallV3` | [`0x505E7d9Cd593995F97830be300E71F719d5397EB`](https://testnet.bscscan.com/address/0x505E7d9Cd593995F97830be300E71F719d5397EB) | the install code of `agentPolicyV4`, replaced with it: it takes a shape judge named twice in one mandate (#819) |
+| `policyRecordsV3` | [`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`](https://testnet.bscscan.com/address/0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F) | the records code of `agentPolicyV4`, replaced with it (#817) |
+| `p256RecoveryValidatorV3` | [`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`](https://testnet.bscscan.com/address/0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4) | before it is the account's root it accepts from the recovery key any call whose selector the owner granted to it, and so a takeover that names another validator of the account (#816); a key on it takes the account over as before |
+| `swapRouter02DecoderV2` | [`0xF63f9A3E26227E1E5831E39E8fd035ab966bc99D`](https://testnet.bscscan.com/address/0xF63f9A3E26227E1E5831E39E8fd035ab966bc99D) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
+| `seaportBidDecoderV2` | [`0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194`](https://testnet.bscscan.com/address/0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
 | `agentPolicyV3` | [`0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`](https://testnet.bscscan.com/address/0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37) | it announces an x402 payment, an order or a judged call when the operation runs and not where validation books it (#702), and it has no refund from a venue and refuses a call that names no amount (#674). It answers for an ended installation's counts and totals, so a rotation off it carries them |
 | `policyInstallV2` | [`0x33Ea6608713c08197CD604008eFBF11f6399253E`](https://testnet.bscscan.com/address/0x33Ea6608713c08197CD604008eFBF11f6399253E) | the install code of `agentPolicyV3`, replaced with it |
 | `policyViewsV1` | [`0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660`](https://testnet.bscscan.com/address/0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660) | the views' code of `agentPolicyV3`, replaced with it |
@@ -1975,6 +2222,35 @@ pool [I: Aave lists no V3 market on this chain; not read here].
 | `p256ValidatorV1` | [`0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`](https://testnet.bscscan.com/address/0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63) | it is from before the rule of #577: it stores the curve's point with x = 0 at install and then reads it as no key. Built from `0a6ac8815240323b35ff1c6f38591715095eb7f0`, deployed on 2026-12-19 in transaction [`0x78c403e5f28e4b7019018c59026a7b51ebe1b245d69eb97deceb14fd75838eac`](https://testnet.bscscan.com/tx/0x78c403e5f28e4b7019018c59026a7b51ebe1b245d69eb97deceb14fd75838eac) (block 149445808, 2026-12-19 20:03:34 UTC, 491,672 gas of a limit of 652,355), replaced on 2026-12-24 |
 | `p256RecoveryValidatorV1` | [`0xb7a06e6c7B5cC9852578EF89f38d161C31218047`](https://testnet.bscscan.com/address/0xb7a06e6c7B5cC9852578EF89f38d161C31218047) | it is from before the rule of #577: it stores the curve's point with x = 0 at install and then reads it as no key. Built from `0a6ac8815240323b35ff1c6f38591715095eb7f0`, deployed on 2026-12-19 in transaction [`0xf806c2bea4b00f6b0de68ba051b3742aa68a9a1222b752bfc29e234348c89d8c`](https://testnet.bscscan.com/tx/0xf806c2bea4b00f6b0de68ba051b3742aa68a9a1222b752bfc29e234348c89d8c) (block 149445813, 2026-12-19 20:03:36 UTC, 484,535 gas of a limit of 642,930), replaced on 2026-12-24 |
 | `p256SignerV1` | [`0xd88d25Ca3e042A28893781935756ee90Bc2d2769`](https://testnet.bscscan.com/address/0xd88d25Ca3e042A28893781935756ee90Bc2d2769) | it is from before the rule of #577: it stores the curve's point with x = 0 at install and then reads it as no key. Built from `0a6ac8815240323b35ff1c6f38591715095eb7f0`, deployed on 2026-12-19 in transaction [`0x0fff95628e7f04806ba85abf9114066e60f436db1e6711a8563a390f17dd240c`](https://testnet.bscscan.com/tx/0x0fff95628e7f04806ba85abf9114066e60f436db1e6711a8563a390f17dd240c) (block 149445818, 2026-12-19 20:03:38 UTC, 572,081 gas of a limit of 758,547), replaced on 2026-12-24 |
+
+#### The instances of 2026-12-31 that the redeploy of 2027-01-01 replaced
+
+As commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` built them, deployed on
+2026-12-31 with the contracts of that day that stay, by
+`0x52370eE170c0E2767B32687166791973a0dE7966`, each through the CREATE2 deployer,
+every transaction successful:
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `P256RecoveryValidator` | [`0xe5a085711671f01cc168d30decd9eb2c58348997c7e46ba6e9bde84af466128a`](https://testnet.bscscan.com/tx/0xe5a085711671f01cc168d30decd9eb2c58348997c7e46ba6e9bde84af466128a) | 151674094 | 2026-12-31 11:07:15 | 387,313 (514,536) |
+| `PolicyInstall` | [`0xbcc040b001d6d3da36901ff336d16790c7e6303e47fb572d3ca25f168867345b`](https://testnet.bscscan.com/tx/0xbcc040b001d6d3da36901ff336d16790c7e6303e47fb572d3ca25f168867345b) | 151674120 | 2026-12-31 11:07:27 | 3,190,237 (4,216,175) |
+| `PolicyRecords` | [`0x5ec8f85f50a3fdadac690ac51f71de269a89c948a3c942bdcae248676c5ce4b9`](https://testnet.bscscan.com/tx/0x5ec8f85f50a3fdadac690ac51f71de269a89c948a3c942bdcae248676c5ce4b9) | 151674128 | 2026-12-31 11:07:31 | 1,860,627 (2,460,246) |
+| `AgentPolicy` | [`0xdbead0a770d8665b4e9976066a32f410196e8affbca6aca10b2af6db950c75c1`](https://testnet.bscscan.com/tx/0xdbead0a770d8665b4e9976066a32f410196e8affbca6aca10b2af6db950c75c1) | 151674133 | 2026-12-31 11:07:33 | 2,922,803 (3,862,992) |
+| `SwapRouter02Decoder` | [`0xf9d1d7ac1028c43d9aa675163dcfbb573572c320bbf951a20af77d565ba2a2f6`](https://testnet.bscscan.com/tx/0xf9d1d7ac1028c43d9aa675163dcfbb573572c320bbf951a20af77d565ba2a2f6) | 151674146 | 2026-12-31 11:07:39 | 599,850 (795,219) |
+| `SeaportBidDecoder` | [`0x443a93353460e6a2ad55df6484e2318dfed93301b0a23e91702f719d7d74a34d`](https://testnet.bscscan.com/tx/0x443a93353460e6a2ad55df6484e2318dfed93301b0a23e91702f719d7d74a34d) | 151674152 | 2026-12-31 11:07:41 | 1,186,731 (1,570,275) |
+
+[V] Their code, as read from this chain on 2026-12-31 after its transactions:
+
+| Contract | Runtime code | Its keccak hash |
+|---|---|---|
+| `AgentPolicy` | 13,170 bytes | `0x4bbb5759e8abb8da14bfc985f01d7f56dab438b6c689e917f5f1135a6a65c3c5` |
+| `PolicyInstall` | 14,484 bytes | `0xf4af3c729c41ffa2ba028389302e9f3ca75007b1c295f0a6d639ac76110745a4` |
+| `PolicyRecords` | 8,343 bytes | `0x7e06d1644cfbad10c70140ecee01079ba34bc645c3d19d6f8e3a4348b7092a62` |
+| `P256RecoveryValidator` | 1,543 bytes | `0x0de082da493fff966ab8227a18f4070bcf0d8a1d0d933fa684d2e29421a7e8f7` |
+| `SwapRouter02Decoder` | 2,502 bytes | `0x5d0013d636fe71ae7b11b218b4e589171f03533b9ba71e28ca3a817415fcdb5b` |
+| `SeaportBidDecoder` | 4,932 bytes | `0x1f8ae46e6fafc762e7446a4d5161b5cc98e630c415cd3b84113603ea7b0b6010` |
+
+What each lacks is in the table above.
 
 #### The instances current until 2026-12-31, as they were deployed and read back
 
@@ -2138,63 +2414,75 @@ are in
 | Contract | Address | What it is |
 |---|---|---|
 | `P256Validator` | [`0xb273D9a23DaAa333E64db1ab19777E10bAC621D1`](https://sepolia.arbiscan.io/address/0xb273D9a23DaAa333E64db1ab19777E10bAC621D1) | the owner key: the account's root validator |
-| `P256RecoveryValidator` | [`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`](https://sepolia.arbiscan.io/address/0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4) | the cold recovery key, granted only `changeRootValidator` |
+| `P256RecoveryValidator` | [`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`](https://sepolia.arbiscan.io/address/0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0) | the cold recovery key, granted only `changeRootValidator` |
 | `TimelockedP256RecoveryValidator` | [`0x197D696d5f8001ECFFA033B6c90f5Df5398290Be`](https://sepolia.arbiscan.io/address/0x197D696d5f8001ECFFA033B6c90f5Df5398290Be) | the recovery key behind a delay the owner chose, between 10 minutes and 30 days: a takeover is started on chain and can be made only once the delay has passed; granted only `changeRootValidator` |
 | `P256Signer` | [`0xDe183670683619450b54123e5E922a8A59750493`](https://sepolia.arbiscan.io/address/0xDe183670683619450b54123e5E922a8A59750493) | the agent key, as one Kernel permission |
-| `AgentPolicy` | [`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`](https://sepolia.arbiscan.io/address/0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3) | the agent's mandate, the instance current on the other four chains, with every feature it has there |
-| `PolicyInstall` | [`0x505E7d9Cd593995F97830be300E71F719d5397EB`](https://sepolia.arbiscan.io/address/0x505E7d9Cd593995F97830be300E71F719d5397EB) | the policy's install code, with `setGuardian` and `pause`: the policy runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
+| `AgentPolicy` | [`0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8`](https://sepolia.arbiscan.io/address/0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8) | the agent's mandate, the instance current on the other four chains, with every feature it has there |
+| `PolicyInstall` | [`0xF85106135c2becaE384C19677927099beC784B7b`](https://sepolia.arbiscan.io/address/0xF85106135c2becaE384C19677927099beC784B7b) | the policy's install code, with `setGuardian` and `pause`: the policy runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
 | `PolicyViews` | [`0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b`](https://sepolia.arbiscan.io/address/0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b) | the policy's views: the policy's fallback runs it by DELEGATECALL; nobody calls it (`VIEWS()` on the policy answers it) |
-| `PolicyRecords` | [`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`](https://sepolia.arbiscan.io/address/0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F) | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization: the policy runs it by DELEGATECALL; nobody calls it (`RECORDS()` on the policy answers it) |
+| `PolicyRecords` | [`0xB057b23cd583D79B44205454533c847FaF17fbD3`](https://sepolia.arbiscan.io/address/0xB057b23cd583D79B44205454533c847FaF17fbD3) | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization: the policy runs it by DELEGATECALL; nobody calls it (`RECORDS()` on the policy answers it) |
 | `SafeShapes` | [`0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14`](https://sepolia.arbiscan.io/address/0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14) | the shape judge for Safes; a mandate pins it by address and code hash |
-| `SwapRouter02Decoder` | [`0x7f22516F20a69d2Dece842427589A595F41B07DF`](https://sepolia.arbiscan.io/address/0x7f22516F20a69d2Dece842427589A595F41B07DF) | judges a swap at Uniswap's SwapRouter02, which the account makes itself |
-| `SeaportBidDecoder` | [`0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194`](https://sepolia.arbiscan.io/address/0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194) | reads a bid for an NFT at Seaport for the policy; no tool of ours builds a bid ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)) |
-| `GatewayIntentDecoder` | [`0x3a125c17660468F6f9F6F5757865dF26899bCdf9`](https://sepolia.arbiscan.io/address/0x3a125c17660468F6f9F6F5757865dF26899bCdf9) | judges a transfer at Circle's Gateway (a burn intent of the account) and a deposit into its wallet for the policy (`gatewayIntentDecoder` in the file); the phone shows its mandates on this chain from core 0.3.20 on |
+| `SwapRouter02Decoder` | [`0x8C2cc6b7E88D6C5c878A50D52fC3a76E1fc100dB`](https://sepolia.arbiscan.io/address/0x8C2cc6b7E88D6C5c878A50D52fC3a76E1fc100dB) | judges a swap at Uniswap's SwapRouter02, which the account makes itself |
+| `SeaportBidDecoder` | [`0xD15ebf123367FCa1fdb97034d2f18E3DA5108DD7`](https://sepolia.arbiscan.io/address/0xD15ebf123367FCa1fdb97034d2f18E3DA5108DD7) | reads a bid for an NFT at Seaport for the policy; no tool of ours builds a bid ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)) |
+| `GatewayIntentDecoder` | [`0xB203b623D276c6655d7EB472511956E80cdc4cf0`](https://sepolia.arbiscan.io/address/0xB203b623D276c6655d7EB472511956E80cdc4cf0) | judges a transfer at Circle's Gateway (a burn intent of the account) and a deposit into its wallet for the policy (`gatewayIntentDecoder` in the file); the phone shows its mandates on this chain from core 0.3.20 on |
 | `SafeNonceAssert` | [`0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0`](https://sepolia.arbiscan.io/address/0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0) | the replay guard of an agent's Safe transaction |
 | `WhitelistPaymaster` | [`0x38Ee9954eF664b6B5CEA0106bba6392E0551410a`](https://sepolia.arbiscan.io/address/0x38Ee9954eF664b6B5CEA0106bba6392E0551410a) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://sepolia.arbiscan.io/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
 | `DemoCounter` | [`0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3`](https://sepolia.arbiscan.io/address/0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3) | a demo target, with no rights over anything |
 | `X402ChannelDecoder` | [`0x4BccdFaFcb0BFdAD715883E20A60Ab992dD247ed`](https://sepolia.arbiscan.io/address/0x4BccdFaFcb0BFdAD715883E20A60Ab992dD247ed) | judges a deposit into a payment channel of x402's `batch-settlement` scheme, and its withdrawal, for the policy (`x402ChannelDecoder` in the file); the phone shows its mandates from core 0.4.4 on |
-| `VoucherValidator` | [`0x06ba489DDe06CAc102082aC6a769F3906AC4597a`](https://sepolia.arbiscan.io/address/0x06ba489DDe06CAc102082aC6a769F3906AC4597a) | answers for the vouchers an agent signs on such channels, up to what the mandate was charged for; installed once an account by its owner; it reads the `AgentPolicy` and the `P256Signer` of this table |
+| `VoucherValidator` | [`0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6`](https://sepolia.arbiscan.io/address/0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6) | answers for the vouchers an agent signs on such channels, up to what the mandate was charged for; installed once an account by its owner; it reads the `AgentPolicy` and the `P256Signer` of this table |
 
-As commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` builds them, every contract
-at `VERSION` 0.1.0, deployed on 2026-12-31 with `contracts/script/Deploy.s.sol` and
+As commit `3b9ce1a843149b4bc276110018a649c45d702728` builds them, every contract
+at `VERSION` 0.1.0, deployed with `contracts/script/Deploy.s.sol` and
 `REDEPLOY=true` by `0x52370eE170c0E2767B32687166791973a0dE7966`,
 each through the CREATE2 deployer, every transaction successful. Every contract is at the address it
 has on Base Sepolia but `SwapRouter02Decoder` and `X402ChannelDecoder`, created with
 this chain's router and USDC.
 
+On 2027-01-01, the seven whose code that commit builds anew since the redeploy of
+2026-12-31, and `VoucherValidator`, whose creation code holds the policy's
+address:
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `P256RecoveryValidator` | [`0xd6f1ae81861fd66904320228eca3d7f578a424fec25d319a3b6824dedcf060f8`](https://sepolia.arbiscan.io/tx/0xd6f1ae81861fd66904320228eca3d7f578a424fec25d319a3b6824dedcf060f8) | 343197169 | 2027-01-01 17:01:04 | 471,538 (625,768) |
+| `PolicyInstall` | [`0xa6bd09bfb19cb84148c1c2dc812af65c058983fdbcafd3bc86615899dc0bc911`](https://sepolia.arbiscan.io/tx/0xa6bd09bfb19cb84148c1c2dc812af65c058983fdbcafd3bc86615899dc0bc911) | 343197178 | 2027-01-01 17:01:07 | 3,227,764 (4,265,738) |
+| `PolicyRecords` | [`0xc7a572d5734e3cc59440abc5d79293076077f2ea394ca61add287201edc241ee`](https://sepolia.arbiscan.io/tx/0xc7a572d5734e3cc59440abc5d79293076077f2ea394ca61add287201edc241ee) | 343197187 | 2027-01-01 17:01:10 | 1,828,808 (2,418,227) |
+| `AgentPolicy` | [`0xd8fc2de12a705b146749e93af313d213788077d86f6657298d5f6bafa4f8e92a`](https://sepolia.arbiscan.io/tx/0xd8fc2de12a705b146749e93af313d213788077d86f6657298d5f6bafa4f8e92a) | 343197196 | 2027-01-01 17:01:12 | 2,929,998 (3,872,497) |
+| `SwapRouter02Decoder` | [`0x9f32586827fa94589960c30d3ea3d5136a60c8da21574680bb4026085dca00fd`](https://sepolia.arbiscan.io/tx/0x9f32586827fa94589960c30d3ea3d5136a60c8da21574680bb4026085dca00fd) | 343197207 | 2027-01-01 17:01:15 | 611,310 (810,355) |
+| `SeaportBidDecoder` | [`0x3ebf8380cff285ea9e0416d9c2f4ee65c79611bed06bbd9429e37c10b2a1668c`](https://sepolia.arbiscan.io/tx/0x3ebf8380cff285ea9e0416d9c2f4ee65c79611bed06bbd9429e37c10b2a1668c) | 343197217 | 2027-01-01 17:01:18 | 1,198,371 (1,585,649) |
+| `GatewayIntentDecoder` | [`0x8d769860294c156564af0ec83756845560d752d2df9e8ee2e2fbe8519ee90055`](https://sepolia.arbiscan.io/tx/0x8d769860294c156564af0ec83756845560d752d2df9e8ee2e2fbe8519ee90055) | 343197226 | 2027-01-01 17:01:21 | 1,025,308 (1,357,096) |
+| `VoucherValidator` | [`0x575510f324b0a6d07999a4d7b39c4276b959dd49d544a9cafa07db9106293f32`](https://sepolia.arbiscan.io/tx/0x575510f324b0a6d07999a4d7b39c4276b959dd49d544a9cafa07db9106293f32) | 343197235 | 2027-01-01 17:01:23 | 986,820 (1,306,267) |
+
+On 2026-12-31, from commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`, the
+others: that commit builds them as this one does, so the redeploy of 2027-01-01
+found each at its address and left it.
+
 | Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
 |---|---|---|---|---|
 | `P256Validator` | [`0x9d14fd896836eefb0bd9a06c3c03517e7cab74b9ef3b89c6a3e311e6ccece0e4`](https://sepolia.arbiscan.io/tx/0x9d14fd896836eefb0bd9a06c3c03517e7cab74b9ef3b89c6a3e311e6ccece0e4) | 342794489 | 2026-12-31 11:11:00 | 396,622 (526,830) |
-| `P256RecoveryValidator` | [`0xee377ea51534561457589ee4238e7e6b87f4040087bf6e13a8a945555d67439d`](https://sepolia.arbiscan.io/tx/0xee377ea51534561457589ee4238e7e6b87f4040087bf6e13a8a945555d67439d) | 342794499 | 2026-12-31 11:11:03 | 387,313 (514,536) |
 | `TimelockedP256RecoveryValidator` | [`0x0ad9ee4fc9576b6b775c2756c63de5a95488ad9b507dd16bfea18963a5f929a5`](https://sepolia.arbiscan.io/tx/0x0ad9ee4fc9576b6b775c2756c63de5a95488ad9b507dd16bfea18963a5f929a5) | 342794510 | 2026-12-31 11:11:05 | 755,724 (1,001,072) |
 | `P256Signer` | [`0x66e72887097737974488e6e882ac4f160039d6eccf2b286bd5218e36b71a6d5d`](https://sepolia.arbiscan.io/tx/0x66e72887097737974488e6e882ac4f160039d6eccf2b286bd5218e36b71a6d5d) | 342794521 | 2026-12-31 11:11:08 | 445,089 (590,837) |
 | `SafeNonceAssert` | [`0xf820e794f320ae7de8987d2a194cd6bdd61d48407681cf0b7eb4ea8b1fb5dfcb`](https://sepolia.arbiscan.io/tx/0xf820e794f320ae7de8987d2a194cd6bdd61d48407681cf0b7eb4ea8b1fb5dfcb) | 342794532 | 2026-12-31 11:11:11 | 135,212 (178,687) |
 | `SafeShapes` | [`0xd262ed054c8348f068966af42103880cd1b2605504ab6e1285e2e2807bfa775d`](https://sepolia.arbiscan.io/tx/0xd262ed054c8348f068966af42103880cd1b2605504ab6e1285e2e2807bfa775d) | 342794542 | 2026-12-31 11:11:14 | 570,463 (756,410) |
-| `PolicyInstall` | [`0x5e84818f8e4c0a8714b605b9a258d6d0155f3e24d02962dde1785c7b958236ed`](https://sepolia.arbiscan.io/tx/0x5e84818f8e4c0a8714b605b9a258d6d0155f3e24d02962dde1785c7b958236ed) | 342794553 | 2026-12-31 11:11:16 | 3,190,237 (4,216,175) |
 | `PolicyViews` | [`0xf081a257c69affeb654d618e1a5580cab8eaa9d55de10844c162bcd4515ac033`](https://sepolia.arbiscan.io/tx/0xf081a257c69affeb654d618e1a5580cab8eaa9d55de10844c162bcd4515ac033) | 342794564 | 2026-12-31 11:11:19 | 1,119,782 (1,481,859) |
-| `PolicyRecords` | [`0x768d912e3aad76163fa07d1f750c00214e899b29e09a22223dac77640bd217d2`](https://sepolia.arbiscan.io/tx/0x768d912e3aad76163fa07d1f750c00214e899b29e09a22223dac77640bd217d2) | 342794575 | 2026-12-31 11:11:22 | 1,860,627 (2,460,246) |
-| `AgentPolicy` | [`0xa90dd92731055fd0278860f58ce614e5ef16ae95effae3ffb6b4d2014fc15549`](https://sepolia.arbiscan.io/tx/0xa90dd92731055fd0278860f58ce614e5ef16ae95effae3ffb6b4d2014fc15549) | 342794586 | 2026-12-31 11:11:25 | 2,922,803 (3,862,992) |
 | `DemoCounter` | [`0x93b3490abad991b489912f0c3c72c5d753bdf78275ebb3cf7714f8df358ba29e`](https://sepolia.arbiscan.io/tx/0x93b3490abad991b489912f0c3c72c5d753bdf78275ebb3cf7714f8df358ba29e) | 342794597 | 2026-12-31 11:11:27 | 124,800 (163,641) |
 | `WhitelistPaymaster` | [`0x739b4e7630c7322fa903db2e75ef131c6d9aeacaceee840d28924f8210b330f8`](https://sepolia.arbiscan.io/tx/0x739b4e7630c7322fa903db2e75ef131c6d9aeacaceee840d28924f8210b330f8) | 342794607 | 2026-12-31 11:11:30 | 660,989 (875,962) |
-| `SwapRouter02Decoder` | [`0xa9220ed68d6411e93d5b726d07890525e12b0d45f0c7c918a1db1a5a13bfddbb`](https://sepolia.arbiscan.io/tx/0xa9220ed68d6411e93d5b726d07890525e12b0d45f0c7c918a1db1a5a13bfddbb) | 342794618 | 2026-12-31 11:11:33 | 599,850 (795,219) |
-| `SeaportBidDecoder` | [`0x38d1cc3e8c6e7f6bd9661104dc201065716c39fb128ed6c7e10bf9b155213422`](https://sepolia.arbiscan.io/tx/0x38d1cc3e8c6e7f6bd9661104dc201065716c39fb128ed6c7e10bf9b155213422) | 342794629 | 2026-12-31 11:11:36 | 1,186,731 (1,570,275) |
-| `GatewayIntentDecoder` | [`0x5a752a0c000f0d9be4ab9c2d4c92fcbac9c490810345986c025d11ce3cad4138`](https://sepolia.arbiscan.io/tx/0x5a752a0c000f0d9be4ab9c2d4c92fcbac9c490810345986c025d11ce3cad4138) | 342794639 | 2026-12-31 11:11:38 | 1,014,687 (1,343,067) |
 | `X402ChannelDecoder` | [`0xda85376ad8bd5cbcfbe073395c0bde1b145db081be0822385a596e8100a07e68`](https://sepolia.arbiscan.io/tx/0xda85376ad8bd5cbcfbe073395c0bde1b145db081be0822385a596e8100a07e68) | 342794650 | 2026-12-31 11:11:41 | 990,575 (1,311,224) |
-| `VoucherValidator` | [`0xf53cce9609deb623ad4ff1e25b4ec3e6da1a7de2e12756a9dc019dc3ff3930f1`](https://sepolia.arbiscan.io/tx/0xf53cce9609deb623ad4ff1e25b4ec3e6da1a7de2e12756a9dc019dc3ff3930f1) | 342794661 | 2026-12-31 11:11:44 | 986,813 (1,306,256) |
 
-[V] The policy, its parts and the other modules, read on 2026-12-31: the code and
+[V] The policy, its parts and the other modules, read on 2027-01-01: the code and
 hashes given for [Base Sepolia](#base-sepolia-chain-84532).
 
-[V] **The venue decoders' code,** read on 2026-12-31: the build's outside the
+[V] **The venue decoders' code,** read on 2027-01-01: the build's outside the
 immutable slots, which hold this chain's venue, spender and signing domains, and
-the hash the phone's build names from core 0.4.4 on. Each answers `venue()` and
+the hash the phone's build names, from core 0.4.6 on for the decoders of that day
+and from core 0.4.4 on for the others. Each answers `venue()` and
 `spender()` with the contracts of the last table of this chain.
 
 | Contract | Runtime code | Its keccak hash |
 |---|---|---|
-| `SwapRouter02Decoder` | 2,502 bytes | `0x8900bbdef51e6002c878456b5f05bed95ea7e1d31374f789361dad8fba98e53b` |
-| `SeaportBidDecoder` | 4,932 bytes | `0x8e90039870e5a2882508eeabdc264b785af31c1f292819bb4219aada178b350b` |
-| `GatewayIntentDecoder` | 4,342 bytes | `0x3eb8d937464199de63048e9170011adbc83688431525b8fbccbe5594c1e08289` |
+| `SwapRouter02Decoder` | 2,555 bytes | `0x3a1f35b86e0d3bc4b9ac241d8836d42840f98b4dae1daf3a024513194b71f8b6` |
+| `SeaportBidDecoder` | 4,985 bytes | `0xc58af1f9ab5c043cf8929bf7043cc76bdfc831ef2e8f65d4c579554d71af2bda` |
+| `GatewayIntentDecoder` | 4,391 bytes | `0x242331b769af7371b76c948df0c3e3b05fbe60706a9278feebb91ee1d40bd83f` |
 | `X402ChannelDecoder` | 4,122 bytes | `0x88a44e52509fef573d9250fb46c8de6a9712a55a72850b4871bdeaffb2870a75` |
 
 No source was submitted to the explorer with the redeploy.
@@ -2210,6 +2498,14 @@ yet: a mandate with calls at either has no decoder to name on this chain.
 
 | Key | Address | Why it was replaced |
 |---|---|---|
+| `agentPolicyV4` | [`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`](https://sepolia.arbiscan.io/address/0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3) | it asks a venue's decoder for `venue()` and `spender()` again at each registration and each reclaim, where the current one judges by what install kept, and it does not refuse by a rule of its own a call a decoder judged at the account or at the policy (#817). It answers for an ended installation's counts and totals, so a rotation off it carries them |
+| `policyInstallV3` | [`0x505E7d9Cd593995F97830be300E71F719d5397EB`](https://sepolia.arbiscan.io/address/0x505E7d9Cd593995F97830be300E71F719d5397EB) | the install code of `agentPolicyV4`, replaced with it: it takes a shape judge named twice in one mandate (#819) |
+| `policyRecordsV3` | [`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`](https://sepolia.arbiscan.io/address/0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F) | the records code of `agentPolicyV4`, replaced with it (#817) |
+| `p256RecoveryValidatorV3` | [`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`](https://sepolia.arbiscan.io/address/0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4) | before it is the account's root it accepts from the recovery key any call whose selector the owner granted to it, and so a takeover that names another validator of the account (#816); a key on it takes the account over as before |
+| `swapRouter02DecoderV2` | [`0x7f22516F20a69d2Dece842427589A595F41B07DF`](https://sepolia.arbiscan.io/address/0x7f22516F20a69d2Dece842427589A595F41B07DF) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
+| `seaportBidDecoderV2` | [`0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194`](https://sepolia.arbiscan.io/address/0x5E79B32F4173C3a6F933f7e0a0b79de4bc564194) | its `judge` accepts a pair with a token at the zero address, under a config that lists one (#820) |
+| `gatewayIntentDecoderV2` | [`0x3a125c17660468F6f9F6F5757865dF26899bCdf9`](https://sepolia.arbiscan.io/address/0x3a125c17660468F6f9F6F5757865dF26899bCdf9) | its `judge` accepts a route without a minter or a destination token, under a config that lists one (#820) |
+| `voucherValidatorV1` | [`0x06ba489DDe06CAc102082aC6a769F3906AC4597a`](https://sepolia.arbiscan.io/address/0x06ba489DDe06CAc102082aC6a769F3906AC4597a) | it answers for `agentPolicyV4`, replaced with it; the same source |
 | `agentPolicyV3` | [`0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`](https://sepolia.arbiscan.io/address/0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37) | it announces an x402 payment, an order or a judged call when the operation runs and not where validation books it (#702), and it has no refund from a venue and refuses a call that names no amount (#674). It answers for an ended installation's counts and totals, so a rotation off it carries them |
 | `policyInstallV2` | [`0x33Ea6608713c08197CD604008eFBF11f6399253E`](https://sepolia.arbiscan.io/address/0x33Ea6608713c08197CD604008eFBF11f6399253E) | the install code of `agentPolicyV3`, replaced with it |
 | `policyViewsV1` | [`0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660`](https://sepolia.arbiscan.io/address/0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660) | the views' code of `agentPolicyV3`, replaced with it |
@@ -2232,6 +2528,39 @@ yet: a mandate with calls at either has no decoder to name on this chain.
 | `p256ValidatorV1` | [`0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`](https://sepolia.arbiscan.io/address/0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63) | it is from before the rule of #577: it stores the curve's point with x = 0 at install and then reads it as no key. Built from `0a6ac8815240323b35ff1c6f38591715095eb7f0`, deployed on 2026-12-19 in transaction [`0x64846001b8ad4634ed5a975845346e480220e46dfef3034bbb995c97722e9c0d`](https://sepolia.arbiscan.io/tx/0x64846001b8ad4634ed5a975845346e480220e46dfef3034bbb995c97722e9c0d) (block 339123553, 2026-12-19 20:06:09 UTC, 491,672 gas of a limit of 652,355), replaced on 2026-12-24 |
 | `p256RecoveryValidatorV1` | [`0xb7a06e6c7B5cC9852578EF89f38d161C31218047`](https://sepolia.arbiscan.io/address/0xb7a06e6c7B5cC9852578EF89f38d161C31218047) | it is from before the rule of #577: it stores the curve's point with x = 0 at install and then reads it as no key. Built from `0a6ac8815240323b35ff1c6f38591715095eb7f0`, deployed on 2026-12-19 in transaction [`0xbde35d659df95b809fccf2c278f1fbc8b6fb7bafd275abb742d80f4f5cd6ff30`](https://sepolia.arbiscan.io/tx/0xbde35d659df95b809fccf2c278f1fbc8b6fb7bafd275abb742d80f4f5cd6ff30) (block 339123562, 2026-12-19 20:06:12 UTC, 484,535 gas of a limit of 642,930), replaced on 2026-12-24 |
 | `p256SignerV1` | [`0xd88d25Ca3e042A28893781935756ee90Bc2d2769`](https://sepolia.arbiscan.io/address/0xd88d25Ca3e042A28893781935756ee90Bc2d2769) | it is from before the rule of #577: it stores the curve's point with x = 0 at install and then reads it as no key. Built from `0a6ac8815240323b35ff1c6f38591715095eb7f0`, deployed on 2026-12-19 in transaction [`0xeaa0a84979ca48467e5c66ca234f4f2ad8748e9abc04818ba0fc7d6fb3d18884`](https://sepolia.arbiscan.io/tx/0xeaa0a84979ca48467e5c66ca234f4f2ad8748e9abc04818ba0fc7d6fb3d18884) (block 339123572, 2026-12-19 20:06:14 UTC, 572,081 gas of a limit of 758,547), replaced on 2026-12-24 |
+
+#### The instances of 2026-12-31 that the redeploy of 2027-01-01 replaced
+
+As commit `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` built them, deployed on
+2026-12-31 with the contracts of that day that stay, by
+`0x52370eE170c0E2767B32687166791973a0dE7966`, each through the CREATE2 deployer,
+every transaction successful:
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `P256RecoveryValidator` | [`0xee377ea51534561457589ee4238e7e6b87f4040087bf6e13a8a945555d67439d`](https://sepolia.arbiscan.io/tx/0xee377ea51534561457589ee4238e7e6b87f4040087bf6e13a8a945555d67439d) | 342794499 | 2026-12-31 11:11:03 | 387,313 (514,536) |
+| `PolicyInstall` | [`0x5e84818f8e4c0a8714b605b9a258d6d0155f3e24d02962dde1785c7b958236ed`](https://sepolia.arbiscan.io/tx/0x5e84818f8e4c0a8714b605b9a258d6d0155f3e24d02962dde1785c7b958236ed) | 342794553 | 2026-12-31 11:11:16 | 3,190,237 (4,216,175) |
+| `PolicyRecords` | [`0x768d912e3aad76163fa07d1f750c00214e899b29e09a22223dac77640bd217d2`](https://sepolia.arbiscan.io/tx/0x768d912e3aad76163fa07d1f750c00214e899b29e09a22223dac77640bd217d2) | 342794575 | 2026-12-31 11:11:22 | 1,860,627 (2,460,246) |
+| `AgentPolicy` | [`0xa90dd92731055fd0278860f58ce614e5ef16ae95effae3ffb6b4d2014fc15549`](https://sepolia.arbiscan.io/tx/0xa90dd92731055fd0278860f58ce614e5ef16ae95effae3ffb6b4d2014fc15549) | 342794586 | 2026-12-31 11:11:25 | 2,922,803 (3,862,992) |
+| `SwapRouter02Decoder` | [`0xa9220ed68d6411e93d5b726d07890525e12b0d45f0c7c918a1db1a5a13bfddbb`](https://sepolia.arbiscan.io/tx/0xa9220ed68d6411e93d5b726d07890525e12b0d45f0c7c918a1db1a5a13bfddbb) | 342794618 | 2026-12-31 11:11:33 | 599,850 (795,219) |
+| `SeaportBidDecoder` | [`0x38d1cc3e8c6e7f6bd9661104dc201065716c39fb128ed6c7e10bf9b155213422`](https://sepolia.arbiscan.io/tx/0x38d1cc3e8c6e7f6bd9661104dc201065716c39fb128ed6c7e10bf9b155213422) | 342794629 | 2026-12-31 11:11:36 | 1,186,731 (1,570,275) |
+| `GatewayIntentDecoder` | [`0x5a752a0c000f0d9be4ab9c2d4c92fcbac9c490810345986c025d11ce3cad4138`](https://sepolia.arbiscan.io/tx/0x5a752a0c000f0d9be4ab9c2d4c92fcbac9c490810345986c025d11ce3cad4138) | 342794639 | 2026-12-31 11:11:38 | 1,014,687 (1,343,067) |
+| `VoucherValidator` | [`0xf53cce9609deb623ad4ff1e25b4ec3e6da1a7de2e12756a9dc019dc3ff3930f1`](https://sepolia.arbiscan.io/tx/0xf53cce9609deb623ad4ff1e25b4ec3e6da1a7de2e12756a9dc019dc3ff3930f1) | 342794661 | 2026-12-31 11:11:44 | 986,813 (1,306,256) |
+
+[V] Their code, as read from this chain on 2026-12-31 after its transactions:
+
+| Contract | Runtime code | Its keccak hash |
+|---|---|---|
+| `AgentPolicy` | 13,170 bytes | `0x4bbb5759e8abb8da14bfc985f01d7f56dab438b6c689e917f5f1135a6a65c3c5` |
+| `PolicyInstall` | 14,484 bytes | `0xf4af3c729c41ffa2ba028389302e9f3ca75007b1c295f0a6d639ac76110745a4` |
+| `PolicyRecords` | 8,343 bytes | `0x7e06d1644cfbad10c70140ecee01079ba34bc645c3d19d6f8e3a4348b7092a62` |
+| `P256RecoveryValidator` | 1,543 bytes | `0x0de082da493fff966ab8227a18f4070bcf0d8a1d0d933fa684d2e29421a7e8f7` |
+| `SwapRouter02Decoder` | 2,502 bytes | `0x8900bbdef51e6002c878456b5f05bed95ea7e1d31374f789361dad8fba98e53b` |
+| `SeaportBidDecoder` | 4,932 bytes | `0x8e90039870e5a2882508eeabdc264b785af31c1f292819bb4219aada178b350b` |
+| `GatewayIntentDecoder` | 4,342 bytes | `0x3eb8d937464199de63048e9170011adbc83688431525b8fbccbe5594c1e08289` |
+| `VoucherValidator` | 4,278 bytes | `0xa8d2740ccd890d71de7c665d078b56028eabf73881b0e3cb0e7d27215f8e9ec9` |
+
+What each lacks is in the table above.
 
 #### The instances current until 2026-12-31, as they were deployed and read back
 

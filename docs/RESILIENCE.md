@@ -17,8 +17,9 @@
 >    regardless of the selectors granted to it, so a recovery key could have
 >    signed permits for the account. `P256RecoveryValidator` now refuses
 >    every ERC-1271 request: the current instance
->    (`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`), the two before it
->    (`0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` and
+>    (`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`), the three before it
+>    (`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`,
+>    `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` and
 >    `0xb7a06e6c7B5cC9852578EF89f38d161C31218047`) and the one installed
 >    here on 2026-10-20 (`0x63dd80Fc5E109A44fd179F85050487E02c5e6958`), all
 >    on Base Sepolia; the earlier build that did not
@@ -828,8 +829,10 @@ one call, the takeover to itself, byte for byte
 any validator the call names the root, and before this the grant and the
 CLI were all that held the recovery key to its own
 (`test_recovery_takesOverToItselfAlone`); the instances on the test
-networks carry it with their next redeploy
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The procedure
+networks hold it since the redeploy of 2027-01-01, at
+`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`, and the one of 2026-12-31
+that it replaced does not
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md#the-instances-of-2026-12-31-that-it-replaced)). The procedure
 of item 3 is two commands: `owner recover`, then
 `owner set-root --as-recovery --retire <old validator> …`, whose batch is
 `installValidations(new key)` → `changeRootValidator` →

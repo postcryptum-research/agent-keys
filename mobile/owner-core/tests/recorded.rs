@@ -50,12 +50,13 @@ fn an_address_no_file_records_and_a_chain_without_a_file_give_nothing() {
 
 /// An earlier instance is recorded under its versioned key, so a reader can
 /// tell it from the current one: Base Sepolia's policy of the redeploy of
-/// 2026-12-18, that of 2026-12-24, and the current one.
+/// 2026-12-18, those of 2026-12-24 and of 2026-12-31, and the current one.
 #[test]
 fn an_earlier_instance_is_recorded_under_its_versioned_key() {
     assert_eq!(recorded_as(84532, address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4")).as_deref(), Some("agentPolicyV17"));
     assert_eq!(recorded_as(84532, address!("6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37")).as_deref(), Some("agentPolicyV19"));
-    assert_eq!(recorded_as(84532, address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3")).as_deref(), Some("agentPolicy"));
+    assert_eq!(recorded_as(84532, address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3")).as_deref(), Some("agentPolicyV20"));
+    assert_eq!(recorded_as(84532, address!("a644A43C5D1AdF2fa719A3eF4892751fFA8918f8")).as_deref(), Some("agentPolicy"));
     // a key is of the chain asked for: Sepolia's file is another
     assert_eq!(recorded_as(84532, address!("De183670683619450b54123e5E922a8A59750493")).as_deref(), Some("p256Signer"));
 }
@@ -66,12 +67,12 @@ fn an_earlier_instance_is_recorded_under_its_versioned_key() {
 #[cfg(feature = "test-chains")]
 #[test]
 fn the_local_test_chain_has_the_current_contracts_and_no_earlier_ones() {
-    assert_eq!(recorded_as(31337, address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3")).as_deref(), Some("agentPolicy"));
+    assert_eq!(recorded_as(31337, address!("a644A43C5D1AdF2fa719A3eF4892751fFA8918f8")).as_deref(), Some("agentPolicy"));
     assert_eq!(recorded_as(31337, KERNEL).as_deref(), Some("kernel"));
     assert_eq!(recorded_as(31337, address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4")), None);
     assert_eq!(recorded_as(31337, address!("38Ee9954eF664b6B5CEA0106bba6392E0551410a")), None, "the file's paymaster is deployed afresh by each test");
     // and what the harness does not install is recorded at no address there (#823)
-    assert_eq!(recorded_as(31337, address!("06ba489DDe06CAc102082aC6a769F3906AC4597a")), None, "the file's voucher validator");
+    assert_eq!(recorded_as(31337, address!("fd7dA8ce089d9Fb911690a491bA2C0DF55c685A6")), None, "the file's voucher validator");
     assert_eq!(recorded_as(31337, address!("7e20036d0fA06E975AF51a729f2C7370f61029e3")), None, "the file's decoder of payment channels");
 }
 

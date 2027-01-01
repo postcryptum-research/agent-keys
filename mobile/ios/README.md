@@ -588,6 +588,40 @@ code on the local chain, the module of the payment channels among them.
 
 No run of this build is recorded here yet.
 
+## The modules of 2027-01-01 (version 0.4.30, core 0.4.6)
+
+The build knows the instances deployed on 2027-01-01 on the five test
+networks ([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with
+everything the build before it knew. They carry the contract fixes of a
+second reading of the tree before the tag of `v0.1.0-pre.6`
+([`audits/reading-2027-01-01`](../../audits/reading-2027-01-01/README.md)).
+
+- The current `AgentPolicy` is at
+  `0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8`. The instance of 2026-12-31
+  and its install and records parts are named as superseded; its views part
+  did not change and is the current policy's too. No new mandate is read on
+  the instance of 2026-12-31, and a rotation off it to the current one
+  carries its counts, held to its code hash, as off those of 2026-12-24,
+  2026-12-22, 2026-12-18, 2026-12-17 and 2026-12-03.
+- `P256RecoveryValidator`, the recovery validator without a delay, is the
+  instance of that day, at `0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`: until
+  it is the account's root it accepts the takeover to itself and no other
+  call ([#816](https://github.com/postcryptum-research/agent-keys/issues/816)).
+  The one it replaced is named as superseded, and a recovery key on it is
+  read as one that can take the account over. `P256Validator`, `P256Signer`
+  and `TimelockedP256RecoveryValidator` did not change and stay the
+  instances of 2026-12-31.
+- The decoders of CoW Swap, of 1inch, of the swap router, of Seaport and of
+  Circle's Gateway are the instances of that day, each held to the code hash
+  read from its chain. A mandate that names a replaced decoder is refused,
+  and the replaced one keeps its venue's name. The decoders of rules, of the
+  job escrow and of the payment channels did not change.
+- The validator of vouchers for the payment channels is the instance of that
+  day, at `0xfd7dA8ce089d9Fb911690a491bA2C0DF55c685A6`: its code names the
+  policy it speaks for.
+
+No run of this build is recorded here yet.
+
 ## A chain whose gas token is not ether (version 0.4.7)
 
 The core this app is built on knows Arc testnet (chain 5042002), where the
