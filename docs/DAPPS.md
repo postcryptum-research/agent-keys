@@ -1107,7 +1107,15 @@ third by the swap mandate's window:
   [V `the_first_swap_mandate_on_bsc_testnet_reads_in_wbnb_and_busd` and
   `each_decoder_is_named_after_its_venue` in
   `mobile/owner-core/tests/bsc_arbitrum.rs`, each failing on the build
-  before].
+  before]. The decoder that the redeploy of 2026-12-31 replaced,
+  `0x1aa0562c7552e3B8b944f52C7F7ECa902C31416F`, then read "Uniswap swap
+  decoder v1 (superseded)": the name by venue was given to the current
+  decoder alone. From core 0.4.5 (app 0.4.29) a superseded decoder is
+  named after its venue too, here "PancakeSwap swap decoder v1
+  (superseded)", and a rotation off a mandate that named it says so (#822)
+  [V `a_superseded_decoder_keeps_its_venues_name` and
+  `a_rotation_off_the_earlier_swap_decoder_names_pancakeswap` in the same
+  file, each failing without the fix].
 - **`permission spent` with a window of a day failed on the public
   node.** Under a period it reads the agent's operations of the current
   window from the node's logs. A block comes here about every 0.45 s, so a

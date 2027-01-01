@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 use alloy_primitives::{address, b256, keccak256, Address, Bytes, FixedBytes, B256, U256};
 use alloy_sol_types::SolValue;
 use hw_signer::PublicKey;
-use owner_core::facts::{chains, for_chain, is_build_name};
+use owner_core::facts::{chains, for_chain, is_build_name, recorded_as};
 use owner_core::kernel::{self, PolicyParams, Totals, Trading};
 use owner_core::request::{commitment, SignRequest};
-use owner_core::review::{open_request_with_build_facts, EnrolledAccount, VenueKind, Verdict};
+use owner_core::review::{open_request_recorded, open_request_with_build_facts, EnrolledAccount, MandateRecord, VenueKind, Verdict};
 use owner_core::user_op::PackedUserOp;
 
 const ENTRY: Address = address!("0000000071727De22E5E9d8BAf0edAc6f37da032");
@@ -248,6 +248,8 @@ fn a_mandate_on_bsc_testnet_is_named_in_tbnb() {
 const WBNB: Address = address!("ae13d989daC2f0dEbFf460aC112a837C89BAa7cd");
 const BUSD: Address = address!("eD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee");
 const PANCAKE_DECODER: Address = address!("F63f9A3E26227E1E5831E39E8fd035ab966bc99D");
+/// The swap decoder it replaced on 97 (`swapRouter02DecoderV1` of the deployments file).
+const EARLIER_PANCAKE_DECODER: Address = address!("1aa0562c7552e3B8b944f52C7F7ECa902C31416F");
 
 /// The two tokens of the first swap on 97, as read from the chain on
 /// 2026-12-20: `symbol()` and `decimals()`, and no signing domain.
@@ -364,4 +366,89 @@ fn each_decoder_is_named_after_its_venue() {
         }
     }
     assert_eq!(seen, 8 + 10 + 5 + 4, "every venue of the four chains");
+}
+
+/// #822: a decoder that a later one replaced is named after the venue too. On 97 the swap
+/// decoder of before was PancakeSwap's, as the current one is, and it read "Uniswap swap decoder
+/// v1 (superseded)" under the mark "verified in this build". On every chain a superseded
+/// instance carries the name of the current one of its key, with its version.
+#[test]
+fn a_superseded_decoder_keeps_its_venues_name() {
+    let bsc = for_chain(97);
+    assert_eq!(bsc.names[&EARLIER_PANCAKE_DECODER], "PancakeSwap swap decoder v1 (superseded)");
+    assert!(is_build_name("PancakeSwap swap decoder v1 (superseded)"));
+    assert!(!bsc.venues.contains_key(&EARLIER_PANCAKE_DECODER), "a name, and no venue a mandate is read on");
+    let mut seen = 0;
+    for chain in [84532, 11155111, 5042002, 97, 421614] {
+        let f = for_chain(chain);
+        let keys: BTreeMap<String, Address> = f.names.keys().filter_map(|at| Some((recorded_as(chain, *at)?, *at))).collect();
+        for (key, at) in &keys {
+            let Some((base, version)) = key.rsplit_once('V').filter(|(_, v)| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())) else { continue };
+            let Some(current) = keys.get(base) else { continue };
+            assert_eq!(f.names[at], format!("{} v{version} (superseded)", f.names[current]), "{chain} {key}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 40, "{seen} superseded instances with a current one of their key");
+}
+
+/// #822, at a rotation: a mandate that named the decoder of before is replaced by one that names
+/// the current decoder. The comparison says that PancakeSwap's earlier decoder went and
+/// PancakeSwap's decoder came, and names no Uniswap: the venue is the same one.
+#[test]
+fn a_rotation_off_the_earlier_swap_decoder_names_pancakeswap() {
+    let now: u64 = 1_797_765_000;
+    let f = for_chain(97);
+    let config = kernel::swap_config(&[(WBNB, BUSD, U256::from(10u128.pow(19)), U256::from(10u128.pow(15)))]);
+    let params = PolicyParams {
+        targets: vec![POLICY],
+        selectors: vec![FixedBytes::from([0x27, 0xdd, 0xae, 0x76])],
+        max_value_per_op: 0,
+        budget: 300_000_000_000_000,
+        valid_until: 1_798_675_200,
+        tokens: vec![(WBNB, 10u128.pow(15), 10u128.pow(15), B256::ZERO)],
+        valid_after: 0,
+        payees: vec![],
+    };
+    let totals = Totals { native: 600_000_000_000_000, tokens: vec![(WBNB, 2 * 10u128.pow(15))], ids: vec![] };
+    let on = |decoder: Address, code: B256| {
+        let trading = Trading { period: 3600, venues: vec![(decoder, code, keccak256(&config))], ids: vec![] };
+        kernel::permission_data_totaled(POLICY, &params, &trading, &[], None, None, &totals, SIGNER, &key(2))
+    };
+    let (ended, perm) = (FixedBytes::from([0x62, 0x73, 0x63, 0x31]), FixedBytes::from([0x62, 0x73, 0x63, 0x32]));
+    let record = MandateRecord {
+        chain_id: 97,
+        account: ACCOUNT,
+        policy: POLICY,
+        permission_id: B256::right_padding_from(&ended[..]),
+        epoch: Some(1),
+        permission_data: on(EARLIER_PANCAKE_DECODER, B256::repeat_byte(0x11)),
+    };
+    let op = PackedUserOp {
+        sender: ACCOUNT,
+        nonce: U256::from(3),
+        init_code: Bytes::new(),
+        call_data: kernel::execute_batch_calldata(vec![
+            (ACCOUNT, U256::ZERO, kernel::uninstall_permission_calldata(ended)),
+            (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, on(PANCAKE_DECODER, f.venues[&PANCAKE_DECODER].code_hash), 1)),
+            (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+        ]),
+        account_gas_limits: kernel::pack_gas(300_000, 800_000),
+        pre_verification_gas: U256::from(100_000),
+        gas_fees: kernel::pack_gas(100_000_000, 100_000_000),
+        paymaster_and_data: Bytes::new(),
+    };
+    let bytes = SignRequest::new(&op, ENTRY, 97, now + 120, None, BTreeMap::new(), None).with_venue_configs(vec![config.clone()]).to_bytes();
+    let r = open_request_recorded(&bytes, &commitment(&bytes), now, &[EnrolledAccount::new(97, ENTRY, ACCOUNT)], &f, &[record]);
+    let t = r.text();
+    assert!(!matches!(r.verdict, Verdict::Refuse(_)), "{:?}\n{t}", r.verdict);
+    let section = r.sections.iter().find(|s| s.title == "Against the mandate it replaces").unwrap_or_else(|| panic!("no comparison:\n{t}"));
+    let row = |label: &str| &section.rows.iter().find(|x| x.label == label).unwrap_or_else(|| panic!("no row {label}:\n{t}")).value;
+    assert_eq!(
+        *row("Venue removed"),
+        format!("{EARLIER_PANCAKE_DECODER} — PancakeSwap swap decoder v1 (superseded) (verified in this build)"),
+        "{t}"
+    );
+    assert_eq!(*row("Venue added"), format!("{PANCAKE_DECODER} — PancakeSwap swap decoder (verified in this build)"), "{t}");
+    assert!(section.rows.iter().all(|x| !x.value.contains("Uniswap")), "{t}");
 }
