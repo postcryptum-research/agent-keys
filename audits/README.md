@@ -28,7 +28,7 @@ Other readings, beside the audits and in the place of none of them:
 | Reading | Covers | Findings | State |
 |---|---|---|---|
 | 2026-12-23, the report in [#561](https://github.com/postcryptum-research/agent-keys/issues/561) | `7acca589a310f4010b6faad119ba1277c54f8f1b` against `ff24a564f5b25996fbef04adba812822a9a32578` (the commit `v0.1.0-pre.4` is on): the contracts only. The full audit before the next release is still to be made | 1 Medium, one note on comments | filed as #561 and fixed with it: a paymaster's allowance is given with the mandate, held to one budget, and taken back with it |
-| 2027-01-01, [`reading-2027-01-01`](reading-2027-01-01/README.md) | `31c5d92694fa1dfa14edab632baf39bd62731d29` against `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (the end of the tenth audit's fixes): a second reading of the tree on the project's side before the tag of `v0.1.0-pre.6`, the changed product code and all of `contracts/src` | 1 High, 1 Medium, 6 Low, 1 Info | filed as #816 to #824 and all fixed: #825, #826, #827 and #PRNUM |
+| 2027-01-01, [`reading-2027-01-01`](reading-2027-01-01/README.md) | `31c5d92694fa1dfa14edab632baf39bd62731d29` against `4f608cd8eeb52f84671d4c1648e93f3a981e44a5` (the end of the tenth audit's fixes): a second reading of the tree on the project's side before the tag of `v0.1.0-pre.6`, the changed product code and all of `contracts/src` | 1 High, 1 Medium, 6 Low, 1 Info | filed as #816 to #824 and all fixed: #825, #826, #827 and #829 |
 
 Earlier internal reviews, kept where they were written:
 [`docs/AUDIT-2026-10-20.md`](../docs/AUDIT-2026-10-20.md) (the first
