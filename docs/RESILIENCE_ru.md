@@ -15,8 +15,9 @@
 >    regardless of the selectors granted to it, so a recovery key could have
 >    signed permits for the account. `P256RecoveryValidator` now refuses
 >    every ERC-1271 request: the current instance
->    (`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`), the two before it
->    (`0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` and
+>    (`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`), the three before it
+>    (`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`,
+>    `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` and
 >    `0xb7a06e6c7B5cC9852578EF89f38d161C31218047`) and the one installed
 >    here on 2026-10-20 (`0x63dd80Fc5E109A44fd179F85050487E02c5e6958`), all
 >    on Base Sepolia; the earlier build that did not
@@ -823,9 +824,11 @@ seed-backed** — разумна, потому что роли разные:
 себя, байт в байт (`changeRootValidator(свой id, address(1), "", "")`):
 Kernel сделал бы root любой валидатор, названный в вызове, и до этого ключ
 recovery удерживали на своём валидаторе только grant и CLI
-(`test_recovery_takesOverToItselfAlone`); экземпляры в тестовых сетях
-получат это правило при следующем передеплое
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). Процедура из пункта 3 — две команды:
+(`test_recovery_takesOverToItselfAlone`); в экземплярах в тестовых сетях
+это правило есть с передеплоя 2027-01-01, по адресу
+`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`, а в экземпляре от 2026-12-31,
+который он заменил, его нет
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md#the-instances-of-2026-12-31-that-it-replaced)). Процедура из пункта 3 — две команды:
 `owner recover`, затем
 `owner set-root --as-recovery --retire <старый валидатор> …`, batch которой:
 `installValidations(новый ключ)` → `changeRootValidator` →

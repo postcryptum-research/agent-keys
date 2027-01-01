@@ -215,17 +215,17 @@ fn a_config_the_decoder_refuses_is_refused() {
 #[test]
 fn the_deployed_decoder_is_read_from_the_build_facts() {
     use owner_core::review::open_request_with_build_facts;
-    let decoder = address!("3a125c17660468F6f9F6F5757865dF26899bCdf9");
+    let decoder = address!("B203b623D276c6655d7EB472511956E80cdc4cf0");
     let (base_usdc, arc_usdc) = (address!("036CbD53842c5426634e7929541eC2318f3dCF7e"), address!("3600000000000000000000000000000000000000"));
     let arbitrum_usdc = address!("75faf114eafb1BDbe2F0316DF893fd58CE46AA4d");
     let (base_code, arbitrum_code) =
-        (b256!("8b8edca83989d1314aca3646673ea3c2b4e8ea3a8d30e6617a0a988734d9cb38"), b256!("3eb8d937464199de63048e9170011adbc83688431525b8fbccbe5594c1e08289"));
+        (b256!("6d05650ce63e275b8f87685b8558f8262b69f4baaec33fb5feaf38eb64417b57"), b256!("242331b769af7371b76c948df0c3e3b05fbe60706a9278feebb91ee1d40bd83f"));
     let (sepolia_usdc, sepolia_code) =
-        (address!("1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"), b256!("fada94e3220b8c8fe7eacf3fea5049c5c10f8c8c416ae72677b2b908a000c5e5"));
+        (address!("1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"), b256!("47ef9cd5585fdb9d418105764725b136b6d9bd09c32c815df625e743b94da72e"));
     // and Arbitrum Sepolia (Circle's domain 3), and Sepolia (domain 0): for each a route out of it, and one into it
     for (chain, usdc, there, there_usdc, there_name, code) in [
         (84532, base_usdc, 26, arc_usdc, "Arc testnet", base_code),
-        (5042002, arc_usdc, 6, base_usdc, "Base Sepolia", b256!("b1382ec12bca6811dfca9b84fda9ee95176f5592666b3c335e2a77162207b43d")),
+        (5042002, arc_usdc, 6, base_usdc, "Base Sepolia", b256!("972dc9d7c9532dd4f48dd54aced4ea7c27d1017d6d920f99c1bfc0852c3ce6f8")),
         (421614, arbitrum_usdc, 6, base_usdc, "Base Sepolia", arbitrum_code),
         (84532, base_usdc, 3, arbitrum_usdc, "Arbitrum Sepolia", base_code),
         (11155111, sepolia_usdc, 6, base_usdc, "Base Sepolia", sepolia_code),
@@ -233,7 +233,7 @@ fn the_deployed_decoder_is_read_from_the_build_facts() {
     ] {
         let f = owner_core::facts::for_chain(chain);
         let (policy, signer) = (f.trading_policy_modules[0], f.signer_modules[0]);
-        assert_eq!(policy, address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3"));
+        assert_eq!(policy, address!("a644A43C5D1AdF2fa719A3eF4892751fFA8918f8"));
         let r = GatewayRoute { source_token: usdc, destination_domain: there, destination_contract: MINTER, destination_token: there_usdc, recipient: Address::ZERO, max_fee: U256::from(2_010_000) };
         let config = kernel::gateway_config(3600, true, &[r]);
         let show = |code_hash: B256| {

@@ -333,6 +333,17 @@ rule 5).
   the old mandate kept them; its `spent amounts:` and `totals:` lines say
   which, before the owner signs
   ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#a-total-over-the-mandates-life)).
+- **The validator of vouchers**, where the account pays through payment
+  channels ([`X402_CHANNELS.md`](X402_CHANNELS.md)). Its code names the
+  policy and the signer it answers for, so a redeploy that replaces either
+  comes with a new instance, and the deployments file keeps the earlier one
+  as `voucherValidatorV<n>`. After the permission's rotation `owner
+  remove-vouchers` takes the earlier instance off and `owner add-vouchers`
+  installs the current one. Between the rotation and these two steps the
+  account pays through no channel: `channel pay` finds that the mandate is
+  of another policy than the module speaks for, before a deposit is charged
+  [V the tests `the_validator_of_vouchers_comes_off_whatever_the_file_says_of_it`
+  and `requests_paid_through_a_payment_channel`].
 - **The phone apps**, rebuilt so that they embed the new facts, and
   installed in place (`adb install -r`, `mobile/ios/install-phone.sh`);
   never uninstalled, since the app holds key handles

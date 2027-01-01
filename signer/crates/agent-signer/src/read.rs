@@ -870,7 +870,7 @@ mod tests {
     #[test]
     fn a_policy_is_relied_on_only_as_the_builds_current_one_with_its_recorded_code() {
         let facts = owner_core::facts::for_chain(84532);
-        let policy = address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3");
+        let policy = address!("a644A43C5D1AdF2fa719A3eF4892751fFA8918f8");
         let recorded = facts.carry_policy_modules[&policy].expect("the current policy's code hash is recorded");
         assert_eq!(policy_gap(&facts, policy, recorded), None);
         let other = b256!("00000000000000000000000000000000000000000000000000000000000000c0");
@@ -909,7 +909,7 @@ mod tests {
         let facts = owner_core::facts::for_chain(84532);
         let signer = address!("De183670683619450b54123e5E922a8A59750493");
         assert_eq!(signer_gap(&facts, signer), None);
-        for unknown in [TOKEN, Address::ZERO, address!("21DD7663E60edbf40d8EE6C7c0f77F821F8174f3")] {
+        for unknown in [TOKEN, Address::ZERO, address!("a644A43C5D1AdF2fa719A3eF4892751fFA8918f8")] {
             assert!(signer_gap(&facts, unknown).expect("not the build's signer").contains("not this build's signer"));
         }
         let mut marked = owner_core::facts::for_chain(84532);

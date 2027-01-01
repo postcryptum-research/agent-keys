@@ -12,7 +12,7 @@ nine things, one of them High, that the release would have carried.
   `master` after the fix of #812 (#814).
 - **The base:** `4f608cd8eeb52f84671d4c1648e93f3a981e44a5`, the end of the
   tenth audit's fixes and the commit the instances on the five test
-  networks were built from.
+  networks were built from on that day.
 - **State of the project:** test networks only. The reading sent no
   transaction to a network and opened no real key; what it ran, it ran on
   a local chain with the keys of the tests.
@@ -68,10 +68,19 @@ open to an owner who pins a decoder or a judge of another's making.
 **Each fix has its test, and each rule was broken once** to see the test
 fail: [`docs/FUZZING.md`](../../docs/FUZZING.md), "Each rule of #816,
 #817, #819 and #820 broken once", for the contracts, and the pull requests
-of the others for theirs. The four contract fixes change bytecode: the
-instances on the test networks carry them with their next redeploy, and
-[`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md) says what they lack
-until then.
+of the others for theirs.
+
+**The four contract fixes change bytecode, and are on the test networks.**
+They were deployed on the five on 2027-01-01, in blocks of 16:45 to 17:01
+UTC, from `3b9ce1a843149b4bc276110018a649c45d702728`, the head of #829: the
+policy at `0xa644A43C5D1AdF2fa719A3eF4892751fFA8918f8` with its install and
+records parts, the recovery validator without a delay at
+`0xDfAc574bC734652BBbaf830A539f597BeD47Cbd0`, and the decoders. Each was read
+back as the build's code, and
+[`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md#the-instances-of-2026-12-31-that-it-replaced)
+says what the instances they replaced lack `[V` that page, "The current
+`AgentPolicy`", with every transaction`]`. The test accounts' mandates stay
+on the earlier instances until their owner moves them.
 
 ## Looked at, and no finding
 

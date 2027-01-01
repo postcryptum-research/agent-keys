@@ -64,7 +64,10 @@ mandate installed with another policy or signer than the module speaks for pays
 through no channel, and neither does any mandate after an owner's
 `invalidateNonce`, which ends the module where it stands: `channel pay` finds
 both before a deposit is charged, and after the second `owner add-vouchers`
-installs the module again.
+installs the module again. A redeploy that replaces the policy or the signer
+is the first case: the owner rotates the mandate, takes the earlier module off
+and installs the current one
+([`REDEPLOY.md`](REDEPLOY.md#after-the-owners-steps)).
 
 ### The mandate
 

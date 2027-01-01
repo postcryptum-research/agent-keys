@@ -63,9 +63,9 @@ Arc testnet, the payments mandate as permission `0x6172634f`, and from
 with used up:
 [`REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24).
 It is the first instance that returns a reclaimed x402 payment's native
-charge on Arc (AK8-11, [`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The current
-instance, `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`, has them since
-2026-12-31, the payments mandate as permission `0x61726351`, each with what
+charge on Arc (AK8-11, [`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The instance
+of 2026-12-31, `0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`, has them since
+that day, the payments mandate as permission `0x61726351`, each with what
 it had spent carried over:
 [`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-instances-of-2026-12-31).
 
