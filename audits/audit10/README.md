@@ -332,12 +332,13 @@ original, the changelog. `contracts/src`, `contracts/lib`,
 `4f608cd8` to `31c5d926` `[V]`. `mobile/owner-core` is not: the redeploy's
 record, [#804](https://github.com/postcryptum-research/agent-keys/pull/804)
 (merged 2026-12-31 as
-`4032b6c8880f641c756e99b05bca82b784cc1f1d`), carried the phone core's table of the instances
-it knows (`facts.rs`: the new policy, key modules and decoders of the five
-networks with their code hashes, the replaced ones as predecessors), one
-constant of `enroll.rs`, `review.rs` and `ffi.rs` each, the core's version
-`0.4.3` to `0.4.4`, its tests, and the addresses in the tests of the CLI's
-`read.rs`; the lock files carry that version alone. That change was read by
+`4032b6c8880f641c756e99b05bca82b784cc1f1d`), carried the phone core's
+table of the instances it knows (`facts.rs`: the new policy, key modules
+and decoders of the five networks with their code hashes, the replaced
+ones as predecessors), one constant of `enroll.rs`, `review.rs` and
+`ffi.rs` each, the core's version `0.4.3` to `0.4.4`, its tests, and the
+addresses in the tests of the CLI's `read.rs`; the lock files carry that
+version alone. That change was read by
 the project's review at its head, which read the code at every instance
 the table names on its chain and matched all 29 venue entries, `SafeShapes`
 and the policy's code hash on the five networks, and not by this audit's
