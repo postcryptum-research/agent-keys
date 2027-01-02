@@ -233,6 +233,16 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   mandate's cap, and read the paid request and its answer. The URL is refused before
   anything is sent and such a redirect is not followed; `http` stays for an address of
   this machine, as a local seller is reached.
+- `agent-signer permission rotate`, `permission revoke`: no allowance is left standing
+  on one answer of the node (#841, Low, from the same check). A node that named no
+  policy for the installed permission, no pin for a venue, or another spender than the
+  venue's had the removal go without the `approve` that takes the allowance back, and it
+  outlived the mandate. A permission the node calls installed with no policy is refused
+  (`--leave-unread-allowances` goes on with the configs at hand); a venue a config at
+  hand names for the mandate has its allowances set to zero whatever its pin reads; the
+  decoder's spender is held against the address the policy recorded at the install; and
+  an allowance that came with the mandate, a venue's or a billing paymaster's, is set to
+  zero without asking the node whether it is there.
 - `P256RecoveryValidator`: until it is the account's root it accepts one call, the
   takeover to itself, byte for byte: `changeRootValidator(this validator, address(1),
   "", "")`, the form the CLI sends (#816, High, the contract's part). Kernel asks a

@@ -1112,9 +1112,10 @@ fn total_line(
 }
 
 /// A mandate's paymasters, each with the tokens an allowance to it is looked
-/// for in: the one it bills, or for a sponsor every token the mandate limits.
-fn billed(named: Vec<(Address, Address, u128)>, limited: Vec<Address>) -> Vec<(Address, Vec<Address>)> {
-    named.into_iter().map(|(paymaster, token, _)| (paymaster, if token.is_zero() { limited.clone() } else { vec![token] })).collect()
+/// for in, and whether it bills one: the one it bills, or for a sponsor every
+/// token the mandate limits.
+fn billed(named: Vec<(Address, Address, u128)>, limited: Vec<Address>) -> Vec<(Address, Vec<Address>, bool)> {
+    named.into_iter().map(|(paymaster, token, _)| (paymaster, if token.is_zero() { limited.clone() } else { vec![token] }, !token.is_zero())).collect()
 }
 
 /// A view's answer: `Some` when the contract answers, `None` when it does not
@@ -3863,6 +3864,20 @@ impl Session {
         }
     }
 
+    /// What is said where the node answers that a permission is installed
+    /// (`validationConfig`) and names no policy for it (`permissionConfig`):
+    /// of a permission this tool installed the two cannot both be true, and a
+    /// removal follows neither (#841), as a recovery refuses when its reads
+    /// disagree (#826).
+    fn installed_without_a_policy(&self, perm: PermissionId) -> String {
+        format!(
+            "the node says that permission {perm} is installed on {} and names no policy for it. A permission this tool \
+             installs has one, so either the node is wrong, and another one answers, or something else installed the \
+             permission",
+            self.account
+        )
+    }
+
     /// The policy a permission of this account is installed with, if it is.
     pub(crate) async fn policy_if_installed(&self, perm: PermissionId) -> Result<Option<Address>> {
         let pc = IKernel::new(self.account, self.provider.clone()).permissionConfig(perm).call().await?;
@@ -4065,8 +4080,27 @@ impl Session {
     /// A read that fails ends the removal: what was not read is not known to
     /// be nothing (#780).
     ///
-    /// With them, what the chain shows the removed mandate's paymasters still
-    /// hold of the tokens it limits (#561).
+    /// No allowance is left standing on one answer of the node (#841):
+    ///
+    /// - A permission that is installed and has no policy by the node's next
+    ///   answer is a contradiction, and the removal is refused; on the
+    ///   owner's word ([`Unread`]) it goes on with what the configs at hand
+    ///   name.
+    /// - A venue that a config at hand names for the mandate being removed
+    ///   (`old`; this config too, where it is the one removed) has its
+    ///   allowances taken back whatever the policy's pin says: setting to
+    ///   zero an allowance that is zero already changes nothing.
+    /// - The spender is the decoder's word, and the policy recorded it as one
+    ///   of the account's venue places when the mandate was installed
+    ///   (`venuePlace`): a spender it does not hold is refused.
+    /// - An allowance the mandate came with, its venue's under terms at hand
+    ///   or the one to a paymaster that bills a token, is taken back without
+    ///   asking whether it is there. The node is asked only where the mandate
+    ///   came with none and a leftover is looked for: a venue whose terms no
+    ///   config holds, one paid within an operation, a sponsor.
+    ///
+    /// With them, what the removed mandate's paymasters hold of the tokens it
+    /// limits (#561).
     ///
     /// Which venues and which paymasters: those of the transaction that
     /// installed the mandate ([`Session::removed_mandate`]), so a venue
@@ -4084,42 +4118,70 @@ impl Session {
         strict: bool,
         unread: Unread,
     ) -> Result<Vec<(Address, U256, Bytes)>> {
-        // the policy the permission being removed was installed with; one that is
-        // not installed has left nothing
-        let pc = IKernel::new(self.account, self.provider.clone()).permissionConfig(perm).call().await?;
-        let Some(data) = pc.policyData.first().filter(|d| d.len() >= 22) else { return Ok(Vec::new()) };
-        let policy = crate::abi::IAgentPolicyTrading::new(Address::from_slice(&data[2..22]), self.provider.clone());
+        // the policy the permission being removed was installed with
+        let kernel = IKernel::new(self.account, self.provider.clone());
+        let pc = kernel.permissionConfig(perm).call().await?;
+        let policy_at = pc.policyData.first().filter(|d| d.len() >= 22).map(|d| Address::from_slice(&d[2..22]));
+        if policy_at.is_none() {
+            // one that is not installed has left nothing, and the uninstall says so
+            if kernel.validationConfig(kernel::permission_vid(perm)).call().await?.hook == Address::ZERO {
+                return Ok(Vec::new());
+            }
+            let said = self.installed_without_a_policy(perm);
+            if !unread.leave {
+                bail!(
+                    "{said}. Nothing is sent: which allowances the permission leaves behind is asked of its policy. \
+                     `--leave-unread-allowances` goes on without it: the permission is removed, and the allowances taken back \
+                     are those to the venues and the paymasters the configs at hand name"
+                );
+            }
+            eprintln!("allowances:     {said}. Going on, on --leave-unread-allowances, with the venues and the paymasters the configs at hand name");
+        }
+        // the policy under its three faces; none where the node names none (the owner's word, above)
+        let policy = policy_at.map(|at| crate::abi::IAgentPolicyTrading::new(at, self.provider.clone()));
         let id32 = B256::right_padding_from(perm.as_slice());
         let mut known: Vec<&crate::agent::VenueEntry> = self.cfg.policy.venues.iter().collect();
         known.extend(old.iter().flat_map(|c| c.policy.venues.iter()));
+        // The venues a config at hand names for the mandate being removed: `old`'s, and this
+        // config's where it is that mandate's (a revocation of its own permission; in a rotation
+        // this config is the new mandate's, whose allowances `keep` holds)
+        let own = !strict && self.cfg.permission_id()? == perm;
+        let removed: Vec<&crate::agent::VenueEntry> =
+            old.iter().flat_map(|c| c.policy.venues.iter()).chain(self.cfg.policy.venues.iter().filter(|_| own)).collect();
         // The policy answers for a decoder and for a paymaster it is asked about and lists
         // neither: the mandate's own are in the transaction that installed it. A policy from
         // before venues lacks the first view and one from before #514 the second; a mandate on
         // a policy with neither left nothing there to read
-        let gas = crate::abi::IAgentPolicyGas::new(*policy.address(), self.provider.clone());
-        let names_paymasters = answer(gas.paymaster(self.account, id32, Address::ZERO).call().await)?.is_some();
-        let pins_venues = answer(policy.venue(self.account, id32, Address::ZERO).call().await)?.is_some();
-        let installed = if pins_venues || names_paymasters { self.removed_mandate(perm, old, unread).await? } else { None };
+        let (names_paymasters, installed) = match &policy {
+            Some(policy) => {
+                let gas = crate::abi::IAgentPolicyGas::new(*policy.address(), self.provider.clone());
+                let names_paymasters = answer(gas.paymaster(self.account, id32, Address::ZERO).call().await)?.is_some();
+                let pins_venues = answer(policy.venue(self.account, id32, Address::ZERO).call().await)?.is_some();
+                (names_paymasters, if pins_venues || names_paymasters { self.removed_mandate(perm, old, unread).await? } else { None })
+            }
+            // no policy to ask, on the owner's word: the paymasters of the configs at hand
+            None => (true, None),
+        };
         let mut decoders: Vec<Address> = match &installed {
             Some(terms) => terms.trading.iter().flat_map(|(_, venues)| venues.iter().map(|v| v.0)).collect(),
             // not read, on the owner's word: the configs' decoders and every one the deployments
             // file names, of every kind (AK8-02)
             None => known.iter().map(|v| v.decoder).chain(self.dep.venue_decoders()).collect(),
         };
+        // a venue a config names for the mandate being removed is looked at whatever else says (#841)
+        decoders.extend(removed.iter().map(|v| v.decoder));
         decoders.sort();
         decoders.dedup();
         let mut calls = Vec::new();
         for decoder in decoders {
             // a policy from before venues answers nothing: it pins none
-            let Some(pin) = answer(policy.venue(self.account, id32, decoder).call().await)? else { continue };
-            if pin.configHash.is_zero() {
+            let pin = match &policy {
+                Some(policy) => answer(policy.venue(self.account, id32, decoder).call().await)?.filter(|pin| !pin.configHash.is_zero()),
+                None => None,
+            };
+            let named: Vec<&crate::agent::VenueEntry> = removed.iter().filter(|v| v.decoder == decoder).copied().collect();
+            if pin.is_none() && named.is_empty() {
                 continue;
-            }
-            let mut terms = None;
-            for v in known.iter().filter(|v| v.decoder == decoder) {
-                if alloy::primitives::keccak256(v.config()?) == pin.configHash {
-                    terms = Some(*v);
-                }
             }
             let spender = match self.venues.get(&decoder) {
                 Some(on) => on.spender,
@@ -4128,6 +4190,43 @@ impl Session {
             let taken = |calls: &Vec<(Address, U256, Bytes)>, token: Address| {
                 keep.iter().any(|k| k.0 == token && k.1 == spender) || calls.iter().any(|c| c.0 == token && c.2[16..36] == *spender.as_slice())
             };
+            let Some(pin) = pin else {
+                // No pin, by the policy's answer, of a venue a config names for this mandate. Its
+                // allowances are taken back all the same: where the answer is right, each is zero
+                // already and setting it to zero changes nothing; where it is wrong, the allowance
+                // would have outlived the mandate (#841)
+                eprintln!(
+                    "allowances:     the policy pins no venue of {perm} under the decoder {decoder}, and a config at hand names one \
+                     there: the allowances its terms name to the spender {spender} are set to zero all the same"
+                );
+                for token in named.iter().flat_map(|v| v.sold_tokens()) {
+                    if !taken(&calls, token) {
+                        calls.push(approve_call(token, spender, U256::ZERO));
+                    }
+                }
+                continue;
+            };
+            // The spender is the decoder's word, and the policy recorded the venue's spender among
+            // the account's venue places when the mandate was installed: an address it does not
+            // hold is not the one the allowance went to (#841). A policy from before that record
+            // answers nothing, and the decoder's word stands alone there
+            if let Some(policy) = &policy {
+                if answer(policy.venuePlace(self.account, spender).call().await)? == Some(false) {
+                    bail!(
+                        "the venue decoder {decoder} is said to name the spender {spender}, and the policy {}, which recorded the \
+                         venue's spender when permission {perm} was installed, does not hold that address among this account's \
+                         venue places: two answers that cannot both be true. Nothing is sent: an allowance set to zero for another \
+                         address would leave the venue's standing. Ask another node",
+                        policy.address()
+                    );
+                }
+            }
+            let mut terms = None;
+            for v in known.iter().filter(|v| v.decoder == decoder) {
+                if alloy::primitives::keccak256(v.config()?) == pin.configHash {
+                    terms = Some(*v);
+                }
+            }
             // a venue that comes with no allowance leaves none that its terms would name (#785)
             let comes_with_none = VenueKind::ALL.iter().any(|k| k.pays_within_an_operation() && k.listed(&self.dep) == Some(decoder))
                 || self.cfg.policy.venues.iter().any(|v| v.decoder == decoder && v.kind.pays_within_an_operation());
@@ -4144,14 +4243,22 @@ impl Session {
                 tokens.sort();
                 tokens.dedup();
                 for token in &tokens {
-                    if !taken(&calls, *token) && !self.allowance_left(*token, spender).await?.is_zero() {
+                    // A venue that takes an allowance came with one, of tokens among these: each is
+                    // set to zero without asking whether it is there, since a "none" from the node
+                    // would leave it standing (#841). One paid within an operation came with none:
+                    // there a leftover is looked for, and the node is asked
+                    if !taken(&calls, *token) && (!comes_with_none || !self.allowance_left(*token, spender).await?.is_zero()) {
                         calls.push(approve_call(*token, spender, U256::ZERO));
                     }
                 }
                 let checked = if tokens.is_empty() { "no token".to_string() } else { tokens.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ") };
                 eprintln!(
-                    "allowances:     permission {perm} trades at the venue of decoder {decoder} under terms no config at hand holds. Checked for an \
-                     allowance to its spender {spender}: {checked}. {}",
+                    "allowances:     permission {perm} trades at the venue of decoder {decoder} under terms no config at hand holds. {}: {checked}. {}",
+                    if comes_with_none {
+                        format!("Checked for an allowance to its spender {spender}")
+                    } else {
+                        format!("The allowance to its spender {spender} is set to zero for")
+                    },
                     if installed.is_some() {
                         "Every token the installed mandate limits is among them, and a venue sells no other".to_string()
                     } else {
@@ -4182,11 +4289,13 @@ impl Session {
             // a policy from before #514: its mandates name no paymaster
             None => Vec::new(),
         };
-        for (paymaster, tokens) in named {
+        for (paymaster, tokens, bills) in named {
             for token in tokens {
                 let zero = approve_call(token, paymaster, U256::ZERO);
                 let kept = keep.iter().any(|k| k.0 == token && k.1 == paymaster) || calls.contains(&zero);
-                if !kept && !self.allowance_left(token, paymaster).await?.is_zero() {
+                // One that bills a token came with an allowance of it, set to zero without asking
+                // whether it is there (#841); a sponsor came with none, and a leftover is looked for
+                if !kept && (bills || !self.allowance_left(token, paymaster).await?.is_zero()) {
                     calls.push(zero);
                 }
             }
@@ -4243,7 +4352,7 @@ impl Session {
 
     /// The paymasters the configs at hand name, as [`billed`] pairs them
     /// with tokens: what a removal goes by where the install is not read.
-    fn paymasters_at_hand(&self, old: Option<&AgentConfig>) -> Result<Vec<(Address, Vec<Address>)>> {
+    fn paymasters_at_hand(&self, old: Option<&AgentConfig>) -> Result<Vec<(Address, Vec<Address>, bool)>> {
         let mut found = Vec::new();
         for cfg in std::iter::once(&self.cfg).chain(old) {
             found.extend(billed(cfg.paymasters()?, cfg.policy.tokens.iter().map(|t| t.token).collect()));

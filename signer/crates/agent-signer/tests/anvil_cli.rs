@@ -8428,12 +8428,17 @@ fn trading_orders_under_a_mandate() {
     let word = |a: &str| hex::encode(a.parse::<Address>().unwrap().into_word());
     let pinned = format!("{}{}{:0<64}{}", selector("venue(address,bytes32,address)"), word(&account), "74726431", word(&decoder));
     let left = format!("{}{}", selector("allowance(address,address)"), word(&account));
-    for asked in [pinned, left] {
-        let out = chain.output_through(&busy(asked.clone()), &["permission", "revoke", "--agent", &plain, "--id", "0x74726431"]);
-        let err = String::from_utf8_lossy(&out.stderr).to_string();
-        assert!(!out.status.success() && err.contains("over the limit of requests"), "{asked}: {err}");
-        assert_eq!(allowance(), U256::from(100_000_000u64));
-    }
+    let out = chain.output_through(&busy(pinned), &["permission", "revoke", "--agent", &plain, "--id", "0x74726431"]);
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success() && err.contains("over the limit of requests"), "{err}");
+    assert_eq!(allowance(), U256::from(100_000_000u64));
+    // How much is left to the spender is no longer asked of a venue that takes an allowance: it is
+    // set to zero unread, since a "none" from the node would leave it standing (#841). So the node
+    // that cannot answer that question holds nothing up
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let out = chain.output_through(&busy(left), &["permission", "revoke", "--agent", &plain, "--id", "0x74726431"]);
+    assert!(out.status.success() && allowance().is_zero(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
     // A revocation is not held up by a config without the terms: it is the owner's move when the
     // agent's machine is lost. The installed mandate names every token it limits, so the
     // allowance is taken back with a config that names neither the venue nor the token.
@@ -8442,7 +8447,7 @@ fn trading_orders_under_a_mandate() {
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(out.status.success(), "{err}");
     let (said, spender) = (err.to_lowercase(), settlement.to_lowercase());
-    assert!(said.contains(&format!("checked for an allowance to its spender {spender}: {}. every token", usd.to_lowercase())), "{err}");
+    assert!(said.contains(&format!("the allowance to its spender {spender} is set to zero for: {}. every token", usd.to_lowercase())), "{err}");
     assert!(!err.contains("left standing") && allowance().is_zero(), "{err}");
     chain.fails(&["demo", "--agent", &cfg]);
     assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
@@ -8487,8 +8492,53 @@ fn trading_orders_under_a_mandate() {
     chain.fails(&["demo", "--agent", &cfg]);
     assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
     assert_eq!(allowance(), U256::from(100_000_000u64));
+    // No allowance is left standing on one answer of the node (#841; the check of #834). Each read
+    // of the old mandate's policy, of the venue's pin and of the decoder's spender is answered
+    // otherwise in turn: the removal is then refused with nothing sent, or takes the allowance back
+    let away = ["permission", "rotate", "--agent", &plain, "--old-id", "0x74726431", "--old-config", &cfg];
+    let words = |n: usize| json!({ "result": format!("0x{}", "00".repeat(32 * n)) });
+    let changed = [
+        ("permissionConfig(bytes4)", words(5), "names no policy for it"),
+        ("venue(address,bytes32,address)", words(2), "set to zero all the same"),
+        ("spender()", json!({ "result": format!("0x{}", word(PAYEE)) }), "does not hold that address among this account's venue places"),
+    ];
+    for (view, answer, rule) in changed {
+        let (mut k, mut shown) = (0, false);
+        loop {
+            let snapshot = chain.rpc("evm_snapshot", json!([]));
+            let (node, seen) = node_changing(&chain, view, k, answer.clone());
+            let out = chain.output_through(&node, &away);
+            let said = String::from_utf8_lossy(&out.stderr).to_string();
+            let reached = seen.load(Ordering::SeqCst) > k;
+            if reached && out.status.success() {
+                assert!(allowance().is_zero(), "{view}, read {k}: rotated, and the allowance is taken back: {said}");
+            } else if reached {
+                assert_eq!(allowance(), U256::from(100_000_000u64), "{view}, read {k}: refused, and nothing was sent: {said}");
+            }
+            shown |= reached && said.contains(rule);
+            assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+            if !reached {
+                break;
+            }
+            k += 1;
+        }
+        assert!(k > 0 && shown, "{view}: the rotation reads it, and says {rule:?} where it is answered otherwise ({k} reads)");
+    }
+    // A revocation through a node that names no policy for the installed permission: refused,
+    // and on the owner's word it goes on with the venue its own config names
+    let revoke = ["permission", "revoke", "--agent", &cfg, "--id", "0x74726431"];
+    let (node, _) = node_changing(&chain, "permissionConfig(bytes4)", 0, words(5));
+    let out = chain.output_through(&node, &revoke);
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success() && said.contains("names no policy for it") && said.contains("--leave-unread-allowances"), "{said}");
+    assert_eq!(allowance(), U256::from(100_000_000u64));
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let (node, _) = node_changing(&chain, "permissionConfig(bytes4)", 0, words(5));
+    let out = chain.output_through(&node, &[&revoke[..], &["--leave-unread-allowances"]].concat());
+    assert!(out.status.success() && allowance().is_zero(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
     // with it, the rotation to a mandate without trading takes the allowance back
-    chain.ok(&["permission", "rotate", "--agent", &plain, "--old-id", "0x74726431", "--old-config", &cfg]);
+    chain.ok(&away);
     assert!(allowance().is_zero());
     chain.fails(&["demo", "--agent", &cfg]);
     let before = chain.counter();
@@ -13070,6 +13120,18 @@ fn a_paymasters_allowance_comes_and_goes_with_its_mandate() {
     assert_eq!(chain.ok(&[&revoke[..], &["--leave-unread-allowances", "--dry-run"]].concat()), whole);
     let zeroed = hex::encode(approveCall { spender: biller, amount: U256::ZERO }.abi_encode());
     assert!(whole.contains(&zeroed), "{whole}");
+    // nor does one answer of the node leave it standing (#841): a paymaster that bills a token came
+    // with an allowance of it, which is set to zero without asking whether it is there. A node
+    // that answers "none" to every such question gets the same batch
+    let none_left = node_with(&chain, |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+        (request["method"] == "eth_call" && data.starts_with("0xdd62ed3e")).then(|| json!({"result": format!("0x{}", "00".repeat(32))}))
+    });
+    for removal in [&revoke[..], &rotate_away[..]] {
+        let (ok, said) = through(&none_left, &[removal, &["--dry-run"]].concat());
+        assert!(ok && said.contains(&zeroed), "{said}");
+    }
 
     // a node that serves no earlier state: the install's block is not found from it, the removal is
     // refused the same way, and `--from-block` finds the install in the policy's logs
@@ -16643,6 +16705,25 @@ fn node_with(chain: &Chain, other: impl Fn(&Value) -> Option<Value> + Send + 'st
         };
         Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
     })
+}
+
+/// A node that answers one read of one view otherwise than the chain, and every other request as
+/// the chain does (#834): the `k`-th `eth_call` (counted from 0) whose data begins with the
+/// selector of `view` gets `answer`. With it, how many such calls the node has seen, which says
+/// whether a command made a `k`-th one at all.
+fn node_changing(chain: &Chain, view: &str, k: usize, answer: Value) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    let selector = hex::encode(&alloy::primitives::keccak256(view)[..4]);
+    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = seen.clone();
+    let node = node_with(chain, move |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_lowercase();
+        if request["method"] != "eth_call" || !data.starts_with(&selector) {
+            return None;
+        }
+        (count.fetch_add(1, Ordering::SeqCst) == k).then(|| answer.clone())
+    });
+    (node, seen)
 }
 
 /// A node that stands a block behind for a while after an operation is in a block, as another
