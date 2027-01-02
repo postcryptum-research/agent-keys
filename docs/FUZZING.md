@@ -3164,7 +3164,13 @@ cannot outlive the defects. At its arrival (`f1455eb`) the check found
 every contract a run wrote rather than a fixed list, #841 in the rotation
 from a trading mandate: the allowance to the venue's spender left standing
 on a node's word about the old mandate's policy, its venue's pin or the
-decoder's spender. The issues hold the rows and the slots. It found one
+decoder's spender. The issues hold the rows and the slots: 34 in all, 11
+of #837, 15 of #838 and 8 of #841. All three were fixed in one change
+(#844), and the list is empty since: a rotation names what it keeps of the
+old permission's guardian and pauses (`--guardian`, `--paused`), which the
+check's rotations pass, refuses where the predecessor cannot be read, and
+sets the allowances the mandate came with to zero without asking the node.
+It found one
 path to the same state in `owner set-root`: the account's root validator
 read a block behind has the tool take the longer path meant for replacing
 the root validator's key, which ends where the honest run's three calls

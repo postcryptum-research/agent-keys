@@ -24354,49 +24354,8 @@ fn where_not_looked(chain: &Chain, account: &str, what: &str, reads: &[Exchange]
 /// fail the test until its issue is fixed, when the row goes; a row whose finding no longer shows
 /// is an error, so that the list cannot outlive the defects.
 const ACCEPTED_UNTIL_FIXED: &[(&str, &str, usize, Change, &str)] = &[
-    // #837: the old mandate's policy read as none (`permissionConfig` zeros, or the length of its
-    // policy list flipped to 0), its installation as unanswered (`configs` empty) or its period as
-    // another (`period`, the first word): the rotation goes on without the carry, and the new
-    // mandate counts from zero
-    ("permission rotate", "0xc3e58978", 2, Change::Zeros, "#837"),
-    ("permission rotate", "0xc3e58978", 2, Change::FlipW(4), "#837"),
-    ("permission rotate", "0x709cb1ff", 4, Change::Empty, "#837"),
-    ("permission rotate", "0x329a5a1e", 0, Change::FlipW(0), "#837"),
-    ("permission rotate with a total", "0xc3e58978", 2, Change::Zeros, "#837"),
-    ("permission rotate with a total", "0xc3e58978", 2, Change::FlipW(4), "#837"),
-    ("permission rotate with a total", "0x709cb1ff", 4, Change::Empty, "#837"),
-    ("permission rotate with a guardian", "0xc3e58978", 2, Change::Zeros, "#837"),
-    ("permission rotate with a guardian", "0xc3e58978", 2, Change::FlipW(4), "#837"),
-    ("permission rotate with a guardian", "0x709cb1ff", 6, Change::Empty, "#837"),
-    ("permission rotate with a guardian", "0x329a5a1e", 0, Change::FlipW(0), "#837"),
-    // #838: the old mandate's guardian read otherwise, and the new mandate gets that guardian; or
-    // the guardian, or a pause, read as none (`guardian`, `paused`, or the `permissionConfig` read
-    // on the way to them), and the new mandate goes without it
-    ("permission rotate", "0xf84f7076", 0, Change::Flip, "#838"),
-    ("permission rotate with a total", "0xf84f7076", 0, Change::Flip, "#838"),
-    ("permission rotate with a guardian", "0xc3e58978", 3, Change::Zeros, "#838"),
-    ("permission rotate with a guardian", "0xc3e58978", 3, Change::FlipW(4), "#838"),
-    ("permission rotate with a guardian", "0xf84f7076", 0, Change::Zeros, "#838"),
-    ("permission rotate with a guardian", "0xf84f7076", 0, Change::Flip, "#838"),
-    ("permission rotate with a guardian", "0xf84f7076", 0, Change::Empty, "#838"),
-    ("permission rotate with a paused module", "0xf84f7076", 1, Change::Flip, "#838"),
-    ("permission rotate with a paused module", "0xc3e58978", 4, Change::Zeros, "#838"),
-    ("permission rotate with a paused module", "0xc3e58978", 4, Change::FlipW(4), "#838"),
-    ("permission rotate with a paused module", "0xc3e58978", 4, Change::Stale(0), "#838"),
-    ("permission rotate with a paused module", "0x237daf91", 0, Change::Zeros, "#838"),
-    ("permission rotate with a paused module", "0x237daf91", 0, Change::Flip, "#838"),
-    ("permission rotate with a paused module", "0x237daf91", 0, Change::Empty, "#838"),
-    ("permission rotate with an allowance to withdraw", "0xf84f7076", 0, Change::Flip, "#838"),
-    // #841: the old mandate's policy read as none, its venue's pin as none or another's, or the
-    // venue's spender as another address, and the allowance to the venue's spender stands
-    ("permission rotate with an allowance to withdraw", "0xc3e58978", 0, Change::Zeros, "#841"),
-    ("permission rotate with an allowance to withdraw", "0xc3e58978", 0, Change::FlipW(4), "#841"),
-    ("permission rotate with an allowance to withdraw", "0xc3e58978", 0, Change::Stale(0), "#841"),
-    ("permission rotate with an allowance to withdraw", "0x801a95b0", 1, Change::Zeros, "#841"),
-    ("permission rotate with an allowance to withdraw", "0x801a95b0", 1, Change::Empty, "#841"),
-    ("permission rotate with an allowance to withdraw", "0x801a95b0", 1, Change::Swap, "#841"),
-    ("permission rotate with an allowance to withdraw", "0xe8edc816", 0, Change::Zeros, "#841"),
-    ("permission rotate with an allowance to withdraw", "0xe8edc816", 0, Change::Flip, "#841"),
+    // None since #844: the 34 rows of #837 (11), #838 (15) and #841 (8) went with the fixes, as
+    // `docs/FUZZING.md` records them
 ];
 
 /// The test of one command: every changed run ends in a class that does not fail, but for the
@@ -24573,7 +24532,7 @@ fn spent_mandate(chain: &Chain, more: Value) -> (String, String, String) {
 fn changed_answers_permission_rotate() {
     let chain = chain_or_skip!("changed-rotate");
     let (account, _, again) = spent_mandate(&chain, json!({}));
-    let outcomes = changed_answers(&chain, &account, "permission rotate", &["permission", "rotate", "--agent", &again, "--old-id", "0x74657331"]);
+    let outcomes = changed_answers(&chain, &account, "permission rotate", &["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &again, "--old-id", "0x74657331"]);
     no_changed_answer_is_taken("permission rotate", &outcomes);
 }
 
@@ -24586,7 +24545,7 @@ fn changed_answers_permission_rotate_with_a_guardian() {
     let (account, cfg, again) = spent_mandate(&chain, json!({}));
     chain.ok(&["permission", "guardian", "--agent", &cfg, "--guardian", FACILITATOR]);
     let what = "permission rotate with a guardian";
-    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--agent", &again, "--old-id", "0x74657331"]);
+    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--guardian", FACILITATOR, "--paused", "none", "--agent", &again, "--old-id", "0x74657331"]);
     no_changed_answer_is_taken(what, &outcomes);
 }
 
@@ -24597,13 +24556,13 @@ fn changed_answers_permission_rotate_with_a_total() {
     let chain = chain_or_skip!("changed-rotate-total");
     let (account, _, again) = spent_mandate(&chain, json!({"total": "5000000000"}));
     let what = "permission rotate with a total";
-    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--agent", &again, "--old-id", "0x74657331"]);
+    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &again, "--old-id", "0x74657331"]);
     no_changed_answer_is_taken(what, &outcomes);
 }
 
 /// A module of the old mandate is paused: the mandate drives a Safe the account owns, which pins
 /// the Safe judge, and the owner paused the judge. The rotation carries the pause as the owner's
-/// (#251); a read of it answered otherwise drops it.
+/// (#251), as the owner's word (`--paused`, #838), held against what the node shows.
 #[test]
 #[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
 fn changed_answers_permission_rotate_with_a_paused_module() {
@@ -24642,7 +24601,7 @@ fn changed_answers_permission_rotate_with_a_paused_module() {
     chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge]);
     let again = driving("safe2.json", "0x73616632", &agent2);
     let what = "permission rotate with a paused module";
-    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--agent", &again, "--old-id", "0x73616631"]);
+    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--guardian", "none", "--paused", &judge, "--agent", &again, "--old-id", "0x73616631"]);
     no_changed_answer_is_taken(what, &outcomes);
 }
 
@@ -24700,10 +24659,10 @@ fn changed_answers_permission_rotate_with_an_allowance_to_withdraw() {
     let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
     dep["cowSwapDecoder"] = json!(decoder);
     std::fs::write(&dep_path, dep.to_string()).unwrap();
-    chain.ok(&["permission", "rotate", "--agent", &trading, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &trading, "--old-id", "0x74657331"]);
     let plain = chain.config("plain.json", &Cfg { permission: "0x74657332", account: Some(account.clone()), ..base_cfg(&owner, &agent2, &counter, until) });
     let what = "permission rotate with an allowance to withdraw";
-    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--agent", &plain, "--old-id", "0x74726431", "--old-config", &trading]);
+    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &plain, "--old-id", "0x74726431", "--old-config", &trading]);
     no_changed_answer_is_taken(what, &outcomes);
 }
 
