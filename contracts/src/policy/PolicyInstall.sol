@@ -188,6 +188,8 @@ contract PolicyInstall {
         uint8 shift;
         // What it charged to its native total; 0 if it kept none (#470)
         uint256 totalSpent;
+        // Its guardian; zero for none, and for a predecessor that does not say (#846)
+        address guardian;
     }
 
     /// @dev Installs a mandate under a permission of the account. Kernel calls
@@ -196,8 +198,10 @@ contract PolicyInstall {
     /// account's creation with its first permission). Nothing of an earlier
     /// installation of the id is found again: entries are keyed by the
     /// mandate (`_mandate`), and the counters start at zero, or at those of
-    /// the ended installation the eighteen-word form names (#287). `payable`
-    /// for the interface; no value is used.
+    /// the ended installation the eighteen-word form names (#287). The
+    /// guardian and the pauses of that installation go on with the new one
+    /// (#846, `_carryPauses`); without one a mandate starts with no guardian
+    /// and nothing paused. `payable` for the interface; no value is used.
     /// @param data `bytes32 id ++ abi.encode(address[] targets, bytes4[] selectors,
     ///              uint128 maxValuePerOp, uint128 budget, uint48 validUntil, AgentPolicy.TokenCap[] tokens,
     ///              uint48 validAfter)`, optionally with one more parameter
@@ -248,12 +252,20 @@ contract PolicyInstall {
 
         // Every entry below is keyed by this installation
         bytes32 m = PolicyRules.mandate(id, c.epoch);
+        // The predecessor's guardian goes on with the mandate (#846)
+        if (before.guardian != address(0)) {
+            PolicyStorage.store().guardians[keccak256(abi.encode(m))][msg.sender] = before.guardian;
+            emit GuardianSet(msg.sender, id, before.guardian);
+        }
         {
             // The EntryPoint holds the account's deposit: it must be known to be kept out
             address entryPoint = _entryPointOf(msg.sender);
             if (entryPoint == address(0)) revert UnknownEntryPoint();
             // The shape judges of the twelve-word form, before the allow-list that names their calls
             _installShapes(m, data[32:]);
+            // The predecessor's pauses of the mandate's judges and venues
+            // (#846), asked before the allow-list is written (`_askWord`)
+            _carryPauses(id, m, data[32:], before);
             // Allow-list each (target, selector), refusing the targets no agent may
             // have: the shared rules, the EntryPoint, and a validator the account
             // has installed, whichever function of it is named
@@ -627,7 +639,8 @@ contract PolicyInstall {
     /// it does not read the predecessor's period: a refusal here would put on
     /// its screen a mandate that does not install. In the twenty-one-word
     /// form the predecessor may be none, and its native total is asked for
-    /// too (#470).
+    /// too (#470). Its guardian is asked for in every form that names one
+    /// (#846).
     /// @param params The mandate's parameters, after the permission id.
     /// @return before The predecessor; a zero `policy` for the other forms.
     function _predecessor(bytes calldata params) internal view returns (Carried memory before) {
@@ -657,6 +670,8 @@ contract PolicyInstall {
         before.seen = seen;
         before.face = face;
         before.shift = shift;
+        // its guardian (#846)
+        before.guardian = _guardianBefore(policy, before.id, before.epoch);
         // and, for a new mandate that may have a total, what it charged to its native total (#470)
         if (head >= HEAD_WITH_TOTALS) {
             before.totalSpent =
@@ -869,6 +884,145 @@ contract PolicyInstall {
         w.totalSpent = carried < total ? uint128(carried) : total;
     }
 
+    /// @dev Asks a predecessor a question it may not know, whose answer is
+    /// one word (#846). An `AgentPolicy` from before the question has no such
+    /// view and refuses without a word: that is no answer, and 0 here. Any
+    /// other refusal, and an answer that is not one word, refuses the
+    /// install, as `_ask` does: a policy that has the view and says no is not
+    /// one without it.
+    ///
+    /// "No answer" must not be something an operation's gas can make: whoever
+    /// prepares the operation chooses its gas, and these questions are about
+    /// the brakes on the agent. Validation may not read the gas left
+    /// (ERC-7562), so the order holds it. A question that fails for want of
+    /// gas had all but a sixty-fourth of what this call had left, so under a
+    /// sixty-third of what the question takes is left here; and an
+    /// `AgentPolicy`, which answers through one call into its views, gives
+    /// back under a sixty-fourth of what it was given. Together that is a few
+    /// hundred gas for a view of this code, and under 3,200 for any that
+    /// fits in `CARRY_GAS`. Each such question is therefore asked before the
+    /// mandate's allow-list is written, whose first entry is never zero and
+    /// goes to a slot never written before, 20,000 gas: after a question
+    /// starved of gas the install cannot end.
+    /// @param policy The predecessor.
+    /// @param question The call.
+    /// @return word The answer; 0 for none.
+    function _askWord(address policy, bytes memory question) internal view returns (uint256 word) {
+        (bool ok, bytes memory answer) = policy.staticcall{gas: CARRY_GAS}(question);
+        if (!ok && answer.length == 0) return 0;
+        if (!ok || answer.length != 32) revert InvalidConfig();
+        return uint256(bytes32(answer));
+    }
+
+    /// @dev The guardian of the ended installation a mandate continues (#846).
+    /// This policy's own record where the predecessor is this policy; another
+    /// instance is asked `guardianBefore`, as it is asked for the counts. One
+    /// from before #846 has none to give (`_askWord`), and the owner's tools
+    /// carry its guardian by the owner's word (#838). An answer that is no
+    /// address refuses the install.
+    /// @param policy The predecessor.
+    /// @param id Its permission id.
+    /// @param epoch Its installation.
+    /// @return The guardian; zero for none.
+    function _guardianBefore(address policy, bytes32 id, uint32 epoch) internal view returns (address) {
+        if (policy == address(this)) {
+            return PolicyStorage.store().guardians[keccak256(abi.encode(PolicyRules.mandate(id, epoch)))][msg.sender];
+        }
+        uint256 word = _askWord(policy, abi.encodeCall(IAgentPolicy.guardianBefore, (msg.sender, id, epoch)));
+        if (word >> 160 != 0) revert InvalidConfig();
+        return address(uint160(word));
+    }
+
+    /// @dev Who had paused a module under the predecessor (#846): the
+    /// owner's bit, the guardian's, or both. Read and asked as the guardian
+    /// is (`_guardianBefore`): this policy's own record, or another
+    /// instance's `pausedBefore`, and none from one before #846. An answer
+    /// that is more than the two bits refuses the install.
+    /// @param before The predecessor.
+    /// @param module The shape judge or venue decoder.
+    /// @return flags The bits; 0 for none.
+    function _pausedBefore(Carried memory before, address module) internal view returns (uint8 flags) {
+        if (before.policy == address(this)) {
+            bytes32 was = keccak256(abi.encode(PolicyRules.mandate(before.id, before.epoch), module));
+            return PolicyStorage.store().modulePaused[was][msg.sender];
+        }
+        uint256 word = _askWord(
+            before.policy, abi.encodeCall(IAgentPolicy.pausedBefore, (msg.sender, before.id, before.epoch, module))
+        );
+        if (word > (PAUSED_BY_OWNER | PAUSED_BY_GUARDIAN)) revert InvalidConfig();
+        return uint8(word);
+    }
+
+    /// @dev Starts the modules of the new mandate with the pauses they had
+    /// under the predecessor (#846), so that a rotation lifts no pause: each
+    /// shape judge and each venue decoder the mandate names, with the bits it
+    /// had, the owner's and the guardian's, so that each may still lift what
+    /// was theirs. A module the predecessor did not pin was never paused
+    /// under it. Called once the judges are installed and before the
+    /// allow-list is written (`_askWord`): a judge's pins are there to take
+    /// the pause, and a venue's pause waits in its own slots for the venue,
+    /// which `_installTrading` installs or refuses.
+    /// @param id The permission id.
+    /// @param m The mandate key.
+    /// @param params The mandate's parameters, after the permission id.
+    /// @param before The predecessor; a zero `policy` for none.
+    function _carryPauses(bytes32 id, bytes32 m, bytes calldata params, Carried memory before) internal {
+        // A predecessor comes with the eighteen-word form or a longer one,
+        // which have both lists
+        if (before.policy == address(0)) return;
+        // The twelfth word: `ShapeJudge[]`, two words each, as `_installShapes` has just read them
+        (uint256 first, uint256 count) = _list(params, 352, 64);
+        for (uint256 i; i < count; i++) {
+            _carryPause(id, m, before, address(uint160(uint256(bytes32(params[first + 64 * i:first + 32 + 64 * i])))), false);
+        }
+        // The tenth word: `Venue[]`, three words each, as `_installTrading` will decode them
+        (first, count) = _list(params, 288, 96);
+        for (uint256 i; i < count; i++) {
+            _carryPause(id, m, before, address(uint160(uint256(bytes32(params[first + 96 * i:first + 32 + 96 * i])))), true);
+        }
+    }
+
+    /// @dev Where a list of static tuples starts in the install data, and how
+    /// many it holds.
+    /// @param params The mandate's parameters, after the permission id.
+    /// @param word Where the list's offset is in the head, in bytes.
+    /// @param size A tuple's size in bytes.
+    /// @return first Where the first tuple starts.
+    /// @return count The number of tuples.
+    function _list(bytes calldata params, uint256 word, uint256 size) internal pure returns (uint256 first, uint256 count) {
+        uint256 offset = uint256(bytes32(params[word:word + 32]));
+        if (offset > params.length || params.length - offset < 32) revert InvalidConfig();
+        count = uint256(bytes32(params[offset:offset + 32]));
+        if (count > (params.length - offset - 32) / size) revert InvalidConfig();
+        first = offset + 32;
+    }
+
+    /// @dev Starts one module of the new mandate with the pause it had under
+    /// the predecessor, written where `pause` writes it.
+    /// @param id The permission id.
+    /// @param m The mandate key.
+    /// @param before The predecessor.
+    /// @param module The shape judge or venue decoder.
+    /// @param isVenue True for a venue decoder.
+    function _carryPause(bytes32 id, bytes32 m, Carried memory before, address module, bool isVenue) internal {
+        uint8 flags = _pausedBefore(before, module);
+        if (flags == 0) return;
+        if (isVenue) {
+            // its orders' records name it by tag
+            PolicyStorage.store().venueTagPaused[PolicyRules.venueTag(m, module)][msg.sender] = flags;
+        } else {
+            // the judge's pins, by the selectors just recorded for it
+            bytes32 reads = PolicyStorage.store().judgeSelectors[keccak256(abi.encode(m, module))][msg.sender];
+            for (uint256 k; k < 8; k++) {
+                bytes4 selector = bytes4(reads << (32 * k));
+                if (selector == bytes4(0)) break;
+                PolicyStorage.store().shapes[keccak256(abi.encode(m, selector))][msg.sender].paused = flags;
+            }
+        }
+        PolicyStorage.store().modulePaused[keccak256(abi.encode(m, module))][msg.sender] = flags;
+        emit ModulePaused(msg.sender, id, module, true);
+    }
+
     /// @dev Asks a predecessor what it charged to one of its totals (#470):
     /// `totalSpentBefore` or `tokenTotalSpentBefore`, two words. A
     /// predecessor that kept no total, or cannot answer, gives 0: an
@@ -949,8 +1103,9 @@ contract PolicyInstall {
     /// decision 2). The owner's step: the account calls it, in a root
     /// operation, usually in the one that installs the mandate. Zero names
     /// none. The guardian may pause a module of the mandate and lift the
-    /// pause; it cannot widen anything. A new installation of the id starts
-    /// with no guardian and nothing paused.
+    /// pause; it cannot widen anything. A new installation starts with no
+    /// guardian and nothing paused, unless it names the installation it
+    /// continues: then with that one's (#846, `onInstall`).
     /// @param id The permission id; its mandate must be installed.
     /// @param guardian The guardian, or zero.
     function setGuardian(bytes32 id, address guardian) external {

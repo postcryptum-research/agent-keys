@@ -4,12 +4,13 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
-import {deployPolicy} from "./PolicyParts.sol";
+import {deployPolicy, deployPolicyBeforeRecords} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {PayeesFor} from "./PayeesFor.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {TokenLimit} from "../src/policy/PolicyStorage.sol";
 import {FuzzAccount} from "./PolicyFuzz.t.sol";
+import {GasSweep} from "./GasSweep.sol";
 
 import {Kernel} from "kernel/src/Kernel.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
@@ -76,13 +77,59 @@ contract RevertingWithAnAnswer {
     }
 }
 
+/// What install asks of a venue's decoder: where the venue is.
+contract QuietDecoder {
+    address public immutable venue;
+    address public immutable spender;
+
+    constructor(address venue_, address spender_) {
+        (venue, spender) = (venue_, spender_);
+    }
+}
+
+/// A predecessor that answers for its counts as a policy does, and for its
+/// guardian and a module's pause with whatever the test sets (#846): bytes
+/// returned, or bytes reverted with, after as much work as the test sets.
+contract BrakesPredecessor is AnsweringPredecessor {
+    bytes internal guardianBytes;
+    bytes internal pausedBytes;
+    bool internal refuses;
+    /// Turns of an empty loop before an answer: what makes it a heavy one
+    uint256 public spins;
+
+    function setSpins(uint256 spins_) external {
+        spins = spins_;
+    }
+
+    function setBrakes(bytes calldata guardianBytes_, bytes calldata pausedBytes_, bool refuses_) external {
+        (guardianBytes, pausedBytes, refuses) = (guardianBytes_, pausedBytes_, refuses_);
+    }
+
+    function guardianBefore(address, bytes32, uint32) external view {
+        _say(guardianBytes);
+    }
+
+    function pausedBefore(address, bytes32, uint32, address) external view {
+        _say(pausedBytes);
+    }
+
+    function _say(bytes memory words) internal view {
+        for (uint256 i = spins; i != 0; i--) {}
+        bool no = refuses;
+        assembly {
+            if no { revert(add(words, 32), mload(words)) }
+            return(add(words, 32), mload(words))
+        }
+    }
+}
+
 /// A rotation that carries the spent amounts over (#287): the new
 /// installation names an ended one, on another policy or on the same, and
 /// starts from its counts. The policy is driven at its own interface, as in
 /// `PolicyFuzz`: a refusal reverts, and no gas is charged, so the native
 /// budget counts the value moved only. Each operation names the period it is
 /// for in its signature, as Kernel hands the policy its part.
-contract CarryOverTest is Test {
+contract CarryOverTest is Test, GasSweep {
     bytes32 internal constant OLD = bytes32(bytes4(0x6f6c6431)); // "old1"
     bytes32 internal constant NEW = bytes32(bytes4(0x6e657731)); // "new1"
     address internal constant COUNTER = address(0xC0);
@@ -108,12 +155,19 @@ contract CarryOverTest is Test {
     IAgentPolicy internal first;
     IAgentPolicy internal second;
     FuzzAccount internal account;
+    /// What a pause can name (#846): a shape judge and two venues' decoders
+    address internal judge;
+    address internal venueOne;
+    address internal venueTwo;
 
     function setUp() public {
         SafeNonceAssert nonceAssert = SafeNonceAssert(deployed("SafeNonceAssert"));
         first = deployPolicy(address(nonceAssert));
         second = deployPolicy(address(nonceAssert));
         account = new FuzzAccount();
+        judge = deployed("SafeShapes");
+        venueOne = address(new QuietDecoder(address(0x7E11), address(0x59E1)));
+        venueTwo = address(new QuietDecoder(address(0x7E12), address(0x59E2)));
     }
 
     // --- the mandates ---
@@ -131,6 +185,22 @@ contract CarryOverTest is Test {
         uint32 period;
         AgentPolicy.Venue[] venues;
         AgentPolicy.IdCap[] ids;
+    }
+
+    /// The twelve-word form: the eleven and shape judges.
+    struct Mandate12 {
+        address[] targets;
+        bytes4[] selectors;
+        uint128 maxValuePerOp;
+        uint128 budget;
+        uint48 validUntil;
+        AgentPolicy.TokenCap[] tokens;
+        uint48 validAfter;
+        AgentPolicy.TokenPayees[] payees;
+        uint32 period;
+        AgentPolicy.Venue[] venues;
+        AgentPolicy.IdCap[] ids;
+        AgentPolicy.ShapeJudge[] shapes;
     }
 
     /// The fourteen-word form: the eleven, shape judges, a native face.
@@ -205,6 +275,27 @@ contract CarryOverTest is Test {
             abi.encode(
                 Mandate11(
                     m.targets, m.selectors, m.maxValuePerOp, m.budget, m.validUntil, m.tokens, m.validAfter, m.payees, m.period, m.venues, m.ids
+                )
+            )
+        );
+    }
+
+    function _as12(Mandate18 memory m) internal pure returns (bytes memory) {
+        return _params(
+            abi.encode(
+                Mandate12(
+                    m.targets,
+                    m.selectors,
+                    m.maxValuePerOp,
+                    m.budget,
+                    m.validUntil,
+                    m.tokens,
+                    m.validAfter,
+                    m.payees,
+                    m.period,
+                    m.venues,
+                    m.ids,
+                    m.shapes
                 )
             )
         );
@@ -640,5 +731,349 @@ contract CarryOverTest is Test {
                 assertTrue(_accepts(plain, first, NEW, op), "the carry accepted what a plain install refuses");
             }
         }
+    }
+
+    // --- the guardian and the pauses (#846) ---
+
+    address internal constant KEEPER = address(0x6EE9);
+
+    /// The mandate with its shape judge and its two venues.
+    function _modules(Mandate18 memory m) internal view returns (Mandate18 memory) {
+        m.shapes = new AgentPolicy.ShapeJudge[](1);
+        m.shapes[0] = AgentPolicy.ShapeJudge(judge, judge.codehash);
+        m.venues = new AgentPolicy.Venue[](2);
+        m.venues[0] = AgentPolicy.Venue(venueOne, venueOne.codehash, keccak256("one"));
+        m.venues[1] = AgentPolicy.Venue(venueTwo, venueTwo.codehash, keccak256("two"));
+        return m;
+    }
+
+    /// The owner's and the guardian's own calls: a guardian named, the judge
+    /// paused by the owner, one venue by the guardian, the other by both.
+    /// Each bit alone, and the two together.
+    function _brake(IAgentPolicy p, bytes32 id) internal {
+        vm.prank(address(account));
+        p.setGuardian(id, KEEPER);
+        vm.prank(address(account));
+        p.pause(address(account), id, judge, true);
+        vm.prank(KEEPER);
+        p.pause(address(account), id, venueOne, true);
+        vm.prank(address(account));
+        p.pause(address(account), id, venueTwo, true);
+        vm.prank(KEEPER);
+        p.pause(address(account), id, venueTwo, true);
+    }
+
+    /// The old mandate with its modules on `p`, with those calls made or
+    /// not, then uninstalled: epoch 0 ended.
+    function _endWithModules(IAgentPolicy p, bool braked) internal {
+        _install(p, OLD, _as12(_modules(_mandate(DAY, BUDGET))));
+        if (braked) _brake(p, OLD);
+        account.uninstall(p, OLD);
+    }
+
+    /// The new mandate with the same modules, naming `OLD` on `from`.
+    function _continuing(address from) internal view returns (bytes memory) {
+        return _carrying(_modules(_mandate(DAY, BUDGET)), from, OLD, 0);
+    }
+
+    /// Who holds a module paused: 1 the owner, 2 the guardian.
+    function _bits(IAgentPolicy p, bytes32 id, address module) internal view returns (uint256) {
+        (bool byOwner, bool byGuardian) = p.pauseFlags(address(account), id, module);
+        return (byOwner ? 1 : 0) | (byGuardian ? 2 : 0);
+    }
+
+    function _isBraked(IAgentPolicy p, bytes32 id) internal view returns (bool) {
+        return p.guardian(address(account), id) == KEEPER && _bits(p, id, judge) == 1 && _bits(p, id, venueOne) == 2
+            && _bits(p, id, venueTwo) == 3;
+    }
+
+    function _assertBraked(IAgentPolicy p, bytes32 id) internal view {
+        assertEq(p.guardian(address(account), id), KEEPER, "the guardian");
+        assertEq(_bits(p, id, judge), 1, "the judge, paused by the owner");
+        assertEq(_bits(p, id, venueOne), 2, "a venue, paused by the guardian");
+        assertEq(_bits(p, id, venueTwo), 3, "a venue, paused by both");
+    }
+
+    function _assertNoBrake(IAgentPolicy p, bytes32 id) internal view {
+        assertEq(p.guardian(address(account), id), address(0), "no guardian");
+        assertEq(_bits(p, id, judge) | _bits(p, id, venueOne) | _bits(p, id, venueTwo), 0, "nothing paused");
+    }
+
+    /// A rotation lifts no brake (#846): the guardian, and each module's
+    /// pause with who set it, go on to another policy, and each may still
+    /// lift what was theirs. Also the test of a break that drops the
+    /// guardian, or a bit (house rule 2).
+    function test_carriesTheGuardianAndThePausesToAnotherPolicy() public {
+        _endWithModules(first, true);
+        vm.expectEmit(address(second));
+        emit IAgentPolicy.GuardianSet(address(account), NEW, KEEPER);
+        vm.expectEmit(address(second));
+        emit IAgentPolicy.ModulePaused(address(account), NEW, judge, true);
+        vm.expectEmit(address(second));
+        emit IAgentPolicy.ModulePaused(address(account), NEW, venueOne, true);
+        vm.expectEmit(address(second));
+        emit IAgentPolicy.ModulePaused(address(account), NEW, venueTwo, true);
+        _install(second, NEW, _continuing(address(first)));
+        _assertBraked(second, NEW);
+        // the guardian lifts its own pause, and neither the owner's nor the owner's half
+        vm.startPrank(KEEPER);
+        second.pause(address(account), NEW, venueOne, false);
+        second.pause(address(account), NEW, venueTwo, false);
+        second.pause(address(account), NEW, judge, false);
+        vm.stopPrank();
+        assertEq(_bits(second, NEW, venueOne), 0, "the guardian's own");
+        assertEq(_bits(second, NEW, venueTwo), 1, "the owner's half stands");
+        assertEq(_bits(second, NEW, judge), 1, "the owner's stands");
+        // the owner lifts all
+        vm.startPrank(address(account));
+        second.pause(address(account), NEW, venueTwo, false);
+        second.pause(address(account), NEW, judge, false);
+        vm.stopPrank();
+        assertEq(_bits(second, NEW, venueTwo) | _bits(second, NEW, judge), 0, "lifted by the owner");
+    }
+
+    /// The same onto the same policy, which reads its own record.
+    function test_carriesTheGuardianAndThePausesOnTheSamePolicy() public {
+        _endWithModules(first, true);
+        _install(first, NEW, _continuing(address(first)));
+        _assertBraked(first, NEW);
+    }
+
+    /// The same back under the same id.
+    function test_carriesTheGuardianAndThePausesOnTheSamePolicyAndId() public {
+        _endWithModules(first, true);
+        _install(first, OLD, _continuing(address(first)));
+        _assertBraked(first, OLD);
+    }
+
+    /// What a carry leaves is what the owner's and the guardian's own calls
+    /// leave: the slots the new mandate's install writes hold the same
+    /// whether the brakes were set under the old mandate and carried, or set
+    /// under the new one by `setGuardian` and `pause`. A judge's pins and a
+    /// venue's tag are in no view; here they are held slot by slot. Also the
+    /// test of a break that leaves a judge's pins or a venue's tag unpaused.
+    function _sameAsTheirOwnCalls(IAgentPolicy from, IAgentPolicy to, bytes32 id) internal {
+        bytes memory params = _continuing(address(from));
+        uint256 snap = vm.snapshotState();
+        _endWithModules(from, true);
+        vm.record();
+        _install(to, id, params);
+        (, bytes32[] memory slots) = vm.accesses(address(to));
+        bytes32[] memory carried = new bytes32[](slots.length);
+        for (uint256 i; i < slots.length; i++) {
+            carried[i] = vm.load(address(to), slots[i]);
+        }
+        vm.revertToState(snap);
+        _endWithModules(from, false);
+        vm.record();
+        _install(to, id, params);
+        _brake(to, id);
+        (, bytes32[] memory theirs) = vm.accesses(address(to));
+        assertGt(slots.length, 0);
+        for (uint256 i; i < slots.length; i++) {
+            assertEq(vm.load(address(to), slots[i]), carried[i], "a slot the carry wrote holds something else");
+        }
+        for (uint256 i; i < theirs.length; i++) {
+            bool found;
+            for (uint256 j; j < slots.length && !found; j++) {
+                found = slots[j] == theirs[i];
+            }
+            assertTrue(found, "a slot their own calls write, and the carry does not");
+        }
+    }
+
+    function test_aCarryLeavesWhatTheirOwnCallsLeave_anotherPolicy() public {
+        _sameAsTheirOwnCalls(first, second, NEW);
+    }
+
+    function test_aCarryLeavesWhatTheirOwnCallsLeave_theSamePolicy() public {
+        _sameAsTheirOwnCalls(first, first, NEW);
+    }
+
+    function test_aCarryLeavesWhatTheirOwnCallsLeave_theSamePolicyAndId() public {
+        _sameAsTheirOwnCalls(first, first, OLD);
+    }
+
+    /// A pause goes on with its module: a module the new mandate does not
+    /// name carries nothing, and one the old mandate did not name starts
+    /// unpaused.
+    function test_aPauseGoesOnWithItsModuleOnly() public {
+        _endWithModules(first, true);
+        address venueThree = address(new QuietDecoder(address(0x7E13), address(0x59E3)));
+        Mandate18 memory m = _modules(_mandate(DAY, BUDGET));
+        m.venues[1] = AgentPolicy.Venue(venueThree, venueThree.codehash, keccak256("three"));
+        _install(second, NEW, _carrying(m, address(first), OLD, 0));
+        assertEq(_bits(second, NEW, judge), 1);
+        assertEq(_bits(second, NEW, venueOne), 2);
+        assertEq(_bits(second, NEW, venueTwo), 0, "not a module of the new mandate");
+        assertEq(_bits(second, NEW, venueThree), 0, "not a module of the old one");
+        // and it is no module to pause
+        vm.prank(address(account));
+        vm.expectRevert();
+        second.pause(address(account), NEW, venueTwo, true);
+    }
+
+    /// The carry is of the installation the mandate names, and of nothing
+    /// else: a mandate that names none starts with no guardian and nothing
+    /// paused, under another id and under the same.
+    function test_aMandateThatNamesNoPredecessorStartsWithNoBrake() public {
+        _endWithModules(first, true);
+        _install(first, NEW, _as12(_modules(_mandate(DAY, BUDGET))));
+        _assertNoBrake(first, NEW);
+        _install(first, OLD, _as12(_modules(_mandate(DAY, BUDGET))));
+        _assertNoBrake(first, OLD);
+    }
+
+    /// The predecessor's id and installation are the ones read (house rule
+    /// 2: a break that reads with the new id). The new id has an ended
+    /// installation of its own on the same policy, with another guardian and
+    /// nothing paused: a break reading it would carry those.
+    function test_readsThePredecessorsBrakesNotTheNewIds() public {
+        _install(first, NEW, _as12(_modules(_mandate(DAY, BUDGET))));
+        vm.prank(address(account));
+        first.setGuardian(NEW, address(0xBAD));
+        account.uninstall(first, NEW);
+        _endWithModules(first, true);
+        _install(first, NEW, _continuing(address(first)));
+        _assertBraked(first, NEW);
+    }
+
+    /// A policy from before #846 has no view of its guardian or its pauses:
+    /// its counts are carried and no brake is, and the install is not
+    /// refused. The owner's tools carry those by the owner's word (#838).
+    function test_aPolicyFromBeforeCarriesItsCountsAndNoBrake() public {
+        IAgentPolicy earlier = deployPolicyBeforeRecords(deployed("SafeNonceAssert"));
+        _install(earlier, OLD, _as12(_modules(_mandate(DAY, BUDGET))));
+        assertTrue(_accepts(account, earlier, OLD, _native(W, 0.6 ether)));
+        _brake(earlier, OLD);
+        account.uninstall(earlier, OLD);
+        _install(second, NEW, _continuing(address(earlier)));
+        (uint128 native,,) = _spent(second, NEW);
+        assertEq(native, 0.6 ether, "the count goes on");
+        _assertNoBrake(second, NEW);
+    }
+
+    /// The two views answer for any ended installation, as
+    /// `tokenSpentBefore` does, and for none still in force.
+    function test_theBrakesViewsAnswerForEndedInstallationsOnly() public {
+        _install(first, OLD, _as12(_modules(_mandate(DAY, BUDGET))));
+        _brake(first, OLD);
+        vm.expectRevert(AgentPolicy.NotEnded.selector);
+        first.guardianBefore(address(account), OLD, 0);
+        vm.expectRevert(AgentPolicy.NotEnded.selector);
+        first.pausedBefore(address(account), OLD, 0, judge);
+        account.uninstall(first, OLD);
+        assertEq(first.guardianBefore(address(account), OLD, 0), KEEPER);
+        assertEq(first.pausedBefore(address(account), OLD, 0, judge), 1);
+        assertEq(first.pausedBefore(address(account), OLD, 0, venueOne), 2);
+        assertEq(first.pausedBefore(address(account), OLD, 0, venueTwo), 3);
+        assertEq(first.pausedBefore(address(account), OLD, 0, address(0xDEAD)), 0, "no module of it");
+        vm.expectRevert(AgentPolicy.NotEnded.selector);
+        first.guardianBefore(address(account), OLD, 1);
+        vm.expectRevert(AgentPolicy.NotEnded.selector);
+        first.pausedBefore(address(account), OLD, 1, judge);
+        // installed again: the ended installation still answers, the one in force does not
+        _install(first, OLD, _as12(_modules(_mandate(DAY, BUDGET))));
+        assertEq(first.guardianBefore(address(account), OLD, 0), KEEPER);
+        assertEq(first.pausedBefore(address(account), OLD, 0, venueTwo), 3);
+        vm.expectRevert(AgentPolicy.NotEnded.selector);
+        first.guardianBefore(address(account), OLD, 1);
+        vm.expectRevert(AgentPolicy.NotEnded.selector);
+        first.pausedBefore(address(account), OLD, 1, venueTwo);
+    }
+
+    /// Only a policy's answer is taken: an address for the guardian, the two
+    /// bits for a pause, one word each. And only a refusal without a word is
+    /// read as a policy from before the views: one that refuses with data
+    /// refuses the install.
+    function test_refusesABrakesAnswerThatIsNotAPolicys() public {
+        BrakesPredecessor answering = new BrakesPredecessor();
+        answering.set(DAY, 0, 0, 0, 0);
+        bytes memory params = _continuing(address(answering));
+        bytes memory keeper = abi.encode(KEEPER);
+        bytes memory both = abi.encode(uint256(3));
+        // the control: its answers are carried
+        uint256 snap = vm.snapshotState();
+        answering.setBrakes(keeper, both, false);
+        _install(second, NEW, params);
+        assertEq(second.guardian(address(account), NEW), KEEPER);
+        assertEq(_bits(second, NEW, judge) & _bits(second, NEW, venueOne) & _bits(second, NEW, venueTwo), 3);
+        vm.revertToState(snap);
+        // and a refusal without a word is a policy from before: nothing carried, installed
+        answering.setBrakes("", "", true);
+        _install(second, NEW, params);
+        _assertNoBrake(second, NEW);
+        vm.revertToState(snap);
+        // a guardian that is no address, no word, two words, or a refusal with data
+        answering.setBrakes(abi.encode(uint256(uint160(KEEPER)) | (1 << 160)), both, false);
+        assertFalse(_installs(second, NEW, params), "a guardian wider than an address");
+        answering.setBrakes("", both, false);
+        assertFalse(_installs(second, NEW, params), "no guardian word");
+        answering.setBrakes(abi.encode(KEEPER, uint256(0)), both, false);
+        assertFalse(_installs(second, NEW, params), "two guardian words");
+        // a pause that is more than the two bits, no word, two words
+        answering.setBrakes(keeper, abi.encode(uint256(4)), false);
+        assertFalse(_installs(second, NEW, params), "a third bit");
+        answering.setBrakes(keeper, "", false);
+        assertFalse(_installs(second, NEW, params), "no pause word");
+        answering.setBrakes(keeper, abi.encode(uint256(1), uint256(0)), false);
+        assertFalse(_installs(second, NEW, params), "two pause words");
+        // a refusal that carries data is a policy's own no
+        answering.setBrakes(abi.encodeWithSelector(AgentPolicy.NotEnded.selector), both, true);
+        assertFalse(_installs(second, NEW, params), "a refusal with data");
+        answering.setBrakes(keeper, keeper, true);
+        assertFalse(_installs(second, NEW, params), "a refusal with a word");
+    }
+
+    /// No gas makes a carry forget a brake (`GasSweep`): at every amount the
+    /// install is refused, or the guardian and each pause are carried. Also
+    /// the test of a break that asks after the install's last write.
+    function test_noGasMakesACarryForgetABrake() public {
+        _endWithModules(first, true);
+        _sweep(
+            address(account),
+            abi.encodeCall(FuzzAccount.install, (second, abi.encodePacked(NEW, _continuing(address(first))))),
+            abi.encodeCall(FuzzAccount.install, (second, abi.encodePacked(NEW, _as12(_modules(_mandate(DAY, BUDGET)))))),
+            address(first),
+            _newIsBraked
+        );
+    }
+
+    function _newIsBraked() internal view returns (bool) {
+        return _isBraked(second, NEW);
+    }
+
+    /// The same for the heaviest answer a predecessor can give: one that
+    /// takes nearly all the gas a question is given (`CARRY_GAS`). It is the
+    /// one that leaves the most behind when it is starved, a sixty-fourth of
+    /// what it needed, so the one after which an install could most easily
+    /// go on. It cannot: each question comes before a write of the install,
+    /// and that much gas pays for none. Also the test of a break that asks
+    /// after the install's last write, which no lighter answer shows.
+    function test_noGasMakesACarryForgetABrake_theHeaviestAnswer() public {
+        BrakesPredecessor heavy = new BrakesPredecessor();
+        heavy.set(DAY, 0, 0, 0, 0);
+        heavy.setBrakes(abi.encode(KEEPER), abi.encode(uint256(3)), false);
+        heavy.setSpins(HEAVY_SPINS);
+        uint256 answer = gasleft();
+        heavy.pausedBefore(address(account), OLD, 0, judge);
+        answer -= gasleft();
+        assertGt(answer, 90_000, "a heavy answer");
+        assertLt(answer, 100_000, "and one a question has the gas for");
+        _sweep(
+            address(account),
+            abi.encodeCall(FuzzAccount.install, (second, abi.encodePacked(NEW, _continuing(address(heavy))))),
+            abi.encodeCall(FuzzAccount.install, (second, abi.encodePacked(NEW, _as12(_modules(_mandate(DAY, BUDGET)))))),
+            address(heavy),
+            _newIsBrakedByBoth
+        );
+    }
+
+    /// Turns that bring a stand-in's answer to just under `CARRY_GAS`.
+    uint256 internal constant HEAVY_SPINS = 880;
+
+    function _newIsBrakedByBoth() internal view returns (bool) {
+        return second.guardian(address(account), NEW) == KEEPER
+            && (_bits(second, NEW, judge) & _bits(second, NEW, venueOne) & _bits(second, NEW, venueTwo)) == 3;
     }
 }

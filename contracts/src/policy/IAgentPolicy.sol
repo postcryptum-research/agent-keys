@@ -211,6 +211,10 @@ interface IAgentPolicy is IPolicy {
         external
         view
         returns (uint128, uint128 totalSpent);
+    /// @return The ended installation's guardian; zero for none.
+    function guardianBefore(address account, bytes32 id, uint32 epoch) external view returns (address);
+    /// @return Who had paused the module under the ended installation: bit 1 the owner, bit 2 the guardian.
+    function pausedBefore(address account, bytes32 id, uint32 epoch, address module) external view returns (uint8);
     /// @return A token's total under an ended installation; 0 if none.
     /// @return totalSpent What it charged to that total.
     function tokenTotalSpentBefore(address account, bytes32 id, uint32 epoch, address token)

@@ -10,6 +10,7 @@ import {PayeesFor} from "./PayeesFor.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {VenueCalls} from "../src/venues/VenueCalls.sol";
 import {FuzzAccount, SettledNonces} from "./PolicyFuzz.t.sol";
+import {GasSweep} from "./GasSweep.sol";
 import {SayingDecoder} from "./VenueCallPairing.t.sol";
 
 import {Kernel} from "kernel/src/Kernel.sol";
@@ -28,9 +29,15 @@ contract TotalsPredecessor {
     uint128 internal totalSpent;
     uint128 internal tokenTotal;
     uint128 internal tokenTotalSpent;
+    /// Turns of an empty loop before an answer for a total: what makes it a heavy one
+    uint256 internal spins;
 
     function set(uint32 p, uint128 t, uint128 ts, uint128 tt, uint128 tts) external {
         (period_, total, totalSpent, tokenTotal, tokenTotalSpent) = (p, t, ts, tt, tts);
+    }
+
+    function setSpins(uint256 spins_) external {
+        spins = spins_;
     }
 
     function spentBefore(address, bytes32, uint32) external view returns (uint32, uint128, uint48, address, uint8) {
@@ -42,10 +49,12 @@ contract TotalsPredecessor {
     }
 
     function totalSpentBefore(address, bytes32, uint32) external view returns (uint128, uint128) {
+        for (uint256 i = spins; i != 0; i--) {}
         return (total, totalSpent);
     }
 
     function tokenTotalSpentBefore(address, bytes32, uint32, address) external view returns (uint128, uint128) {
+        for (uint256 i = spins; i != 0; i--) {}
         return (tokenTotal, tokenTotalSpent);
     }
 }
@@ -56,7 +65,7 @@ contract TotalsPredecessor {
 /// from an ended installation (#287). The policy is driven at its own
 /// interface, as in `CarryOver`: a refusal reverts, and no gas is charged
 /// unless an operation says so. Each operation names the period it is for.
-contract TotalsTest is Test {
+contract TotalsTest is Test, GasSweep {
     bytes32 internal constant OLD = bytes32(bytes4(0x6f6c6431)); // "old1"
     bytes32 internal constant NEW = bytes32(bytes4(0x6e657731)); // "new1"
     address internal constant COUNTER = address(0xC0);
@@ -1135,6 +1144,52 @@ contract TotalsTest is Test {
         _install(second, NEW, _as21(_carrying(second, answering, 0)));
         assertEq(_nativeTotalSpent(second, NEW), 0);
         assertEq(_tokenTotalSpent(second, NEW), 0);
+    }
+
+    /// No gas makes a carry forget a total (`GasSweep`, #846): a
+    /// predecessor that cannot answer for a total gives none (`_askTotal`),
+    /// and at every amount of gas the install is refused or each total is
+    /// carried.
+    function test_noGasMakesACarryForgetATotal() public {
+        _spendAndEnd();
+        _sweep(
+            address(account),
+            abi.encodeCall(FuzzAccount.install, (second, abi.encodePacked(NEW, _as21(_carrying(second, address(first), 0))))),
+            abi.encodeCall(FuzzAccount.install, (second, abi.encodePacked(NEW, _as21(_mandate(second))))),
+            address(first),
+            _totalsCarried
+        );
+    }
+
+    function _totalsCarried() internal view returns (bool) {
+        return _nativeTotalSpent(second, NEW) == 2 ether && _tokenTotalSpent(second, NEW) == 200e6 && _idTotalSpent(second, NEW) == 15;
+    }
+
+    /// The same for the heaviest answer a predecessor can give, one that
+    /// takes nearly all the gas a question is given: starved, it leaves the
+    /// most behind, a sixty-fourth of what it needed, and the install still
+    /// has a write to make after each question, which that pays for none of.
+    function test_noGasMakesACarryForgetATotal_theHeaviestAnswer() public {
+        TotalsPredecessor heavy = new TotalsPredecessor();
+        heavy.set(DAY, 1, 2 ether, 1, 200e6);
+        heavy.setSpins(880);
+        uint256 answer = gasleft();
+        heavy.totalSpentBefore(address(account), OLD, 0);
+        answer -= gasleft();
+        assertGt(answer, 90_000, "a heavy answer");
+        assertLt(answer, 100_000, "and one a question has the gas for");
+        _sweep(
+            address(account),
+            abi.encodeCall(FuzzAccount.install, (second, abi.encodePacked(NEW, _as21(_carrying(second, address(heavy), 0))))),
+            abi.encodeCall(FuzzAccount.install, (second, abi.encodePacked(NEW, _as21(_mandate(second))))),
+            address(heavy),
+            _heavyTotalsCarried
+        );
+    }
+
+    /// The stand-in answers the same for the token and for the id, whose carried count is cut to its total.
+    function _heavyTotalsCarried() internal view returns (bool) {
+        return _nativeTotalSpent(second, NEW) == 2 ether && _tokenTotalSpent(second, NEW) == 200e6 && _idTotalSpent(second, NEW) == ID_TOTAL;
     }
 
     /// A carried count above the new total is cut to it: the mandate installs

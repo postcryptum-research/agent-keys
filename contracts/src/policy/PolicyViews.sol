@@ -148,6 +148,33 @@ contract PolicyViews {
         return (t.spent, t.seen);
     }
 
+    /// @notice The guardian of an ended installation of a permission (#846),
+    /// for a successor's install to go on with. A guardian is kept per
+    /// installation, so any ended one is answered for, as by
+    /// `tokenSpentBefore`. `guardian` cannot serve: it reads the id's current
+    /// installation, and the epoch moves at the uninstall.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param epoch The installation: below the id's epoch now.
+    /// @return Its guardian; zero for none.
+    function guardianBefore(address account, bytes32 id, uint32 epoch) external view returns (address) {
+        if (epoch >= PolicyStorage.store().configs[id][account].epoch) revert NotEnded();
+        return PolicyStorage.store().guardians[keccak256(abi.encode(PolicyRules.mandate(id, epoch)))][account];
+    }
+
+    /// @notice Who had paused a module under an ended installation of a
+    /// permission (#846), for a successor's install to start the module with.
+    /// Any ended installation is answered for, as by `guardianBefore`.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param epoch The installation: below the id's epoch now.
+    /// @param module The shape judge or venue decoder.
+    /// @return The bits of the pause: 1 the owner's, 2 the guardian's; 0 for none.
+    function pausedBefore(address account, bytes32 id, uint32 epoch, address module) external view returns (uint8) {
+        if (epoch >= PolicyStorage.store().configs[id][account].epoch) revert NotEnded();
+        return PolicyStorage.store().modulePaused[keccak256(abi.encode(PolicyRules.mandate(id, epoch), module))][account];
+    }
+
     /// @notice The native total of an ended installation of a permission and
     /// what it charged to it (#470), for a successor's install to start from:
     /// answered as `spentBefore` is, for the id's last installation only.
