@@ -3073,7 +3073,7 @@ transaction's block.
 | `OtherTaken` | another operation, taken, and the state is not the honest run's | **fails** |
 | `SaidDone` | something sent, the chain took none of it, and the command exited as if it had done its work | **fails**: the word against the chain (#783) |
 | `SilentSuccess` | nothing sent, and the command exited as if it had done its work | **fails**: the owner was told a lie |
-| `Hung` | nothing mined, and the command was still waiting when its 30 s were up | reported: a nonce read one too high had the node hold the transaction unmined, and the tool wait for its receipt without a limit (#840) |
+| `Hung` | nothing mined, and the command was still waiting when its 30 s were up | reported: a node that took the transaction and has not mined it; the tool's own wait ends at `TX_WAIT_SECS` (#840), longer than the check's |
 
 A run is given 30 s where the honest one takes a fraction of a second; the
 node's pool is emptied after each, so that a transaction it held is not
@@ -3138,7 +3138,10 @@ decoder's spender. The issues hold the rows and the slots. It found one
 path to the same state in `owner set-root`: the account's root validator
 read a block behind has the tool take the longer path meant for replacing
 the root validator's key, which ends where the honest run's three calls
-end. The runs the node holds unmined are #840.
+end. The runs the node held unmined were #840, a count read one too high
+putting the transaction behind a nonce nobody sent; since the fix (#842)
+the count is read at two block tags and a changed one is asked again, and
+no run hangs.
 
 **What it does not cover.** A node wrong in two answers at once, or wrong
 the same way at every read (the tool then acts on a consistent lie; the
@@ -3152,9 +3155,9 @@ wrong. Answers that are not a value but a delay; a run cut short, which is
 the cut-run check's. The agent's commands, which sign within a mandate the
 policy holds on the chain: the same check over `op send`, `swap` and the
 payments is a next step, with the policy's refusal as the expected class.
-The check runs one command in about 0.1 s per changed run, so it is not
-in the default suite: `#[ignore]`, run by the CI job `changed-answers` and
-by hand with
+The check runs one command in a few tenths of a second per changed run,
+so it is not in the default suite: `#[ignore]`, run by the CI job
+`changed-answers` and by hand with
 `cargo test -p agent-signer --features insecure-software-keys --test anvil_cli -- --ignored changed_answers`.
 
 ### Fuzzing
