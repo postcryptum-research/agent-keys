@@ -762,7 +762,12 @@ impl Session {
             .map(|t| Ok((t.token, t.max_per_op.parse().context("tokens.maxPerOp")?)))
             .collect::<Result<Vec<_>>>()?;
         // the owner's in-place rotation, which `--add-payee` widens by a seller off the list (#514)
-        let rotate = format!("agent-signer permission rotate --agent {} --old-id {}", self.config_file.display(), self.cfg.permission_id);
+        let rotate = format!(
+            "agent-signer permission rotate --agent {} --old-id {} {}",
+            self.config_file.display(),
+            self.cfg.permission_id,
+            crate::chain::ROTATE_BRAKES
+        );
         let judged: Vec<Result<Terms, String>> = accepts
             .iter()
             .map(|a| {

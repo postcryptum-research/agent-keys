@@ -36,8 +36,9 @@ agent-signer x402 fetch --agent agent.x402.base-sepolia.json --env-file ../../.e
 A seller the mandate does not list is not paid: `x402 fetch` passes over
 its option and names the owner's command that adds it, `agent-signer
 permission rotate --agent agent.x402.base-sepolia.json --old-id 0x78347031
---add-payee <token> <seller>`, to which the owner adds `--guardian` and
-`--paused`, as to every rotation ([`docs/AGENT_CONFIG.md`](../../docs/AGENT_CONFIG.md#who-a-token-may-be-paid-to)).
+--guardian <address or none> --paused <modules or none> --add-payee <token>
+<seller>`, in which the owner fills in `--guardian` and `--paused`, as in
+every rotation ([`docs/AGENT_CONFIG.md`](../../docs/AGENT_CONFIG.md#who-a-token-may-be-paid-to)).
 To see what a URL asks before paying it, and whether this mandate could
 pay each option:
 

@@ -1035,6 +1035,12 @@ pub(crate) const TRANSFERS: [[u8; 4]; 2] = [[0xa9, 0x05, 0x9c, 0xbb], [0x23, 0xb
 /// ERC-6909's `transfer` and `transferFrom`: the two that name an id's receiver (#514).
 pub(crate) const ID_TRANSFERS: [[u8; 4]; 2] = [[0x09, 0x5b, 0xcd, 0xb6], [0xfe, 0x99, 0x04, 0x9a]];
 
+/// The two options every rotation is given (#838), as a command the tool
+/// prints for the owner writes them: the owner's word on what the new
+/// permission keeps of the old one's guardian and pauses, which the tool
+/// cannot fill in from a node.
+pub(crate) const ROTATE_BRAKES: &str = "--guardian <address or none> --paused <modules or none>";
+
 /// What `permission show` says of a token installed open (#514): who may be
 /// paid, and the owner's two ways to close it.
 fn open_payees(token: Address, config: &Path, id: impl std::fmt::Display) -> String {
@@ -1042,8 +1048,8 @@ fn open_payees(token: Address, config: &Path, id: impl std::fmt::Display) -> Str
         "payees of {token}: installed open, anyone the agent picks may be paid. It keeps working, and no new mandate says so \
          (#514). To close it: `agent-signer permission review --agent {config} --out <file> --close-payees` writes the config with \
          the addresses the agent paid as the list (\"none\" where it paid nobody), to rotate to with `agent-signer permission rotate \
-         --agent <file> --old-id {id}`; or `agent-signer permission rotate --agent {config} --old-id {id} --add-payee {token} \
-         <address>` closes it to that address",
+         --agent <file> --old-id {id} {ROTATE_BRAKES}`; or `agent-signer permission rotate --agent {config} --old-id {id} \
+         {ROTATE_BRAKES} --add-payee {token} <address>` closes it to that address",
         config = config.display()
     )
 }
@@ -1054,7 +1060,8 @@ fn open_id_payees(token: Address, of: U256, config: &Path, id: impl std::fmt::Di
     format!(
         "payees of {token} id {of}: installed open, anyone the agent picks may receive it. It keeps working, and no new mandate \
          says so (#514). To close it: give the id `payees` in the config, a list or \"none\" with neither transfer of its \
-         contract on the allow-list, and rotate to it with `agent-signer permission rotate --agent {config} --old-id {id}`",
+         contract on the allow-list, and rotate to it with `agent-signer permission rotate --agent {config} --old-id {id} \
+         {ROTATE_BRAKES}`",
         config = config.display()
     )
 }
@@ -4806,13 +4813,19 @@ impl Session {
         let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
         let id32 = B256::right_padding_from(new.as_slice());
         if carried_by_policy {
+            // What goes on is the old installation's record and not the owner's word, which by
+            // now is the node's too (`brakes_of`): a node may show another guardian or pause
+            // than the chain holds, so the lines name the record as what is carried, and the
+            // word as what this node shows
+            let by_policy = format!("carried over from {old} to {new} by the policy");
             match (guardian, shown) {
-                (Some(g), _) => eprintln!("guardian:       {g}, carried over from {old} to {new} by the policy"),
+                (Some(g), _) => eprintln!("guardian:       the old installation's, {by_policy} (this node shows {g})"),
                 (None, Some(_)) => calls.push((policy, U256::ZERO, guard.setGuardian(id32, Address::ZERO).calldata().clone())),
                 (None, None) => {}
             }
-            for module in paused {
-                eprintln!("paused:         {module}, carried over from {old} to {new} by the policy, as whose pause it was");
+            if !paused.is_empty() {
+                let shows = paused.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
+                eprintln!("paused:         the old installation's pauses, {by_policy}, each as whose it was (this node shows {shows})");
             }
         } else if guardian.is_some() || !paused.is_empty() {
             // On any other pair of policies, and after `--no-carry`, the new
