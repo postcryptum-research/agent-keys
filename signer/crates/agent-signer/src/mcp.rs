@@ -53,7 +53,7 @@ targets, the caps, the budgets and what is spent, the payees, the venues, what i
 only. Look here before a call or a payment to see what is allowed.
 - send_call: one call from the account (a target, a value in wei, calldata), signed with the \
 agent's key under the mandate. Returns the operation's hash and its transaction.
-- pay_x402: request an http or https URL (GET, or another method with a JSON body) and, when it \
+- pay_x402: request an https URL (GET, or another method with a JSON body) and, when it \
 answers 402 Payment Required, pay it with x402 from the account: the cheapest option the account \
 can pay, or the one named, at most max_amount in the smallest units of the token the server asks \
 for. Returns the payment, its registration under the mandate and, under fromServer, what the \
@@ -213,7 +213,7 @@ fn tools() -> Value {
         {
             "name": "pay_x402",
             "title": "Pay for an HTTP resource with x402",
-            "description": "Request an http or https URL (GET, or `method` with a JSON body in `data`) and, when it answers 402 \
+            "description": "Request an https URL (GET, or `method` with a JSON body in `data`) and, when it answers 402 \
                 Payment Required, pay it with x402 from the agent's account and send the same request again with the payment: \
                 an EIP-3009 authorization registered under the owner's mandate, then signed with the agent's key. Of the \
                 server's options, the cheapest the account can pay is paid, or the one `option` names (its index in the \
@@ -237,7 +237,7 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "url": {"type": "string", "description": "the resource: an http or https URL"},
+                    "url": {"type": "string", "description": "the resource: an https URL (http is taken for an address of this machine alone)"},
                     "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"],
                                "description": "the request's method; GET when left out, POST when `data` is given"},
                     "data": {"type": "string", "description": "the request's body, JSON, sent as application/json with both requests, the first and the paid one"},
@@ -459,7 +459,7 @@ impl Server {
         // a resource on the web, never a file of this machine
         let scheme = url.split_once("://").map(|(s, _)| s.to_ascii_lowercase());
         if !matches!(scheme.as_deref(), Some("http" | "https")) {
-            bail!("`url` must be an http or https URL; nothing was fetched");
+            bail!("`url` must be an https URL; nothing was fetched");
         }
         let max = amount(args, "max_amount")?
             .context("`max_amount` is required: the most to pay, in the smallest units of the token the server asks for")?;
@@ -468,7 +468,9 @@ impl Server {
             None | Some(Value::Null) => None,
             Some(v) => Some(v.as_u64().and_then(|n| usize::try_from(n).ok()).context("`option`: an option's index, a whole number from 0")?),
         };
-        // the method and the body change nothing of the reach below: the address is the URL's, checked and pinned
+        // the address is the URL's, checked and pinned, whatever the method and the body; the request's own
+        // rules come after it, https among them (#836)
+        let http = self.client_for(url).await?;
         let request = crate::x402::Request::new(url, text(args, "method")?, text(args, "data")?.map(str::to_string))?;
         // an option above a limit is passed over with this reason; with none left, nothing is registered
         let within = |token: Address, value: U256| {
@@ -477,7 +479,6 @@ impl Server {
             }
             self.limits.payment(token, value)
         };
-        let http = self.client_for(url).await?;
         let s = self.session().await?;
         // this client follows no redirect: the paid request goes nowhere else either
         let paid = s.x402_fetch(&http, &http, Some(BODY_CAP), &request, option, within, sponsored, self.record.as_deref()).await?;

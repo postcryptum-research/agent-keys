@@ -603,6 +603,16 @@ before #514 and is not read as `"none"`. Either still loads, so that
 revoke` work from the config of a mandate installed open, and the agent
 works under it: such a mandate keeps working on chain until it is rotated.
 
+**A URL that is not `https`.** `x402 fetch`, `x402 quote`, `channel pay`
+and the MCP tool `pay_x402` refuse a URL over `http` before anything is
+sent, and do not follow a redirect that leads to one; `http` is taken only
+for an address of this machine, as a local seller under test is reached
+(#836). The terms of a payment come in the answer to the first request,
+and on an unencrypted connection to another machine nothing says that the
+seller wrote them: a party on the path can name its own payee and raise
+the price up to what the mandate allows, and it reads the paid request and
+its answer.
+
 **A seller the owner has not approved.** `x402 fetch` and the MCP tool
 `pay_x402` pass over an option whose payee is off the token's list, and
 name the seller and the owner's command that adds it (here for Base
