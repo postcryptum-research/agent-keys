@@ -35,7 +35,7 @@ inferred.
 
 | Party | What it is | What it can get wrong |
 |---|---|---|
-| the owner | a person with a key in a chip, a phone or an encrypted file | approves what was shown, not what was meant; loses or has stolen a device |
+| the owner | a person with a key in a chip, a phone or an encrypted file | approves what was shown, not what was meant; loses or has stolen a device; errs: a wrong file, a wrong key, a step skipped (#644, #647, #653 were of this kind) |
 | the agent | a process on a machine, with the agent key | anything: "hardware custody is not trusted intent", the chip signs what the host presents `[V ARCHITECTURE.md, "Threat model for an agent"]` |
 | the agent framework | the model and its tool client, over the MCP server | asks for what the mandate forbids; is steered by its inputs |
 | the command-line tool | `agent-signer`, our code on the agent's machine | is the agent's to alter; its checks hold only itself `[V X402_CHANNELS.md, "What is checked, and where"]` |
@@ -49,7 +49,7 @@ inferred.
 | a venue | a third party's contract: a settlement, a router, an escrow, a registry | does what its own code says, not what our decoder believed; an escrow's administrator can change its rules `[V JOB_ESCROW.md]` |
 | a seller | the other side of an x402 channel | claims what vouchers allow, whatever it served `[V X402_CHANNELS.md]` |
 | time | `block.timestamp` and the phone's clock | moves only forward on the chain; drifts on a phone |
-| the deployments record | `contracts/deployments/<chain>.json` in the repository, in the tool's build and in the phone's build | names as current what a newer file has superseded; three copies that can disagree |
+| the deployments record | `contracts/deployments/<chain>.json` in the repository, in the tool's build and in the phone's build | names as current what a newer file has superseded; three copies that can disagree; on the agent's host it is a file the agent can write, so "a node that lies" and "a file that lies" can be one party with the agent, where the phone carries its own table and takes no address from the tool |
 | the state file | what the tool keeps between runs (channels, jobs, identity) | a run cut between two steps leaves it half written `[V #799, #783]` |
 
 ## 3. The inventory
@@ -473,6 +473,152 @@ registry holds, and who can change it"]`.
 nodes. The record names the account and the file names the mandate in
 force.
 
+### P12. A run cut short: the tool, its files and the chain
+
+**Parties.** The tool; its state file and the files it writes on record;
+a node, possibly late; the chain.
+
+**Messages.** A command's steps in order: keep a record, send an
+operation, wait for its inclusion, read what the chain now holds, write
+the result; on the next run, read the state file and the chain and
+reconcile them.
+
+**What can go wrong.** The command stops between two steps (a crash, a
+timeout, a closed terminal); the node asked after inclusion has not seen
+the block another had; the next run takes a half-written record as none,
+or as done.
+
+**What holds today.** #783's fixes: the reads after inclusion are ordered
+and a step that succeeded is not reported as failed; #799: a deposit kept
+without its transaction is charged once; the receipt asked again of a node
+that has it (P1). Each was written for one command after a find.
+
+**Where it is written.** Nowhere as one exchange; the commands' pages say
+what each writes.
+
+**Finds outside the method.** #783; #798 (fixed by #799). The first
+reading of this page on the colleague's side put both here, and the first
+draft of this page had no row for them.
+
+**Properties to state.** A command stopped after any request and run
+again reaches the state an uninterrupted run reaches, with nothing signed
+or charged twice. The check that needs no author: stop the command after
+each request, run it again, compare.
+
+### P13. From the source to what a user runs
+
+**Parties.** The repository; the compiler; CI; the deployer; the
+deployments record; the registries (crates.io, the MCP registry, the
+skills repository); the bundle and its attestation; the phone apps and
+their stores; the phone's build.
+
+**Messages.** A tag; a build; a deploy and its record; a publication to a
+registry; an attestation of the bundle; an app's signing certificate; the
+user's download and check.
+
+**What can go wrong.** A party lies at each step: a build from another
+source, a record naming another address, a registry serving another
+package, an app signed by another certificate.
+
+**What holds today.** `scripts/source-record.sh` and the deployed-code
+check (`scripts/deployed-code.py`) hold the chain's code to the source;
+the bundle's build-provenance attestation, signed through Sigstore and
+verified as a user does before it is attached `[V RELEASES.md]`; the
+Android attestation names our signing certificate `[V
+MOBILE_OWNER_DESIGN.md, T6]`; release signing on Windows is not in place
+`[V RELEASES.md]`. Parts, and nothing describes them as one protocol.
+
+**Where it is written.** `RELEASES.md`, `DEPLOYMENTS.md`,
+`MOBILE_OWNER_DESIGN.md` §5.
+
+**Finds outside the method.** None.
+
+**Properties to state.** What a user runs, on each platform, is built
+from the commit the tag names, and the addresses it carries are the ones
+the record of that commit names; where a step cannot be checked by the
+user, the page says so.
+
+### P14. A signature given off the chain and used on it later
+
+**Parties.** The agent's key; the policy (`checkSignaturePolicy`,
+`x402Authorize`, `orderRegister`) `[V AgentPolicy.sol]`; the venue that
+presents the signature (a settlement, a facilitator, a seller); time (the
+order's or authorization's validity); the chain.
+
+**Messages.** The agent registers an order or an authorization through
+the policy, which judges, charges and records it; the agent signs; the
+venue presents the signature later; the account answers `isValidSignature`
+for what was registered and nothing else.
+
+**What can go wrong.** A signature honoured for something not registered;
+honoured twice; honoured after its time; presented by another than the
+venue it names; a general ERC-1271 that answers for any digest.
+
+**What holds today.** The agent has no general ERC-1271 by design `[V
+ERC1271.md, "Why the agent has no general ERC-1271"]`; each kind of
+off-chain signature has its registration and its check; proofs of the
+decoders' shapes and of the voucher (`VoucherProof.t.sol`).
+
+**Where it is written.** `ERC1271.md`, as a page per kind; not as one
+description of who may present what, when, and how often.
+
+**Finds outside the method.** None.
+
+**Properties to state.** A signature of the account is honoured only for
+what was registered under the mandate in force, by the venue the record
+names, within its time, and as many times as the record allows.
+
+### P15. Text from a counterparty that reaches a reader
+
+**Parties.** A seller, a token, a venue or a node as the source of text;
+the tool; the phone; the agent's model.
+
+**Messages.** A seller's answer, a token's name, a revert's words, a
+node's error, shown to the owner on the phone or in the terminal, or
+handed to the model as a tool's result.
+
+**What can go wrong.** The text steers a reader: a name that looks like
+another, bidirectional controls, a refusal's words taken as the rule, a
+seller's answer that tells the model what to do next.
+
+**What holds today.** The phone shows labels in printable ASCII only,
+with no homoglyphs or bidirectional controls, and addresses in full `[V
+review.rs, MOBILE_OWNER_DESIGN.md T16]`; the MCP server hands a command's
+refusal to the model "word for word" `[V MCP_SERVER.md]`, which is the
+exposure as much as the rule.
+
+**Where it is written.** `MOBILE_OWNER_DESIGN.md` §6 for the phone; not
+for the tool or the server.
+
+**Finds outside the method.** None.
+
+**Properties to state.** Text from a counterparty is marked as such
+wherever it is shown and never decides a step of the tool by itself.
+
+### P16. One address on several chains
+
+**Parties.** The owner; the tool; the phone; each chain's deployments
+record and its instances; each chain's state of the same account.
+
+**Messages.** A command names a chain through its config; the phone pins
+the chain, the EntryPoint and the account to an enrollment; each chain's
+mandates and module instances differ while the address does not.
+
+**What can go wrong.** A fact of one chain read as the other's; a mandate
+rotated on one chain and believed rotated on both; a record of one chain
+applied to another.
+
+**What holds today.** The chain is inside `userOpHash` and the phone pins
+it `[V MOBILE_OWNER_DESIGN.md, T12]`; the deployments record is per chain;
+the tool's config names one chain.
+
+**Where it is written.** `DEPLOYMENTS.md`, `AGENT_CONFIG.md`.
+
+**Finds outside the method.** None.
+
+**Properties to state.** Every decision about an account is made for one
+chain, from that chain's state, and what is shown says which chain.
+
 ## 4. Where the light is, and where it is not
 
 | Protocol | Written as an exchange | Held by the chain | Proved | Tested across parties | Finds outside the method |
@@ -488,15 +634,22 @@ force.
 | P9 the lifecycle | as a procedure | no: it is the owner's steps | no | `the_recovery_key_moves_to_a_redeployed_validator` and a few | #812, #816 |
 | P10 the framework and the tool | `MCP_SERVER.md` | by P4 and P5 | no | `mcp_ceilings.rs` | none |
 | P11 the identity registries | `ERC8004.md` | the registry's rules | no | the identity tests | #783 |
+| P12 a run cut short | no | no: the tool's own files | no | one case each, after a find | #783, #798 |
+| P13 from the source to what a user runs | `RELEASES.md`, in parts | no | no | the deployed-code check, the attestation | none |
+| P14 a signature used on the chain later | `ERC1271.md`, per kind | yes | the decoders' shapes, the voucher | the venue tests | none |
+| P15 text from a counterparty | the phone's §6 | no | no | the phone's review | none |
+| P16 one address on several chains | no | the hash | no | no | none |
 
-The light falls on P4, P5, P6 and P8: what the chain holds is proved or
-fuzzed per function, and the pages say what is held where. The dark is
-P1 and P9: every find outside the method but the reading's RA-02 to RA-05
-sits in one of the two, both have parties that answer differently over
-time (a node between reads, the record across deployments), and neither
-is written as an exchange anywhere. P3 is written but not held against
-the code beyond tests; P7 and P2 rest on third parties and are described
-as trust.
+The light falls on P4, P5, P6, P8 and P14: what the chain holds is proved
+or fuzzed per function, and the pages say what is held where. The dark is
+P1, P9 and P12: every find outside the method but the reading's RA-02 to
+RA-05 sits in one of the three, all three have a party that answers
+differently over time (a node between reads, the record across
+deployments, a file across a crash), and none is written as an exchange
+anywhere. All four finds are in the tool, and every proof in the tree is
+of a contract: the light is on the chain and the dark is the client. P3
+is written but not held against the code beyond tests; P2, P7 and P13
+rest on third parties and are described as trust, in parts.
 
 ## 5. What a description of one protocol contains
 
@@ -515,7 +668,24 @@ with:
    assumption about a third party with its code hash beside it;
 6. the language the description is written in and the tool that checks
    it, chosen in #834, so that the code follows the description and not
-   the other way round.
+   the other way round;
+7. the check that runs against it, without which the description is
+   prose that follows the code: a model's histories replayed on the
+   contract, a matrix the local-chain suite runs (two generations of
+   modules deployed, every owner command against an account in each
+   mix), a command's reads answered differently one at a time, a command
+   stopped after each request and run again, a decoder held to the
+   venue's own interface, a review that never reads the same for two
+   operations with different effects.
+
+A description is also a lamp: it shows what its author thought of. Beside
+the descriptions stay the checks that need no author, which are the ones
+above that change answers, cut runs short, break rules on purpose and
+deploy two generations, and a reading of the whole tree by someone who
+did not write it. For the code that exists the first descriptions are
+written from the code, since there is no other way; the rule that the
+code follows the description starts with the next change, whose pull
+request changes the description first.
 
 ## 6. A find outside the method
 
@@ -528,5 +698,7 @@ the description would have said. The answers feed this page and the
 register of invariants that follows it.
 
 For the four finds to date: #816 and #812 sit in P9 with #816's chain half
-in P4; #783 in P1 and P11; #799 in P1 and P6. None of the four protocols
-had a description; P4 had proofs per validator, none over the routing.
+in P4; #783 in P12 and P11; #798 in P12 and P6. None of the four protocols
+had a description; P4 had proofs per validator, none over the routing. Why
+the lifecycle had none is plain: a redeploy was written as the deployer's
+procedure, and the state it leaves every account in was nobody's page.
