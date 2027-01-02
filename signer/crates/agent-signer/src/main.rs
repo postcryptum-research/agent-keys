@@ -1218,7 +1218,10 @@ enum PermissionCmd {
         /// or `none` to rotate without one. The owner's word, not the
         /// node's (#838): the rotation is refused where the node shows
         /// another guardian than the address given, and without this option
-        /// it is refused with what the node shows.
+        /// it is refused with what the node shows. A policy that carries the
+        /// guardian itself (#846) reads it from the old permission's own
+        /// record: `none` then unsets the one the node shows, and one the
+        /// node does not show goes on.
         #[arg(long, value_name = "ADDRESS|none")]
         guardian: Option<String>,
         /// The modules of the new mandate (its shape judge, its venues'
@@ -1226,7 +1229,10 @@ enum PermissionCmd {
         /// addresses separated by commas, or `none`. The node must show
         /// exactly those paused, else the rotation is refused with both: a
         /// rotation neither drops a pause nor adds one (#838). To rotate
-        /// without a pause, lift it first (`permission pause --lift`).
+        /// without a pause, lift it first (`permission pause --lift`). A
+        /// policy that carries the pauses itself (#846) reads them from the
+        /// old permission's own record, each with who set it; on an earlier
+        /// one a pause carried over becomes the owner's.
         #[arg(long, value_name = "MODULE[,MODULE]|none")]
         paused: Option<String>,
         /// Add one payee to a token's payee list (#514): the config with the

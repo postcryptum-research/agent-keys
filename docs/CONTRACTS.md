@@ -536,10 +536,52 @@ canonical encodings only [V source].
     refuses the install, since it would refuse every operation for good,
     #301), and the count of
     each token and each id the new mandate limits, with its window. Each
-    count is cut to the new budget. Limits, allow-list, payee lists, venues,
-    judges and guardian are not carried: they are what the owner signs
-    anew. Registered x402 authorizations and orders are not carried either;
-    what they charged is in the counts.
+    count is cut to the new budget. Limits, allow-list, payee lists, venues
+    and judges are not carried: they are what the owner signs anew.
+    Registered x402 authorizations and orders are not carried either; what
+    they charged is in the counts.
+  - The guardian and the pauses are carried too (#846), under any period: a
+    rotation lifts no brake. The new mandate starts with the predecessor's
+    guardian, and each shape judge and venue decoder it pins starts with
+    the pause it had under the predecessor, with the bit of who set it, the
+    owner's or the guardian's, so each may still lift what was theirs. The
+    pause is written where `pause` writes it: a judge's pins, the venue's
+    tag, the module's own record. A module the predecessor did not pin was
+    never paused under it, and one the new mandate does not pin takes
+    nothing over. Before, a new installation started with no guardian and
+    nothing paused, and the owner's tools set both again by calls in the
+    rotation's batch, from what a node showed: a guardian or a pause the
+    node hid was gone, and the agent's calls through a paused module ran
+    again (#838). Where the predecessor is this policy, the install reads
+    its own record of the ended installation; another instance is asked
+    two views, `guardianBefore(account, id, epoch)` and
+    `pausedBefore(account, id, epoch, module)`, which answer for any ended
+    installation of the id and revert `NotEnded` for one in force, as
+    `tokenSpentBefore` does. An instance from before them has neither and
+    refuses the call without a word: that is no answer, nothing is carried
+    from it, and the install goes on, since its counts are still to carry;
+    the owner's tools set both for such a predecessor, as before. Any other
+    refusal, and an answer that is not one word, an address or the two
+    bits, refuses the install (`test_refusesABrakesAnswerThatIsNotAPolicys`).
+    A mandate that names no predecessor starts with no guardian and nothing
+    paused, under a new id and under the same one
+    (`test_aMandateThatNamesNoPredecessorStartsWithNoBrake`).
+  - "No answer" must not be what an operation's gas can make. Whoever
+    prepares an operation chooses its gas, validation may not read the gas
+    left (ERC-7562), and a call that runs out of gas looks like a call the
+    predecessor did not know. So the order holds it: each of these
+    questions is asked before a write of the install that the gas left
+    after a starved question cannot pay for. A question starved of gas had
+    all but a sixty-fourth of what the install had left, under 1,600 gas
+    whatever the answer takes within its 100,000, and the first entry of
+    the mandate's allow-list, written after the last question, takes
+    20,000. The tests try an install at every amount of gas it can end
+    with, against a policy and against a stand-in whose answer takes nearly
+    all a question is given, and each try is refused or carries everything
+    (`test_noGasMakesACarryForgetABrake`, `..._theHeaviestAnswer`; the same
+    for the totals, `test_noGasMakesACarryForgetATotal`, whose question
+    can go unanswered too). A question moved after the install's last
+    write fails the heavy one ([`FUZZING.md`](FUZZING.md)).
   - Whatever the predecessor answers, the new installation accepts no
     operation the same mandate installed plainly would refuse: a count
     above zero, or a later window, only refuses more
@@ -622,6 +664,9 @@ canonical encodings only [V source].
   the guardian of the permission's current mandate, or zero for none;
   reverts `NotInitialized` if the id has no mandate. Emits
   `GuardianSet(account, id, guardian)`. `guardian(account, id)` reads it.
+  A mandate that continues an installation starts with that one's
+  guardian and pauses (#846, "Carrying the counts over" above); any other
+  starts with neither.
 - `pauseFlags(account, id, module)` (#264): who paused a module, as two
   booleans, the owner's and the guardian's
   (`test_guardian_whoPausedIsReadable`); `paused` answers whether either
@@ -700,10 +745,11 @@ canonical encodings only [V source].
 division). `AgentPolicy` holds the code validation runs but the
 registrations; its other functions are in three fixed parts, each deployed
 on its own: `setGuardian` and `pause` in `PolicyInstall`, which also holds
-the install `onInstall` runs; the twenty-three views in `PolicyViews`
+the install `onInstall` runs; the twenty-five views in `PolicyViews`
 (`usedIds`, `configs`, `period`, `maxFeePerGas`, `paymaster`,
 `spentBefore`, `tokenSpentBefore`, `totalSpentBefore`,
-`tokenTotalSpentBefore`, `total`, `tokenTotal`, `idTotal`, `venuePlace`,
+`tokenTotalSpentBefore`, `guardianBefore`, `pausedBefore`, `total`,
+`tokenTotal`, `idTotal`, `venuePlace`,
 `venue`, `venuePaid`, `isAllowed`, `tokenLimit`, `payeeAllowed`,
 `x402Pending`, `guardian`, `nativeFace`, `paused`, `pauseFlags`); and
 `x402Reclaim` and `venueReclaim` in `PolicyRecords`, which also holds the two registrations validation runs
@@ -711,7 +757,7 @@ the install `onInstall` runs; the twenty-three views in `PolicyViews`
 
 - *The table.* The fallback compares the call's selector with the parts'
   own selectors, written in its code: the two above go to `INSTALL`,
-  the two reclaims to `RECORDS`, the twenty-three to `VIEWS`, by DELEGATECALL on
+  the two reclaims to `RECORDS`, the twenty-five to `VIEWS`, by DELEGATECALL on
   this contract's storage with the caller still the caller, and the part's
   answer or revert is the call's. Any other selector reverts with nothing,
   as a call this contract did not know did before the division; so do
@@ -1568,11 +1614,12 @@ section on `SafeShapes` and in
 
 ## PolicyViews
 
-`contracts/src/policy/PolicyViews.sol`. The twenty-three views of a mandate,
+`contracts/src/policy/PolicyViews.sol`. The twenty-five views of a mandate,
 moved out of `AgentPolicy` (#251, the second step of the division) with
 their signatures, answers and errors as they were: what anyone may read of
 a mandate at the policy's address, and what an ended installation spent,
-which a successor's install asks for (#287, #470). It reads the policy's
+who its guardian was and what it had paused, which a successor's install
+asks for (#287, #470, #846). It reads the policy's
 storage through `PolicyStorage` and the mandate's keys through
 `PolicyRules`, as the policy and `PolicyInstall` do, so all three read the
 same slots; the two slot helpers it shares with the policy (`window`, a

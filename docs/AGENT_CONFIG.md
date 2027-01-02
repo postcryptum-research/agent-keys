@@ -1329,21 +1329,31 @@ count each total starts from ([a total](#a-total-over-the-mandates-life)).
 A rotation also says what the new permission keeps of the old one's
 guardian and pauses, and that is the owner's word each time (#838):
 `--guardian <address>` or `--guardian none`, and `--paused
-<module>[,<module>]` or `--paused none`. The policy starts a new
-installation with no guardian and nothing paused, so both are set by calls
-in the rotation's batch, and which calls are there was the node's answer
-alone: a node that hid a pause or a guardian had the rotation drop it, and
-one that named an address gave the new mandate a guardian nobody chose.
-Now the rotation is refused without both options, and the refusal prints
-what the node shows of the old permission, to be checked and passed. The
-guardian the owner names is set for the new permission only where the node
-shows that address as the old one's, and the modules the owner names are
-paused there, as the owner's pause, only where the node shows exactly
-those as paused; where the two differ the rotation is refused with both,
-and nothing is sent. `--guardian none` rotates without the old guardian
-and says which one is left behind. A pause is not dropped by a rotation:
-the owner lifts it first (`permission pause --lift`) `[V anvil_cli:
-safe_guarded, one_wrong_answer_about_the_old_mandate_changes_no_rotation]`.
+<module>[,<module>]` or `--paused none`. The rotation is refused without
+both options, and the refusal prints what the node shows of the old
+permission, to be checked and passed. Where the owner's word and the
+node's differ, a guardian with another address or another list of paused
+modules, the rotation is refused with both, and nothing is sent. A pause
+is not dropped by a rotation: the owner lifts it first (`permission pause
+--lift`).
+
+Who carries them depends on the policy. One that holds the code for it
+(#846) carries both itself: the install of the new mandate reads the old
+installation's own record. So the rotation sends no call for them, a pause
+stays whose it was (the guardian's is still the guardian's to lift), and a
+guardian or a pause that a node hid from the tool goes on all the same:
+the words are what the owner expects the new permission to have, and the
+chain's record is what it gets. `--guardian none` against a guardian the
+node shows is the owner's word to drop it, and the batch unsets it after
+the install. From a policy that has no answer for them, and after
+`--no-carry`, which names no old installation, the new mandate starts with
+no guardian and nothing paused: the batch sets the guardian the owner
+named and pauses the modules the owner named, as the owner's pause, and
+what a node hid from both is not carried. Which of the two a policy is
+comes from the build's own list of the deployments, never from a node;
+the instances on the test networks today are of the second kind
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)) `[V anvil_cli: safe_guarded,
+one_wrong_answer_about_the_old_mandate_changes_no_rotation]`.
 
 ## Which commands read what, and what they change
 

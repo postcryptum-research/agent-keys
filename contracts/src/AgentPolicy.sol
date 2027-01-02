@@ -531,9 +531,9 @@ contract AgentPolicy is IPolicy, PolicyLedger {
 
     /// @dev Whether a selector is one of the views `PolicyViews` holds.
     /// @param s The selector.
-    /// @return yes True for the twenty-three views.
+    /// @return yes True for the twenty-five views.
     function _isView(bytes4 s) internal pure returns (bool yes) {
-        bytes4[23] memory views = [
+        bytes4[25] memory views = [
             PolicyViews.usedIds.selector,
             PolicyViews.configs.selector,
             PolicyViews.period.selector,
@@ -543,6 +543,8 @@ contract AgentPolicy is IPolicy, PolicyLedger {
             PolicyViews.tokenSpentBefore.selector,
             PolicyViews.totalSpentBefore.selector,
             PolicyViews.tokenTotalSpentBefore.selector,
+            PolicyViews.guardianBefore.selector,
+            PolicyViews.pausedBefore.selector,
             PolicyViews.total.selector,
             PolicyViews.tokenTotal.selector,
             PolicyViews.idTotal.selector,
@@ -558,7 +560,7 @@ contract AgentPolicy is IPolicy, PolicyLedger {
             PolicyViews.paused.selector,
             PolicyViews.pauseFlags.selector
         ];
-        for (uint256 i; i < 23; i++) {
+        for (uint256 i; i < 25; i++) {
             if (views[i] == s) return true;
         }
     }

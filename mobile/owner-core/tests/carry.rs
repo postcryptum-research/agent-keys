@@ -151,6 +151,43 @@ fn a_continued_mandate_is_shown_with_its_predecessor() {
     assert!(t.contains("Each count is cut to its budget here"), "{t}");
 }
 
+/// Whether the guardian and the pauses go on is the policy's doing (#846),
+/// and the screen says which: they do where the policy being installed and
+/// the one it continues both hold that code, and on any other pair the
+/// mandate starts with neither. (House rule 2: a review that says "continue"
+/// for a pair that does not carry them tells the owner of a brake that is
+/// not there; one that says it for neither hides that a rotation lifts none.)
+#[test]
+fn the_screen_says_whether_the_guardian_and_the_pauses_continue() {
+    let carried = "Guardian and pauses continue: this mandate starts with that installation's guardian, if it had one, and with each pause";
+    let dropped = "Guardian and pauses: not continued by the policy: this mandate starts with no guardian and nothing paused";
+    let mut f = facts();
+    f.carry_policy_modules.insert(EARLIER, Some(KNOWN_CODE));
+    // no policy of this build carries them: said so, on the same policy and from an earlier one
+    for from in [POLICY, EARLIER] {
+        let t = open_install(carrying(&carry_of(from)), &f).text();
+        assert!(t.contains(dropped) && !t.contains(carried), "{from}: {t}");
+    }
+    // the policy being installed carries them, and the one it continues has no answer for them
+    f.brake_policy_modules = vec![POLICY];
+    let t = open_install(carrying(&carry_of(EARLIER)), &f).text();
+    assert!(t.contains(dropped) && !t.contains(carried), "{t}");
+    // on itself it does
+    let t = open_install(carrying(&carry_of(POLICY)), &f).text();
+    assert!(t.contains(carried) && !t.contains(dropped), "{t}");
+    assert!(t.find("Continues").unwrap() < t.find("Guardian and pauses continue").unwrap(), "{t}");
+    // and from another instance that answers for them; not the other way round
+    f.brake_policy_modules = vec![POLICY, EARLIER];
+    let t = open_install(carrying(&carry_of(EARLIER)), &f).text();
+    assert!(t.contains(carried) && !t.contains(dropped), "{t}");
+    f.brake_policy_modules = vec![EARLIER];
+    let t = open_install(carrying(&carry_of(EARLIER)), &f).text();
+    assert!(t.contains(dropped) && !t.contains(carried), "{t}");
+    // a mandate that continues nothing has no such row
+    let t = open_install(kernel::permission_data(POLICY, &params(), SIGNER, &key(2)), &f).text();
+    assert!(!t.contains("Guardian and pauses"), "{t}");
+}
+
 /// With a face, as in the fourteen-word form: a limited token, read back.
 #[test]
 fn the_face_is_read_in_the_eighteen_word_form_too() {

@@ -252,6 +252,18 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   refused without both with what the node shows, and carries a guardian or a pause only
   where the owner's word and the node's agree; where they differ it is refused with
   both. A rotation scripted before this needs the two options added.
+- `contracts:` `AgentPolicy` carries a rotation's guardian and pauses itself (#846,
+  what the fix of #838 left). A guardian or a pause that the node hid and the owner
+  did not name was still gone after a rotation, since a new installation started with
+  neither and only the tool's calls set them. A mandate that names the installation
+  it continues now starts with that one's guardian and with its pauses of the shape
+  judges and venues both pin, each with who set it, read from the policy's own record
+  or asked of the instance that holds it (`guardianBefore`, `pausedBefore`); a pause
+  carried over stays the guardian's to lift where it was the guardian's. `agent-signer
+  permission rotate` sends no call for them on such a policy, and unsets the carried
+  guardian on `--guardian none`; the phone's review says whether they continue. The
+  instances on the test networks take it with their next redeploy; until then, and
+  from an earlier instance, the tool sets both as before.
 - `agent-signer permission rotate`, `permission revoke`: no allowance is left standing
   on one answer of the node (#841, Low, from the same check). A node that named no
   policy for the installed permission, no pin for a venue, or another spender than the

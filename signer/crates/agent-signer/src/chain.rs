@@ -3864,10 +3864,14 @@ impl Session {
     ///   neither drops one nor adds one. To rotate without it, it is lifted
     ///   first.
     ///
-    /// A pause the owner has not heard of and the node does not show is the
-    /// case neither word reaches: it takes the policy carrying the pauses
-    /// itself, as it carries the counts.
-    async fn brakes_of(&self, old: PermissionId, old_policy: Address, brakes: &Brakes) -> Result<(Option<Address>, Vec<Address>)> {
+    /// A guardian or a pause the owner has not heard of and the node does not
+    /// show is the case neither word reaches. There the policy carries both
+    /// itself, as it carries the counts, where it holds the code for it
+    /// (#846, `policy_carries_brakes`).
+    ///
+    /// Returns the guardian and the pauses to carry, and the guardian the
+    /// node shows, which `--guardian none` leaves behind.
+    async fn brakes_of(&self, old: PermissionId, old_policy: Address, brakes: &Brakes) -> Result<(Option<Address>, Vec<Address>, Option<Address>)> {
         let new = self.cfg.permission_id()?;
         let before = crate::abi::IAgentPolicyGuardian::new(old_policy, self.provider.clone());
         let old32 = B256::right_padding_from(old.as_slice());
@@ -3928,7 +3932,20 @@ impl Session {
                 list(&shown_paused)
             );
         }
-        Ok((*guardian, wanted))
+        Ok((*guardian, wanted, shown))
+    }
+
+    /// Whether the policy carries a guardian and the pauses itself (#846)
+    /// from an installation on `old_policy` to one on this session's policy:
+    /// both are instances this build knows to hold that code, the new one to
+    /// ask and the old one to answer (one instance reads its own record).
+    /// The build's record of the deployments says so and never the node: a
+    /// wrong "yes" would leave out the calls that set them, on a policy that
+    /// starts a mandate with neither. A wrong "no" sends those calls where
+    /// the install has carried both already, which lifts nothing.
+    fn policy_carries_brakes(&self, old_policy: Address) -> bool {
+        let known = owner_core::facts::for_chain(self.dep.chain_id).brake_policy_modules;
+        known.contains(&old_policy) && known.contains(&self.dep.agent_policy)
     }
 
     /// The policy a permission of this account is installed with.
@@ -4732,7 +4749,7 @@ impl Session {
             bail!("{}. Nothing is sent", self.installed_without_a_policy(old));
         };
         // the owner's word on the guardian and the pauses, before anything else is read for it (#838)
-        let (guardian, paused) = self.brakes_of(old, old_policy, brakes).await?;
+        let (guardian, paused, shown) = self.brakes_of(old, old_policy, brakes).await?;
         // what the permission being replaced leaves behind and the new one does not take over
         let stale = self.stale_allowances(old, old_cfg, &self.allowance_targets()?, true, unread).await?;
         let new = self.cfg.permission_id()?;
@@ -4741,7 +4758,11 @@ impl Session {
         // The new permission starts from what the old one spent (#287), where
         // the old one's policy answers for an ended installation: the old one
         // ends in this batch, uninstalled before the install reads it
-        let permission_data = match self.predecessor(old, old_policy, carry).await? {
+        let named = self.predecessor(old, old_policy, carry).await?;
+        // An install that names its predecessor carries the guardian and the pauses too, on a
+        // policy that does (#846)
+        let carried_by_policy = named.is_some() && self.policy_carries_brakes(old_policy);
+        let permission_data = match named {
             Some((c, counts)) => {
                 match counts {
                     None => eprintln!("spent amounts:  carried over from {old} (its installation {} on {}) to {new}", c.epoch, c.policy),
@@ -4774,13 +4795,31 @@ impl Session {
             (self.account, U256::ZERO, kernel::grant_execute_calldata(new)),
         ];
         // The old permission's guardian, and its pauses of the modules the new
-        // mandate pins too, go on with the new one (#251), as the owner named
-        // them and the node showed them (`brakes_of`): set once the new one is
-        // installed. A pause carried over is the owner's: the account sets it
-        if guardian.is_some() || !paused.is_empty() {
-            let policy = self.dep.agent_policy;
-            let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
-            let id32 = B256::right_padding_from(new.as_slice());
+        // mandate pins too, go on with the new one (#251). Where the policy
+        // carries them itself (#846), the install has: it reads the old
+        // installation's own record, so what the node hid goes on too, and a
+        // pause stays whose it was, the guardian's still the guardian's to
+        // lift. Nothing is sent for them, but for the owner's `--guardian
+        // none` against a guardian the node shows: the install carries it,
+        // and it is unset once the new permission is installed
+        let policy = self.dep.agent_policy;
+        let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
+        let id32 = B256::right_padding_from(new.as_slice());
+        if carried_by_policy {
+            match (guardian, shown) {
+                (Some(g), _) => eprintln!("guardian:       {g}, carried over from {old} to {new} by the policy"),
+                (None, Some(_)) => calls.push((policy, U256::ZERO, guard.setGuardian(id32, Address::ZERO).calldata().clone())),
+                (None, None) => {}
+            }
+            for module in paused {
+                eprintln!("paused:         {module}, carried over from {old} to {new} by the policy, as whose pause it was");
+            }
+        } else if guardian.is_some() || !paused.is_empty() {
+            // On any other pair of policies, and after `--no-carry`, the new
+            // mandate starts with neither, and both are set once it is
+            // installed, as the owner named them and the node showed them
+            // (`brakes_of`). A pause carried over so is the owner's: the
+            // account sets it
             if answer(guard.guardian(self.account, id32).call().await)?.is_none() {
                 bail!(
                     "a guardian or a paused module is to be carried over from {old}, and the policy {policy} the new permission \
@@ -5774,7 +5813,10 @@ pub struct Unread {
 /// What a rotation keeps of the old permission's guardian and pauses (#251),
 /// on the owner's word (#838): `permission rotate` takes both as options and
 /// refuses without either. What the node shows is held against them
-/// (`Session::brakes_of`).
+/// (`Session::brakes_of`). Where the policy carries both itself (#846) the
+/// words are still asked and still held against the node: they are what the
+/// owner expects the new permission to have, and the install's own reading
+/// of the old one is what it gets.
 #[derive(Clone, Debug, Default)]
 pub struct Brakes {
     /// `--guardian`: the address carried over, or none (`--guardian none`).

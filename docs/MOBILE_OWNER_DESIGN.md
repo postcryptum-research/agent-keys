@@ -992,6 +992,20 @@ An external call the core cannot decode (D4):
   earlier policy, the review refuses the form. A development build knows the local test
   chain's policy without its hash (its code is the CLI's fixtures), and
   its row says the hash was not checked.
+  Under it a second row says what becomes of the old installation's
+  guardian and pauses (#846), which the phone reads of neither
+  installation. Where the policy being installed and the one it continues
+  both carry them (a second table in `facts.rs`, `BRAKE_POLICIES`, which
+  holds no instance of a test network yet): "Guardian and pauses continue:
+  this mandate starts with that installation's guardian, if it had one,
+  and with each pause that installation had of a shape judge or a venue
+  this mandate pins too, paused by whoever had paused it …". On any other
+  pair: "Guardian and pauses: not continued by the policy: this mandate
+  starts with no guardian and nothing paused, whatever that installation
+  had. Only a `setGuardian` or a `pause` shown below in this operation
+  gives it either", so an owner who signs a rotation without those calls
+  has read that the brakes end with it (owner-core `tests/carry.rs`,
+  `the_screen_says_whether_the_guardian_and_the_pauses_continue`).
 - **A total over the mandate's life (#470).** A mandate whose budgets renew
   may set, in the twenty-one-word form, a total beside the native budget, a
   token's or an id's: the most it may move over its whole life, across its

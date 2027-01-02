@@ -85,8 +85,8 @@ contract PolicyPartsTest is PolicyFuzzBase {
     }
 
     /// What the fallback's table routes: two to `PolicyInstall`, then the
-    /// twenty-three views to `PolicyViews`, then two to `PolicyRecords`.
-    function _routed() internal pure returns (bytes4[27] memory) {
+    /// twenty-five views to `PolicyViews`, then two to `PolicyRecords`.
+    function _routed() internal pure returns (bytes4[29] memory) {
         return [
             IAgentPolicy.setGuardian.selector,
             IAgentPolicy.pause.selector,
@@ -99,6 +99,8 @@ contract PolicyPartsTest is PolicyFuzzBase {
             IAgentPolicy.tokenSpentBefore.selector,
             IAgentPolicy.totalSpentBefore.selector,
             IAgentPolicy.tokenTotalSpentBefore.selector,
+            IAgentPolicy.guardianBefore.selector,
+            IAgentPolicy.pausedBefore.selector,
             IAgentPolicy.total.selector,
             IAgentPolicy.tokenTotal.selector,
             IAgentPolicy.idTotal.selector,
@@ -120,7 +122,7 @@ contract PolicyPartsTest is PolicyFuzzBase {
 
     function _known(bytes4 s) internal pure returns (bool) {
         bytes4[18] memory own = _own();
-        bytes4[27] memory routed = _routed();
+        bytes4[29] memory routed = _routed();
         for (uint256 i; i < own.length; i++) {
             if (own[i] == s) return true;
         }
@@ -134,17 +136,19 @@ contract PolicyPartsTest is PolicyFuzzBase {
     /// policy's own, those it routes, and nothing else. The routed ones are
     /// the parts' own selectors, so the table and the parts cannot part.
     function test_parts_theInterfaceIsThePolicyAndItsTable() public pure {
-        bytes4[27] memory routed = _routed();
+        bytes4[29] memory routed = _routed();
         assertEq(routed[0], PolicyInstall.setGuardian.selector);
         assertEq(routed[1], PolicyInstall.pause.selector);
         assertEq(routed[2], PolicyViews.usedIds.selector);
         assertEq(routed[6], PolicyViews.paymaster.selector);
-        assertEq(routed[24], PolicyViews.pauseFlags.selector);
-        assertEq(routed[25], PolicyRecords.x402Reclaim.selector);
-        assertEq(routed[26], PolicyRecords.venueReclaim.selector);
+        assertEq(routed[11], PolicyViews.guardianBefore.selector);
+        assertEq(routed[12], PolicyViews.pausedBefore.selector);
+        assertEq(routed[26], PolicyViews.pauseFlags.selector);
+        assertEq(routed[27], PolicyRecords.x402Reclaim.selector);
+        assertEq(routed[28], PolicyRecords.venueReclaim.selector);
         // nothing twice
-        for (uint256 i; i < 27; i++) {
-            for (uint256 j = i + 1; j < 27; j++) {
+        for (uint256 i; i < 29; i++) {
+            for (uint256 j = i + 1; j < 29; j++) {
                 assertTrue(routed[i] != routed[j]);
             }
             bytes4[18] memory own = _own();
@@ -155,7 +159,7 @@ contract PolicyPartsTest is PolicyFuzzBase {
         // the install's own entry point is the policy's, never routed, and so are
         // the records' two registrations, which validation alone runs
         assertEq(PolicyInstall.onInstall.selector, AgentPolicy.onInstall.selector);
-        for (uint256 i; i < 27; i++) {
+        for (uint256 i; i < 29; i++) {
             assertTrue(
                 routed[i] != PolicyRecords.registerX402.selector && routed[i] != PolicyRecords.registerOrder.selector
             );
@@ -251,8 +255,8 @@ contract PolicyPartsTest is PolicyFuzzBase {
     function testFuzz_parts_theFallbackReachesItsPartsOnly(uint8 pick, bytes4 any, bytes calldata rest, address caller)
         public
     {
-        bytes4[27] memory routed = _routed();
-        bytes4 s = pick % 2 == 0 ? routed[pick % 27] : any;
+        bytes4[29] memory routed = _routed();
+        bytes4 s = pick % 2 == 0 ? routed[pick % 29] : any;
         bytes4[18] memory own = _own();
         for (uint256 i; i < own.length; i++) {
             vm.assume(s != own[i]);
@@ -501,8 +505,8 @@ contract PolicyPartsTest is PolicyFuzzBase {
                 );
             } else {
                 // a view or a routed function as a leg: never on the allow-list
-                bytes4[27] memory routed = _routed();
-                legs[i] = Leg(address(policy), 0, abi.encodePacked(routed[_below(27)], _next()));
+                bytes4[29] memory routed = _routed();
+                legs[i] = Leg(address(policy), 0, abi.encodePacked(routed[_below(29)], _next()));
             }
         }
     }

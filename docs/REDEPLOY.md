@@ -208,7 +208,12 @@ deployed.
 - **The phone's facts**, `mobile/owner-core/src/facts.rs`: the current
   `AgentPolicy` in the lists of what each policy instance enforces
   (`PAYEE_POLICIES`, `TRADING_POLICIES`, `ID_POLICIES`: without its entry
-  there the phone refuses a mandate with limits per ERC-6909 id), the decoder of each chain with its
+  there the phone refuses a mandate with limits per ERC-6909 id), in
+  `CARRY_POLICIES` with its runtime code hash, and in `BRAKE_POLICIES`
+  where its code carries a guardian and the pauses to a mandate that
+  continues one (#846: the CLI and the phone take an instance as one that
+  does from that list alone, and until it is there a rotation sets both by
+  calls of its own), the decoder of each chain with its
   code hash (`VENUES`), and every name a redeploy keeps as `<name>V<n>`
   marked as versioned in `CONTRACTS` (the test
   `every_key_of_the_embedded_file_is_accounted_for` fails on a key it
@@ -334,6 +339,11 @@ rule 5).
   the old mandate kept them; its `spent amounts:` and `totals:` lines say
   which, before the owner signs
   ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#a-total-over-the-mandates-life)).
+  The old mandate's guardian and its pauses of the modules the new one
+  keeps move with it: carried by the policy, each pause as whose it was,
+  where both instances hold that code (#846), and put into the rotation's
+  batch by the tool from the two options otherwise, a pause as the owner's
+  (#838). The rotation's `guardian:` and `paused:` lines say which.
 - **The validator of vouchers**, where the account pays through payment
   channels ([`X402_CHANNELS.md`](X402_CHANNELS.md)). Its code names the
   policy and the signer it answers for, so a redeploy that replaces either

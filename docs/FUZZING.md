@@ -630,6 +630,109 @@ without arguments and given its counts by a call.
 validation; the trace of an install that carries counts under ERC-7562 is
 in the local-chain tests ([`scripts/erc7562`](../scripts/erc7562/README.md)).
 
+### The guardian and the pauses at a rotation (#846)
+
+The same file holds what a mandate keeps of its predecessor's brakes
+([`CONTRACTS.md`](CONTRACTS.md), "Carrying the counts over"). The
+predecessor pins a shape judge and two venues; the owner names a guardian
+and pauses the judge, the guardian pauses one venue, and both pause the
+other, so each bit is there alone and the two together; it is uninstalled,
+and a new installation names it. Fourteen tests:
+
+- **What is carried:** the guardian, and each module's pause with the bit
+  of who set it, to another policy, on the same policy under another id,
+  and under the same id; on the new mandate each party then lifts what was
+  theirs and no more (`test_carriesTheGuardianAndThePauses*`).
+- **Where it is written:** a judge's pins and a venue's tag are in no view,
+  so `test_aCarryLeavesWhatTheirOwnCallsLeave_*` compares storage. The
+  slots the new mandate's install writes, with the brakes set under the old
+  mandate and carried, hold what they hold when the old mandate had none
+  and the owner and the guardian made the same `setGuardian` and `pause`
+  calls on the new one; and those calls write no slot the carry did not.
+  What a pause then refuses is `pause`'s own tests (`test_guardian_*`,
+  `test_order_aPauseReachesTheOrdersRegisteredBeforeIt`).
+- **What is not:** a pause of a module the new mandate does not pin, and a
+  module new to the mandate starts unpaused; a mandate that names no
+  predecessor starts with no brake, under a new id and under the same one;
+  the predecessor's record is read, and not that of the new id's own ended
+  installation; a policy from before the views (the build of
+  `8a611f58662767b34697f1e6ab0829e7a34f6e84`, from its recorded creation
+  code) carries its counts and no brake, and the install goes through.
+- **The views** answer for any ended installation, and revert `NotEnded`
+  for the one in force and for a later epoch.
+- **Refusals:** an answer that is not a policy's, from a stand-in that
+  returns or reverts with what the test sets: a guardian wider than an
+  address, no word, two words, a third pause bit, and a refusal that
+  carries data. A refusal without a word is the earlier policy's, and
+  installs with nothing carried.
+- **Gas** (`contracts/test/GasSweep.sol`). Whoever prepares an operation
+  chooses its gas, and "no answer" from a predecessor means nothing
+  carried, so no amount of gas may make a question look unanswered and let
+  the install end. The sweep tries the install at every amount from above
+  its own use down to below the use of the same install without a
+  predecessor, with the predecessor cold at each try as in an operation of
+  its own, and requires each try to be refused or to carry everything.
+  `forge test` takes the amounts in the largest step its own gas limit
+  allows and then closely below the least amount that ended the install;
+  `GAS_SWEEP_STEP=1` with `FOUNDRY_GAS_LIMIT` raised takes each amount.
+  Two predecessors: a policy (`test_noGasMakesACarryForgetABrake`), and a
+  stand-in whose answer takes over 90,000 of the 100,000 gas a question is
+  given (`..._theHeaviestAnswer`). The second is the one that matters: a
+  question starved of gas leaves behind a sixty-fourth of what it needed,
+  and a policy as much again from its own call into its views: a few
+  hundred gas after a policy's answer, some 1,500 after the heaviest. Only
+  the heaviest leaves enough for an install to end if a question came
+  after its last write. `Totals.t.sol` holds the same two sweeps for the
+  totals, whose question may go unanswered too (#470).
+
+**Each rule broken alone** (house rule 2), on 2027-01-02, and the tests
+that failed [V `forge test --match-contract CarryOverTest` with each break
+applied to the source, then the source restored]. "The carries" are the
+three `test_carriesTheGuardianAndThePauses*`, "the storage three" the
+three `test_aCarryLeavesWhatTheirOwnCallsLeave_*`:
+
+| Break | Tests that fail |
+|---|---|
+| the guardian not written for the new mandate | ten: the carries, the storage three, both brake sweeps, `test_readsThePredecessorsBrakesNotTheNewIds`, `test_refusesABrakesAnswerThatIsNotAPolicys` |
+| the owner's bit dropped from a carried pause; the guardian's bit dropped | eleven each: those ten and `test_aPauseGoesOnWithItsModuleOnly` |
+| a judge's pins left unpaused | the storage three, and no other: no view shows a pin |
+| a venue's tag left unpaused | the storage three, and no other |
+| the module's own record not written; the venues not asked; the judges not asked | eleven each |
+| a pause read under the new id | seven, among them `test_readsThePredecessorsBrakesNotTheNewIds` |
+| a pause read of the installation after the one named (this policy's own record) | five: the carries and the storage tests on the same policy, and `test_readsThePredecessorsBrakesNotTheNewIds` |
+| the guardian asked of the installation after the one named | eighteen, the count tests of another policy among them: the policy answers `NotEnded`, and a refusal that carries data refuses the install |
+| any refusal read as no answer | `test_refusesABrakesAnswerThatIsNotAPolicys` |
+| an answer of any length taken | the same |
+| a guardian wider than an address taken; a pause of more than two bits taken | the same |
+| `guardianBefore`, or `pausedBefore`, answering for an installation in force | `test_theBrakesViewsAnswerForEndedInstallationsOnly` |
+| the pauses asked after the install's last write | `test_noGasMakesACarryForgetABrake_theHeaviestAnswer`, and no other: the sweep against a policy passes, since a policy's answer leaves too little behind |
+
+The last row is why the heavy stand-in is there. With a policy as the
+predecessor a misplaced question changes no outcome of these tests, and
+the rule that holds it, the order of the install, would be held by nothing.
+
+**The tool and the phone** say whether a policy carries them from the
+build's list and never from a node (`BRAKE_POLICIES`,
+[`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)). Broken once each on
+2027-01-02 [V the local-chain test `safe_guarded` and the phone core's
+`cargo test`, with each break applied and then restored]:
+
+| Break | The test that fails |
+|---|---|
+| the tool takes every policy as one that carries them | `safe_guarded`, at its rotation onto a second instance of the same code that the build does not list: the batch must hold `setGuardian` and `pause` |
+| the tool takes no policy as one that carries them | `safe_guarded`: a rotation on the policy that carries them holds a `pause` call in its batch |
+| an install that names no predecessor (`--no-carry`) is taken to carry them | `safe_guarded`: the batch lacks the two calls |
+| `--guardian none` leaves the carried guardian in place | `safe_guarded`: the batch holds no `setGuardian` |
+| the phone's row says they continue whatever the two policies are; when only the new one carries them; when only the old one does; never | `the_screen_says_whether_the_guardian_and_the_pauses_continue` (`mobile/owner-core/tests/carry.rs`), each of the four |
+| the build takes every current policy as one that carries them; the local test chain's policy as one that does not | `the_current_policy_and_its_judge_are_known_on_the_three_chains` (the facts' own test), each |
+
+**Not covered here:** an install in Kernel's enable mode under these
+sweeps (the local-chain suite carries a guardian in one such install,
+`an_enable_mode_install_carries_the_spent_amounts`, and CI traces its
+validation under ERC-7562); a predecessor whose answers come through more
+than one nested call, which can give back more gas than a policy does and
+is no `AgentPolicy`.
+
 ## Contracts: trading
 
 `contracts/test/TradingFuzz.t.sol`, for the budget per period and the
