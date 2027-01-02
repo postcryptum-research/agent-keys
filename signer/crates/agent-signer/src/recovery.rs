@@ -409,12 +409,14 @@ impl Session {
         }
         let signer = open_signer(spec, Role::Recovery)?;
         self.check_recovery_key(validator, &signer.public_key()?).await?;
+        self.decision.before_signature().await?;
         let signature = kernel::root_signature(&signer.sign_digest(&digest.0)?);
         let data: Bytes = ITimelockedRecovery::startCall { account: self.account, signature: signature.clone() }.abi_encode().into();
         let tx = match self.gas_wallet {
             None => None,
             Some(_) => {
                 let nonce = self.gas_nonce().await?;
+                self.decision.before_send().await?;
                 let sent = module.start(self.account, signature).nonce(nonce).send().await?;
                 Some(done("owner recover --start", &self.mined(sent, nonce).await?)?)
             }

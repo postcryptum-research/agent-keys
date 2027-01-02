@@ -26,7 +26,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use alloy::primitives::{Address, Bytes, B256, U256};
@@ -108,6 +108,10 @@ struct Chain {
     /// no validation traces. Its operations are of the kinds the other tests
     /// trace.
     pruned: bool,
+    /// #834: the reads of state the tool sent through this chain's `.env` that named no block of a
+    /// decision, as the node in front of the chain saw them (`node_watching`). None is the rule,
+    /// and the end of every test holds it.
+    astray: Arc<Mutex<Vec<String>>>,
 }
 
 /// Two contracts that pass their calldata on, the first to the second and
@@ -187,7 +191,82 @@ impl Drop for Chain {
         if let Some(Err(panic)) = traced {
             std::panic::resume_unwind(panic);
         }
+        // #834: whatever the test was about, every read of state the tool made in it named a block
+        if !std::thread::panicking() {
+            let astray = self.astray.lock().unwrap();
+            assert!(astray.is_empty(), "reads of state that named no block of a decision (#834), {} of them; the first: {}", astray.len(), astray[0]);
+        }
     }
+}
+
+/// #834: what is wrong with a request of the tool's, if it is a read of state that names no block
+/// of a decision. Such a read names the block by its hash with `requireCanonical` (the decision's
+/// block), or by its number (a walk of the history, the block of an inclusion). Two reads are of
+/// the chain as it moves, and are no fact a decision rests on: the gas wallet's counts of its own
+/// transactions, and the token's word on an authorization after the payment was handed over.
+fn astray_read(request: &Value) -> Option<String> {
+    let method = request["method"].as_str()?;
+    let at = match method {
+        "eth_call" | "eth_getCode" | "eth_getBalance" | "eth_getTransactionCount" => &request["params"][1],
+        "eth_getStorageAt" => &request["params"][2],
+        _ => return None,
+    };
+    let by_hash = at["blockHash"].is_string() && at["requireCanonical"] == json!(true);
+    let by_number = at.as_str().is_some_and(|n| n.starts_with("0x"));
+    let call = &request["params"][0];
+    let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().trim_start_matches("0x");
+    let settled = hex::encode(&alloy::primitives::keccak256("authorizationState(address,bytes32)")[..4]);
+    let live = match method {
+        "eth_getTransactionCount" => matches!(at.as_str(), Some("latest" | "pending")),
+        "eth_call" => at == "latest" && data.starts_with(&settled),
+        _ => false,
+    };
+    (!(by_hash || by_number || live)).then(|| format!("{method} at {at}: {}", request["params"].to_string().chars().take(300).collect::<String>()))
+}
+
+/// #834: a node in front of the chain that answers as the chain does, and notes in `astray` every
+/// read of state that went by without a block of a decision. A thread a connection: a client that
+/// lives long (the MCP server) may hold a connection open unused, and that holds up no other.
+fn node_watching(chain_url: &str, astray: Arc<Mutex<Vec<String>>>) -> String {
+    let upstream = chain_url.to_string();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let (upstream, astray) = (upstream.clone(), astray.clone());
+            std::thread::spawn(move || {
+                let Ok(read_half) = stream.try_clone() else { return };
+                let mut reader = BufReader::new(read_half);
+                let (mut len, mut asked) = (0usize, false);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    asked = true;
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            len = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                let mut body = vec![0u8; len];
+                if !asked || reader.read_exact(&mut body).is_err() {
+                    return;
+                }
+                let body = String::from_utf8_lossy(&body);
+                if let Some(why) = serde_json::from_str::<Value>(&body).ok().as_ref().and_then(astray_read) {
+                    astray.lock().unwrap().push(why);
+                }
+                let answer = http_post(&upstream, &body);
+                let _ = stream.write_all(
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).as_bytes(),
+                );
+            });
+        }
+    });
+    url
 }
 
 /// A port no test of this process was given before. Binding port 0 gets a
@@ -440,7 +519,7 @@ impl Chain {
         let Some((anvil, port)) = started else { panic!("anvil did not start: {}", ended.join("; ")) };
         let dir = std::env::temp_dir().join(format!("agent-signer-it-{test}-{}-{port}", std::process::id()));
         let pruned = more.contains(&"--prune-history");
-        let chain = Chain { anvil, url: format!("http://127.0.0.1:{port}"), dir, code, test: test.to_string(), pruned };
+        let chain = Chain { anvil, url: format!("http://127.0.0.1:{port}"), dir, code, test: test.to_string(), pruned, astray: Default::default() };
         std::fs::create_dir_all(&chain.dir).unwrap();
         chain.install();
         Some(chain)
@@ -512,9 +591,11 @@ impl Chain {
         std::fs::write(self.dir.join("deployments.json"), deployments.to_string()).unwrap();
         self.stake_the_factory_staker();
         std::fs::write(self.dir.join("gas.key"), GAS_KEY).unwrap();
+        // the tool's own requests go through a node that watches them (#834); the tests' go to the chain
+        let watched = node_watching(&self.url, self.astray.clone());
         std::fs::write(
             self.dir.join(".env"),
-            format!("RPC_URL={}\nGAS_WALLET_KEYFILE={}\n", self.url, self.dir.join("gas.key").display()),
+            format!("RPC_URL={watched}\nGAS_WALLET_KEYFILE={}\n", self.dir.join("gas.key").display()),
         )
         .unwrap();
     }
@@ -1903,7 +1984,8 @@ fn health_says_ok_of_no_mandate_it_did_not_read_whole() {
     let (code, said) = health_of(&chain, &with_deployments("kept.json", &|dep| dep["agentPolicyV1"] = json!(chain.addr("agentPolicy"))));
     assert_eq!(code, Some(0), "{said}");
 
-    // a view the RPC does not answer for is a check that was not made (1), never a line left out
+    // a view the node refuses is a check that was not made, never a line left out: the node gave no
+    // answer of the block the check reads at, and the code is the one of a decision not taken (3, #834)
     let (upstream, view) = (chain.url.clone(), hex::encode(&alloy::primitives::keccak256("guardian(address,bytes32)")[..4]));
     let rpc = http_stub(move |body| {
         let reply = if body.contains(&view) {
@@ -1915,8 +1997,8 @@ fn health_says_ok_of_no_mandate_it_did_not_read_whole() {
         Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()))
     });
     let (code, said) = cli_in(&chain, &format!("RPC_URL={rpc}\n"), &["health", "--agent", &whole]);
-    assert_eq!(code, Some(1), "{said}");
-    assert!(!said.contains(ok), "{said}");
+    assert_eq!(code, Some(3), "{said}");
+    assert!(!said.contains(ok) && said.contains("indeterminate") && said.contains("It said: internal error"), "{said}");
     let (code, said) = cli_in(&chain, &format!("RPC_URL={}\n", chain.url), &["health", "--agent", &whole]);
     assert_eq!(code, Some(0), "{said}");
 }
@@ -16981,6 +17063,16 @@ fn node_with(chain: &Chain, other: impl Fn(&Value) -> Option<Value> + Send + 'st
     })
 }
 
+/// What a node whose latest block is `number` answers when asked for its latest block: that block, as
+/// the chain has it. `None` for any other request. Since #834 the tool takes the block it reads at
+/// from this answer, so a node that is behind is one that gives an earlier block here.
+fn latest_is(chain_url: &str, request: &Value, number: u64) -> Option<Value> {
+    (request["method"] == "eth_getBlockByNumber" && request["params"][0] == "latest").then(|| {
+        let asked = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_getBlockByNumber", "params": [format!("0x{number:x}"), request["params"][1]]});
+        json!({"result": serde_json::from_str::<Value>(&http_post(chain_url, &asked.to_string())).unwrap()["result"]})
+    })
+}
+
 /// A node that answers one read of one view otherwise than the chain, and every other request as
 /// the chain does (#834): the `k`-th `eth_call` (counted from 0) whose data begins with the
 /// selector of `view` gets `answer`. With it, how many such calls the node has seen, which says
@@ -17033,24 +17125,38 @@ fn node_a_block_behind(chain: &Chain) -> String {
             return None;
         };
         let call = &request["params"][0];
+        let head = || payments_666::number(&ask(&json!({"jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": []}))["result"]);
         let kind = match method {
             "eth_getTransactionReceipt" if !kinds.contains(method) => method.to_string(),
             "eth_getTransactionReceipt" => "a receipt after that".to_string(),
             "eth_call" => call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().chars().take(10).collect(),
+            // #834: the block a decision reads at is taken from the node's latest, and asked for by its hash
+            "eth_getBlockByNumber" if call == "latest" => "the latest block".to_string(),
+            "eth_getBlockByHash" => method.to_string(),
             _ => return None,
         };
         if !kinds.insert(kind) {
             return None;
         }
-        if method == "eth_getTransactionReceipt" {
-            return Some(json!({"result": null}));
+        match method {
+            "eth_getTransactionReceipt" => return Some(json!({"result": null})),
+            // the machine behind has the block before as its latest, and not yet the block of a hash
+            "eth_getBlockByNumber" => {
+                let before = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": [format!("0x{:x}", head() - 1), request["params"][1]]});
+                return Some(json!({"result": ask(&before)["result"]}));
+            }
+            "eth_getBlockByHash" => return Some(json!({"result": null})),
+            _ => {}
         }
+        // a read at a block it does not have yet, named by its number or (#834) by its hash
         if request["params"][1].as_str().is_some_and(|at| at.starts_with("0x")) {
             return Some(json!({"error": {"code": -32000, "message": "header not found"}}));
         }
-        let head = ask(&json!({"jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": []}));
+        if request["params"][1]["blockHash"].is_string() {
+            return Some(json!({"error": {"code": -32000, "message": "header for hash not found"}}));
+        }
         let mut before = request.clone();
-        before["params"][1] = json!(format!("0x{:x}", payments_666::number(&head["result"]) - 1));
+        before["params"][1] = json!(format!("0x{:x}", head() - 1));
         let answer = ask(&before);
         Some(if answer["error"].is_null() { json!({"result": answer["result"]}) } else { json!({"error": answer["error"]}) })
     })
@@ -17847,6 +17953,18 @@ fn gateway_transfers_under_a_mandate() {
     let read = done(&["gateway", "balance", "--agent", &no_deposits, "--api", &api].map(String::from));
     assert_eq!(read["balances"], b["balances"]);
     assert_eq!(read["balances"].as_array().unwrap().len(), 1, "{read}");
+    // a read the node refuses is no answer to go on without (#834). The listing takes a token that gives
+    // no symbol as one without, and a node that refuses the question is not such a token: the run ends
+    // with the code of a decision not taken, and says that what it printed is not to be relied on
+    let symbol = format!("0x{}", hex::encode(&alloy::primitives::keccak256("symbol()")[..4]));
+    let refusing = node_with(&chain, move |r| {
+        let asked = r["params"][0]["input"].as_str().or(r["params"][0]["data"].as_str()).is_some_and(|d| d.starts_with(&symbol));
+        (r["method"] == "eth_call" && asked).then(|| json!({"error": {"code": -32000, "message": "busy"}}))
+    });
+    let out = chain.output_through(&refusing, &["gateway", "balance", "--agent", &cfg, "--api", &api]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(said.contains("It said: busy") && said.contains("What this run printed is not to be relied on: run it again"), "{said}");
 
     // a hostile API: an attestation of another recipient, or another amount, or a set, is
     // refused before a mint; the transfer stays charged, as a registered order does
@@ -19347,8 +19465,10 @@ fn a_run_of_channel_pay_charges_one_deposit_at_most() {
 
 /// A deposit registered before is not charged again because the node that
 /// answers has not seen it (#777). One endpoint over two nodes, one of them
-/// behind: `latest` there is the chain before the deposit. The channel is read
-/// at one block, and again until the node has the registration's.
+/// behind: its latest block is the chain before the deposit. The channel is
+/// read at one block (#834). One from before the registration, whose
+/// transaction the state file names, is decided on by nobody, and the run the
+/// tool makes again reads at a block at or after the registration's.
 #[test]
 fn a_node_that_is_behind_charges_no_deposit_twice() {
     let (w, cfg) = ChannelWorld::open(chain_or_skip!("channel-behind"));
@@ -19359,33 +19479,37 @@ fn a_node_that_is_behind_charges_no_deposit_twice() {
     w.set(&|t| t.claims_count = None);
     assert!(w.spent(&cfg, 500));
     let selector = |s: &str| format!("0x{}", hex::encode(&alloy::primitives::keccak256(s)[..4]));
-    let (pending, channels) = (selector("x402Pending(address,bytes32,bytes32)"), selector("channels(bytes32)"));
-    let zeros = || json!({"result": format!("0x{}", "00".repeat(96))});
-    let asks = |r: &Value, of: &str| r["method"] == "eth_call" && r["params"][1] == "latest" && r["params"][0]["input"].as_str().or(r["params"][0]["data"].as_str()).is_some_and(|d| d.starts_with(of));
-    // the node behind answers twice for the head, and for whatever is asked of `latest` by name
+    let channels = selector("channels(bytes32)");
+    let asks = |r: &Value, of: &str| r["method"] == "eth_call" && (r["params"][1] == "latest" || r["params"][1]["blockHash"].is_string()) && r["params"][0]["input"].as_str().or(r["params"][0]["data"].as_str()).is_some_and(|d| d.starts_with(of));
+    // the node behind gives the block before the registration as its latest, twice
     let heads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (asked, what) = (heads.clone(), pending.clone());
-    let behind = node_with(&w.chain, move |r| {
-        if r["method"] == "eth_blockNumber" && asked.fetch_add(1, Ordering::SeqCst) < 2 {
-            return Some(json!({"result": format!("0x{:x}", block - 1)}));
-        }
-        asks(r, &what).then(zeros)
-    });
+    let (asked, upstream) = (heads.clone(), w.chain.url.clone());
+    let behind = node_with(&w.chain, move |r| latest_is(&upstream, r, block - 1).filter(|_| asked.fetch_add(1, Ordering::SeqCst) < 2));
     w.ask_node(&behind);
-    w.paid(&cfg, &["--deposit", "500"], &["the deposit of 500 registered before was never taken: it is sent again", "paid in:        500"]);
+    let said = w.paid(&cfg, &["--deposit", "500"], &["the deposit of 500 registered before was never taken: it is sent again", "paid in:        500"]);
+    // nothing decided at the block before the registration, and the run made once more, from one at or after it
+    assert!(said.contains(&format!("at its block {}, which registered a deposit of 500 until ", block - 1)), "{said}");
+    assert_eq!(said.matches("run once more, from a fresh block").count(), 1, "{said}");
     w.ask_node(&w.chain.url);
     assert!(heads.load(Ordering::SeqCst) >= 3 && w.spent(&cfg, 500), "charged once");
 
-    // the deposit taken between two reads: the escrow's balance from before it, the token's word from after
-    let torn = node_with(&w.chain, move |r| asks(r, &channels).then(|| json!({"result": format!("0x{}", "00".repeat(64))})));
-    w.ask_node(&torn);
+    // the deposit was taken, and a payment needs none. What the escrow holds and what the token says of the
+    // deposit are read at one block, named by its hash: no deposit can be taken between the two reads (#834)
+    let (recording, seen) = node_recording(&w.chain);
+    w.ask_node(&recording);
     w.paid(&cfg, &["--deposit", "500"], &["200 through this channel so far"]);
     w.ask_node(&w.chain.url);
     assert!(w.last().kind == "voucher" && w.spent(&cfg, 500), "no deposit was needed");
+    let seen = seen.lock().unwrap();
+    let read_at = |of: &str| seen.iter().filter(|r| asks(r, of)).filter_map(named_hash).collect::<std::collections::BTreeSet<String>>();
+    let (escrow, token) = (read_at(&channels), read_at(&selector("authorizationState(address,bytes32)")));
+    assert!(escrow.len() == 1 && escrow == token, "the escrow was read at {escrow:?} and the token at {token:?}");
 }
 
-/// The same with a node that does not catch up: after half a minute nothing is
-/// charged, and the deposit that would have been charged twice is named.
+/// The same with a node that does not catch up: the run made again waits for
+/// it a quarter of a minute, then nothing is charged, the deposit that would
+/// have been charged twice is named, and the exit code is the one of a
+/// decision not taken (#834).
 #[test]
 fn a_node_that_stays_behind_ends_a_payment_uncharged() {
     let (w, cfg) = ChannelWorld::open(chain_or_skip!("channel-stays-behind"));
@@ -19393,17 +19517,25 @@ fn a_node_that_stays_behind_ends_a_payment_uncharged() {
     let said = w.refused_pay(&cfg, &["--deposit", "500"], "its count is not taken");
     let block: u64 = said.split("(block ").nth(1).unwrap().split(')').next().unwrap().parse().unwrap();
     w.set(&|t| t.claims_count = None);
-    let url = node_with(&w.chain, move |r| (r["method"] == "eth_blockNumber").then(|| json!({"result": format!("0x{:x}", block - 1)})));
+    let upstream = w.chain.url.clone();
+    let url = node_with(&w.chain, move |r| latest_is(&upstream, r, block - 1));
     let before = w.got.lock().unwrap().len();
     w.ask_node(&url);
-    let said = w.refused_pay(&cfg, &["--deposit", "500"], &format!("at its block {}, which registered a deposit of 500 until ", block - 1));
+    let (ok, _, said) = w.run(&cfg, &["channel", "pay", w.url.as_str(), "--deposit", "500"]);
     w.ask_node(&w.chain.url);
+    assert!(!ok && said.contains(&format!("at its block {}, which registered a deposit of 500 until ", block - 1)), "{said}");
     assert!(said.contains("Nothing was registered or signed") && said.contains("it would be charged a second time"), "{said}");
+    // the run made again finds the node still before the registration's block, and that stands
+    assert_eq!(said.matches("run once more, from a fresh block").count(), 1, "{said}");
+    assert!(said.contains(&format!("the node's latest block is {}, before block {block}", block - 1)) && said.contains("the node is behind"), "{said}");
     assert!(w.spent(&cfg, 500) && w.got.lock().unwrap().len() == before);
 
-    // a deposit nobody can take any more holds nothing up, even where its transaction is not known
+    // a deposit nobody can take any more holds nothing up, even where the node does not know its transaction
     w.chain.advance(2 * 3_600);
-    w.ask_node(&url);
+    let book: Value = serde_json::from_str(&std::fs::read_to_string(w.chain.dir.join("channels.channels.json")).unwrap()).unwrap();
+    let registration = book["channels"][0]["deposits"][0]["tx"].as_str().expect("the deposit's transaction is kept").to_string();
+    let forgetful = node_with(&w.chain, move |r| (r["method"] == "eth_getTransactionReceipt" && r["params"][0] == registration.as_str()).then(|| json!({"result": null})));
+    w.ask_node(&forgetful);
     w.set(&|t| t.claims_count = Some(5_000));
     w.refused_pay(&cfg, &["--deposit", "500"], "its count is not taken");
     w.set(&|t| t.claims_count = None);
@@ -19437,19 +19569,25 @@ fn a_deposit_without_its_transaction_is_not_charged_again() {
     assert!(deposits.len() == 1 && deposits[0]["tx"].is_string(), "{book}");
     deposits[0]["tx"] = Value::Null;
     std::fs::write(&state, serde_json::to_vec_pretty(&book).unwrap()).unwrap();
-    // its nonce is free at the block before the registration and used at the head, whichever node says so:
-    // the new registration is held to it, and refused
-    let first = std::sync::atomic::AtomicBool::new(true);
-    let torn = node_with(&w.chain, move |r| (r["method"] == "eth_blockNumber" && first.swap(false, Ordering::SeqCst)).then(|| json!({"result": format!("0x{:x}", block - 1)})));
+    // a node whose latest block is the one before the registration, once: at that block the nonce is free,
+    // and the new registration is held to it. The chain has it used and refuses the operation at the send:
+    // the block it was prepared at is behind the chain, and the code is the one of a decision not taken (#834)
+    let (first, upstream) = (std::sync::atomic::AtomicBool::new(true), w.chain.url.clone());
+    let torn = node_with(&w.chain, move |r| latest_is(&upstream, r, block - 1).filter(|_| first.swap(false, Ordering::SeqCst)));
     w.ask_node(&torn);
-    w.refused_pay(&cfg, &["--deposit", "500"], "is already used: an operation with it was included");
+    let out = w.chain.cli(&["channel", "pay", "--agent", &cfg, w.url.as_str(), "--deposit", "500"]);
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(said.contains(&format!("the chain refuses at the send what it allowed at block {}", block - 1)), "{said}");
+    assert!(said.contains("EntryPoint rejected the operation: AA25 invalid account nonce") && said.contains("Nothing was sent: run it again"), "{said}");
     w.ask_node(&w.chain.url);
     assert!(w.spent(&cfg, 500), "charged once");
     // a file of a version that did not keep the nonce says nothing of it
     book["channels"][0]["deposits"][0].as_object_mut().unwrap().remove("nonce").unwrap();
     std::fs::write(&state, serde_json::to_vec_pretty(&book).unwrap()).unwrap();
     // a node behind the registration: the deposit is neither registered there nor taken
-    let url = node_with(&w.chain, move |r| (r["method"] == "eth_blockNumber").then(|| json!({"result": format!("0x{:x}", block - 1)})));
+    let upstream = w.chain.url.clone();
+    let url = node_with(&w.chain, move |r| latest_is(&upstream, r, block - 1));
     let before = w.got.lock().unwrap().len();
     w.ask_node(&url);
     let said = w.refused_pay(&cfg, &["--deposit", "500"], "a deposit of 500 into this channel until");
@@ -19596,12 +19734,14 @@ fn a_paid_answer_is_given_out_whatever_is_wrong_around_it() {
     std::fs::remove_dir(&in_the_way).unwrap();
     w.set(&|t| t.blocks = None);
     w.paid(&cfg, &[], &["the server has charged 400 so far", "500 through this channel so far"]);
-    // the node fails where the server's count is held to what was claimed: the refusal is the answer
+    // the node fails where the server's count is held to what was claimed, which is the second time the
+    // escrow is asked for the channel, after the one before the voucher: the refusal is the answer
     let channels = format!("0x{}", hex::encode(&alloy::primitives::keccak256("channels(bytes32)")[..4]));
+    let asked = std::sync::atomic::AtomicUsize::new(0);
     let failing = node_with(&w.chain, move |r| {
         let call = &r["params"][0];
         let of = call["input"].as_str().or(call["data"].as_str()).is_some_and(|d| d.starts_with(&channels));
-        (r["method"] == "eth_call" && r["params"][1] == "latest" && of).then(|| json!({"error": {"code": -32000, "message": "no answer today"}}))
+        (r["method"] == "eth_call" && of && asked.fetch_add(1, Ordering::SeqCst) >= 1).then(|| json!({"error": {"code": -32000, "message": "no answer today"}}))
     });
     w.set(&|t| t.claims_count = Some(450));
     w.ask_node(&failing);
@@ -23638,4 +23778,293 @@ fn the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof
     let said = refused(&about("0", &["--value", "87"]));
     assert!(said.contains(&format!("went to {payee}, and the registry {} holds {} as the wallet of the agent 0", registry.parse::<Address>().unwrap(), Address::ZERO)), "{said}");
     assert_eq!(last_index(0, me), held);
+}
+
+// ---------------------------------------------------------------- #834: one block behind a decision
+
+/// A node in front of the chain that answers as the chain does and keeps every request it was sent.
+fn node_recording(chain: &Chain) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let seen: Arc<Mutex<Vec<Value>>> = Default::default();
+    let kept = seen.clone();
+    let node = node_with(chain, move |request| {
+        kept.lock().unwrap().push(request.clone());
+        None
+    });
+    (node, seen)
+}
+
+/// The block a read of state named by its hash, if it named one so.
+fn named_hash(request: &Value) -> Option<String> {
+    let at = match request["method"].as_str()? {
+        "eth_call" | "eth_getCode" | "eth_getBalance" | "eth_getTransactionCount" => &request["params"][1],
+        "eth_getStorageAt" => &request["params"][2],
+        _ => return None,
+    };
+    at["blockHash"].as_str().map(str::to_string)
+}
+
+/// Whether a request asks the node for its latest block: the first look of a decision.
+fn asks_the_latest_block(request: &Value) -> bool {
+    request["method"] == "eth_getBlockByNumber" && request["params"][0] == "latest"
+}
+
+/// Whether a request asks for a block by its number: the question a decision's block is held
+/// against the chain with.
+fn asks_block_by_number(request: &Value) -> bool {
+    request["method"] == "eth_getBlockByNumber" && request["params"][0].as_str().is_some_and(|n| n.starts_with("0x"))
+}
+
+/// A node that answers the `k`-th question for a block by its number (counted from 0, over the
+/// node's life) for which `other(k)` holds with that block under another hash, as a node does
+/// after the chain reorganised; and every other request as the chain does. With it, every request
+/// it was sent.
+fn node_reorganised(chain: &Chain, other: impl Fn(usize) -> bool + Send + 'static) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let upstream = chain.url.clone();
+    let seen: Arc<Mutex<Vec<Value>>> = Default::default();
+    let (kept, asked) = (seen.clone(), std::sync::atomic::AtomicUsize::new(0));
+    let node = node_with(chain, move |request| {
+        kept.lock().unwrap().push(request.clone());
+        if !asks_block_by_number(request) || !other(asked.fetch_add(1, Ordering::SeqCst)) {
+            return None;
+        }
+        let mut block: Value = serde_json::from_str(&http_post(&upstream, &request.to_string())).unwrap();
+        block["result"]["hash"] = json!(format!("0x{}", "ab".repeat(32)));
+        Some(json!({"result": block["result"]}))
+    });
+    (node, seen)
+}
+
+/// The watching node of every test chain is a check that can fail: it names a read of the latest
+/// state and one that names no block at all, and lets pass what the rule lets pass.
+#[test]
+fn the_watching_node_names_a_read_of_no_block() {
+    let call = json!({"to": "0x0000000000000000000000000000000000000001", "input": "0x06661abd"});
+    let hash = json!({"blockHash": format!("0x{}", "11".repeat(32)), "requireCanonical": true});
+    let asked = |method: &str, params: Value| astray_read(&json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}));
+    // astray: the latest, no block, `pending`, and a hash that does not ask for the canonical chain
+    assert!(asked("eth_call", json!([call, "latest"])).is_some());
+    assert!(asked("eth_call", json!([call])).is_some());
+    assert!(asked("eth_call", json!([call, "pending"])).is_some());
+    assert!(asked("eth_call", json!([call, {"blockHash": hash["blockHash"]}])).is_some());
+    assert!(asked("eth_getCode", json!(["0x0000000000000000000000000000000000000001", "latest"])).is_some());
+    assert!(asked("eth_getBalance", json!(["0x0000000000000000000000000000000000000001"])).is_some());
+    assert!(asked("eth_getStorageAt", json!(["0x0000000000000000000000000000000000000001", "0x0", "latest"])).is_some());
+    // as the rule has it: the decision's block by its hash, a block by its number
+    assert!(asked("eth_call", json!([call, hash])).is_none());
+    assert!(asked("eth_call", json!([call, "0x10"])).is_none());
+    assert!(asked("eth_getStorageAt", json!(["0x0000000000000000000000000000000000000001", "0x0", hash])).is_none());
+    // the two reads of the chain as it moves, and what is no read of state
+    assert!(asked("eth_getTransactionCount", json!(["0x0000000000000000000000000000000000000001", "pending"])).is_none());
+    let settled = format!("0x{}", hex::encode(&alloy::primitives::keccak256("authorizationState(address,bytes32)")[..4]));
+    assert!(asked("eth_call", json!([{"to": "0x0000000000000000000000000000000000000001", "input": settled}, "latest"])).is_none());
+    assert!(asked("eth_estimateGas", json!([call])).is_none());
+    assert!(asked("eth_getBlockByNumber", json!(["latest", false])).is_none());
+}
+
+/// #834: every read of state behind one decision is of one block, named by its hash, and the
+/// decision is taken only if that block is the chain's after the last read. A report reads at one
+/// block and holds it against the chain before it prints its verdict. An operation's reads are of
+/// one block, which is held against the chain before the key signs and once more before the
+/// operation is sent; what is read after it is in a block is of a block at or after that one.
+#[test]
+fn every_read_behind_a_decision_is_of_one_block_named_by_its_hash() {
+    let chain = chain_or_skip!("one-block");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
+    let account = chain.deploy(&cfg);
+    let pinned = chain.config("pinned.json", &Cfg { account: Some(account), ..base_cfg(&owner, &agent, &counter, until) });
+    let hash_of = |number: &Value| chain.rpc("eth_getBlockByNumber", json!([number, false]))["hash"].as_str().unwrap().to_string();
+
+    // a report: one hash in all its reads, and the block of that hash asked for by its number after the last of them
+    // (`permission spent` judges by the chain's clock, which is that block's too)
+    for report in [&["account", "status"][..], &["permission", "show", "--installed", "--check"][..], &["permission", "spent"][..]] {
+        let (node, seen) = node_recording(&chain);
+        let out = chain.output_through(&node, &[report, &["--agent", &pinned][..]].concat());
+        assert!(out.status.success(), "{report:?}: {}", String::from_utf8_lossy(&out.stderr));
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().filter_map(astray_read).next().is_none(), "{report:?}: {:?}", seen.iter().filter_map(astray_read).next());
+        let hashes: std::collections::BTreeSet<String> = seen.iter().filter_map(named_hash).collect();
+        assert_eq!(hashes.len(), 1, "{report:?} read at {hashes:?}");
+        // the chain's head and its clock are that block's: the node is asked for its latest block once, and for no head
+        assert_eq!(seen.iter().filter(|r| asks_the_latest_block(r)).count(), 1, "{report:?}");
+        assert!(seen.iter().all(|r| r["method"] != "eth_blockNumber"), "{report:?} asked the node for its head");
+        let last_read = seen.iter().rposition(|r| named_hash(r).is_some()).unwrap();
+        let held = seen[last_read..].iter().find(|r| asks_block_by_number(r)).unwrap_or_else(|| panic!("{report:?}: the block was not held against the chain after the last read"));
+        assert_eq!(&hash_of(&held["params"][0]), hashes.iter().next().unwrap(), "{report:?}");
+    }
+
+    // an operation: one hash up to the send, and that block held against the chain twice after
+    // the last read of it, before the key signs and before the operation goes out
+    let (node, seen) = node_recording(&chain);
+    let before = chain.counter();
+    let out = chain.output_through(&node, &["demo", "--agent", &pinned]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(chain.counter(), before + U256::from(1));
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().filter_map(astray_read).next().is_none(), "{:?}", seen.iter().filter_map(astray_read).next());
+    let sent = seen.iter().position(|r| r["method"] == "eth_sendRawTransaction").expect("the operation was sent");
+    let prepared: std::collections::BTreeSet<String> = seen[..sent].iter().filter_map(named_hash).collect();
+    assert_eq!(prepared.len(), 1, "the operation was prepared on {prepared:?}");
+    assert_eq!(seen[..sent].iter().filter(|r| asks_the_latest_block(r)).count(), 1, "the latest block was taken more than once before the send");
+    assert!(seen[..sent].iter().all(|r| r["method"] != "eth_blockNumber"), "the node was asked for its head before the send");
+    let last_read = seen[..sent].iter().rposition(|r| named_hash(r).is_some()).unwrap();
+    let held: Vec<&Value> = seen[last_read..sent].iter().filter(|r| asks_block_by_number(r)).collect();
+    assert!(held.len() >= 2, "the block was held against the chain {} time(s) between the last read and the send", held.len());
+    for check in &held {
+        assert_eq!(&hash_of(&check["params"][0]), prepared.iter().next().unwrap());
+    }
+    // (what is read once an operation is in a block is of a block at or after it: the tests with
+    // `node_a_block_behind`, whose node answers from the block before)
+}
+
+/// #834: a block that did not stay part of the chain is decided on by nobody. Where the chain's
+/// block of that number has another hash when the decision is to be taken, nothing is signed and
+/// the command is made once more by the tool, from a fresh block; a second time stands, with an
+/// exit code of its own (3). Where the block left the chain between the signature and the send,
+/// nothing is sent and nothing is tried again: the operation is prepared anew by who asked for it.
+/// A report gives no verdict on such a block, and prints nothing of it.
+#[test]
+fn a_block_that_left_the_chain_is_decided_on_by_nobody() {
+    let chain = chain_or_skip!("one-block-reorg");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
+    let account = chain.deploy(&cfg);
+    let pinned = chain.config("pinned.json", &Cfg { account: Some(account), ..base_cfg(&owner, &agent, &counter, until) });
+    let through = |node: &str, args: &[&str]| {
+        let out = chain.output_through(node, args);
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
+    };
+    let sends = |seen: &Arc<Mutex<Vec<Value>>>| seen.lock().unwrap().iter().filter(|r| r["method"] == "eth_sendRawTransaction").count();
+    let before = chain.counter();
+
+    // the block is another at every look: the first run ends before the key signs, the second as well, and that stands
+    let (always, seen) = node_reorganised(&chain, |_| true);
+    let (code, _, said) = through(&always, &["demo", "--agent", &pinned]);
+    assert_eq!(code, Some(3), "{said}");
+    assert_eq!(said.matches("run once more, from a fresh block").count(), 1, "{said}");
+    assert!(said.contains("indeterminate: block ") && said.contains("the chain reorganised in between"), "{said}");
+    assert!(said.contains("nothing was signed"), "{said}");
+    assert_eq!((sends(&seen), chain.counter()), (0, before), "{said}");
+
+    // once, at the first look: the run made by the tool itself goes through, and once only
+    let (once, seen) = node_reorganised(&chain, |k| k == 0);
+    let (code, _, said) = through(&once, &["demo", "--agent", &pinned]);
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(said.matches("run once more, from a fresh block").count(), 1, "{said}");
+    assert_eq!((sends(&seen), chain.counter()), (1, before + U256::from(1)), "{said}");
+
+    // between the signature and the send: nothing goes out, and the tool does not sign again by itself
+    let (at_the_send, seen) = node_reorganised(&chain, |k| k == 1);
+    let (code, _, said) = through(&at_the_send, &["demo", "--agent", &pinned]);
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("the chain changed since this was prepared. Nothing was sent: prepare it again"), "{said}");
+    assert!(!said.contains("run once more"), "{said}");
+    assert_eq!((sends(&seen), chain.counter()), (0, before + U256::from(1)), "{said}");
+
+    // a command that is no report holds what it read against the chain when it ends. Its output is there
+    // by then: it is said not to be relied on, and the tool does not print it a second time
+    let (always, _) = node_reorganised(&chain, |_| true);
+    let (code, _, said) = through(&always, &["permission", "review", "--agent", &pinned]);
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("What this run printed is not to be relied on: run it again") && !said.contains("run once more"), "{said}");
+
+    // a report: no verdict on such a block and nothing of it printed, with the code that is neither
+    // "as the config says" (0) nor "not as the config says" (2)
+    let show = ["permission", "show", "--agent", &pinned, "--installed", "--check"];
+    let (always, _) = node_reorganised(&chain, |_| true);
+    let (code, printed, said) = through(&always, &show);
+    assert_eq!((code, printed.as_str()), (Some(3), ""), "{said}");
+    assert!(said.contains("indeterminate: block "), "{said}");
+    // ... and once: the run made again is the one that is printed, once
+    let (once, _) = node_reorganised(&chain, |k| k == 0);
+    let (code, printed, said) = through(&once, &show);
+    assert_eq!(code, Some(0), "{said}\n{printed}");
+    assert_eq!(printed.matches("account:").count(), chain.ok(&show).matches("account:").count(), "{printed}");
+    assert_eq!(said.matches("run once more, from a fresh block").count(), 1, "{said}");
+}
+
+/// #834: a node that takes no block hash where a block is named (EIP-1898) gives no one block's
+/// answer, and is decided on by nobody: nothing is signed, the refusal names the node's own words
+/// and what it lacks, and the exit code is the one of a decision not taken. A read by the block's
+/// number does not stand in for it: through an address that stands for several machines, two such
+/// reads can be of two forks.
+#[test]
+fn a_node_that_takes_no_block_hash_is_decided_on_by_nobody() {
+    let chain = chain_or_skip!("one-block-no-hash");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
+    let account = chain.deploy(&cfg);
+    let pinned = chain.config("pinned.json", &Cfg { account: Some(account), ..base_cfg(&owner, &agent, &counter, until) });
+    let sent = Arc::new(AtomicBool::new(false));
+    let old = node_with(&chain, {
+        let sent = sent.clone();
+        move |request| {
+            if request["method"] == "eth_sendRawTransaction" {
+                sent.store(true, Ordering::SeqCst);
+            }
+            let params = request["params"].as_array()?;
+            params.iter().skip(1).any(|p| p["blockHash"].is_string()).then(|| json!({"error": {"code": -32602, "message": "invalid argument 1: hex string without 0x prefix"}}))
+        }
+    });
+    let before = chain.counter();
+    let out = chain.output_through(&old, &["demo", "--agent", &pinned]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(said.contains("It said: invalid argument 1: hex string without 0x prefix"), "{said}");
+    assert!(said.contains("a node that takes no hash where a block is named (EIP-1898) cannot be used"), "{said}");
+    // the notice before the second run is under its label, and names what it is once
+    assert!(said.contains("indeterminate:  the node did not answer for block ") && !said.contains("indeterminate:  indeterminate"), "{said}");
+    assert!(!sent.load(Ordering::SeqCst) && chain.counter() == before, "{said}");
+}
+
+/// #834: a tool call of the MCP server is a decision of its own. Its text is given out only if
+/// the block it was read at is still the chain's; a call that ends before that is made once more
+/// by the server, and a second time is the tool's error.
+#[test]
+fn a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain() {
+    let chain = chain_or_skip!("one-block-mcp");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
+    let account = chain.deploy(&cfg);
+    let pinned = chain.config("pinned.json", &Cfg { account: Some(account), ..base_cfg(&owner, &agent, &counter, until) });
+    let env_of = |name: &str, node: &str| {
+        let env = chain.dir.join(name);
+        std::fs::write(&env, format!("RPC_URL={node}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display())).unwrap();
+        env
+    };
+    // the first look of the first call finds another block: the call made again is the one answered
+    let (once, _) = node_reorganised(&chain, |k| k == 0);
+    let mut server = Mcp::start(&chain, &pinned, Some(&env_of("once.env", &once)), &[]);
+    server.init();
+    let status = server.ok("account_status", json!({}));
+    assert!(status.contains("account:"), "{status}");
+    assert!(server.stderr().contains("run once more, from a fresh block"), "{}", server.stderr());
+    // at every look: the call is the tool's error, and says why
+    let (always, _) = node_reorganised(&chain, |_| true);
+    let mut server = Mcp::start(&chain, &pinned, Some(&env_of("always.env", &always)), &[]);
+    server.init();
+    let refused = server.fails("account_status", json!({}));
+    assert!(refused.contains("indeterminate: block ") && refused.contains("the chain reorganised in between"), "{refused}");
+
+    // The server is one process over many calls, and a call reads at no block from before an operation
+    // of an earlier one. A node that gives the block before the operation's as its latest, once, is
+    // asked again: the mandate shown after a call is the mandate after it
+    let mut server = Mcp::start(&chain, &pinned, Some(&env_of("behind.env", &node_a_block_behind(&chain))), &[]);
+    server.init();
+    let before = server.ok("mandate_show", json!({}));
+    server.ok("send_call", json!({"target": counter, "data": INCREMENT}));
+    let after = server.ok("mandate_show", json!({}));
+    let mut honest = Mcp::start(&chain, &pinned, None, &[]);
+    honest.init();
+    let now = honest.ok("mandate_show", json!({}));
+    assert_ne!(before, now, "the call changed nothing that the mandate shows");
+    assert_eq!(after, now);
 }

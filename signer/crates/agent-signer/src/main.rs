@@ -2,6 +2,7 @@ mod abi;
 mod agent;
 mod bundler;
 mod chain;
+mod decision;
 mod channel;
 mod hybrid;
 use owner_core::kernel;
@@ -2521,11 +2522,31 @@ const STACK_BYTES: usize = 16_777_216;
 
 fn main() -> Result<()> {
     let work = std::thread::Builder::new().stack_size(STACK_BYTES).spawn(|| {
-        tokio::runtime::Builder::new_multi_thread().enable_all().build().context("starting the runtime")?.block_on(run())
+        tokio::runtime::Builder::new_multi_thread().enable_all().build().context("starting the runtime")?.block_on(decided())
     })?;
     match work.join() {
+        // nothing was decided: a code of its own, so that a script takes it neither for a check
+        // that passed nor for one that found something (#834)
+        Ok(Err(e)) if decision::of(&e).is_some() => {
+            eprintln!("Error: {}", decision::words(&e));
+            std::process::exit(decision::EXIT)
+        }
         Ok(result) => result,
         Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// The command, held to one block a decision (#834). What it read is held
+/// against the chain once more when it ends. A run that ends indeterminate
+/// before anything was signed, sent or printed is made once more, from a
+/// fresh block; a second one stands.
+async fn decided() -> Result<()> {
+    match decision::close(run().await, true).await {
+        Err(e) if decision::runs_again(&e) => {
+            decision::reset();
+            decision::close(run().await, true).await
+        }
+        ended => ended,
     }
 }
 
@@ -2597,16 +2618,19 @@ async fn run() -> Result<()> {
             }
             AccountCmd::InitData { agent } => {
                 let s = session(&agent).await?;
+                let (staker, init_code, owed) = (s.factory_staker().await?, s.init_code().await?, s.creation_allowances().await?);
+                // #834: read at one block, and printed once that block is known to have stayed
+                decision::all_stand().await?;
                 println!("account:  {}", s.account);
                 println!("factory:  {}", s.dep.kernel_factory);
-                if let Some(staker) = s.factory_staker().await? {
+                if let Some(staker) = staker {
                     println!("staker:   {staker}");
                 }
                 println!("salt:     {}", s.cfg.salt()?);
                 println!("initData: {}", s.init_data()?);
-                println!("initCode: {}", s.init_code().await?);
+                println!("initCode: {init_code}");
                 // what the creation does not give (AK8-13): the mandate's allowances
-                for owed in s.creation_allowances().await? {
+                for owed in owed {
                     println!("allowance: {owed}");
                 }
             }
@@ -2824,8 +2848,11 @@ async fn run() -> Result<()> {
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
                 let unread = chain::Unread { from_block, leave: leave_unread_allowances };
                 if dry_run {
+                    let call = s.revoke_calldata(parse_permission_id(&id)?, old.as_ref(), unread).await?;
+                    // #834: a call for another hand to sign is of a block that stayed
+                    decision::all_stand().await?;
                     println!("account:  {}", s.account);
-                    println!("callData: {}", s.revoke_calldata(parse_permission_id(&id)?, old.as_ref(), unread).await?);
+                    println!("callData: {call}");
                     return Ok(());
                 }
                 let inc = s.revoke_permission(parse_permission_id(&id)?, old.as_ref(), sponsored, unread).await?;
@@ -2834,12 +2861,15 @@ async fn run() -> Result<()> {
             PermissionCmd::Show { agent, check, installed, from_block } => {
                 let s = session(&agent).await?;
                 let (text, mut differ) = s.permission_text(installed).await?;
-                print!("{text}");
+                let mut text = text;
                 if installed {
-                    let (text, more) = s.installed_text(from_block).await?;
-                    print!("{text}");
+                    let (more_text, more) = s.installed_text(from_block).await?;
+                    text.push_str(&more_text);
                     differ = differ.saturating_add(more);
                 }
+                // #834: the block it was read at is still the chain's, or there is no verdict
+                decision::all_stand().await?;
+                print!("{text}");
                 // for a script (#405): 2 says the chain was read and is not as the config says, where
                 // an error, the chain not read among them, is 1. A pause is a state the owner or the
                 // guardian set, not a difference from the config.
@@ -2865,6 +2895,8 @@ async fn run() -> Result<()> {
                     (None, Some(account), Some(permission)) => read::read(&env.reader()?, account, parse_permission_id(&permission)?, from_block).await?,
                     _ => bail!("permission read takes --account with --permission, or --agent-id"),
                 };
+                // #834: the block it was read at is still the chain's, or there is no verdict
+                decision::all_stand().await?;
                 if json {
                     println!("{}", serde_json::to_string_pretty(&found.json)?);
                 } else {
@@ -2884,6 +2916,7 @@ async fn run() -> Result<()> {
             PermissionCmd::Spent { agent, alert_at } => {
                 let s = session(&agent).await?;
                 let (text, most) = s.spent_text().await?;
+                decision::all_stand().await?;
                 print!("{text}");
                 // for a script: 2 says a budget's share is at or over the line, where an error is 1
                 if let Some(at) = alert_at {
@@ -2902,8 +2935,10 @@ async fn run() -> Result<()> {
                     bail!("pin the deployed account in the config (\"account\": \"0x…\") before adding a permission");
                 }
                 if dry_run {
+                    let call = s.add_calldata().await?;
+                    decision::all_stand().await?;
                     println!("account:  {}", s.account);
-                    println!("callData: {}", s.add_calldata().await?);
+                    println!("callData: {call}");
                     return Ok(());
                 }
                 let inc = s.add_permission(sponsored).await?;
@@ -2977,8 +3012,10 @@ async fn run() -> Result<()> {
                     bail!("pin the deployed account in the config (\"account\": \"0x…\") before rotating");
                 }
                 if dry_run {
+                    let call = s.rotate_calldata(parse_permission_id(&old_id)?, old.as_ref(), !no_carry, &brakes, unread).await?;
+                    decision::all_stand().await?;
                     println!("account:  {}", s.account);
-                    println!("callData: {}", s.rotate_calldata(parse_permission_id(&old_id)?, old.as_ref(), !no_carry, &brakes, unread).await?);
+                    println!("callData: {call}");
                     return Ok(());
                 }
                 let inc = s.rotate_permission(parse_permission_id(&old_id)?, old.as_ref(), !no_carry, &brakes, sponsored, unread).await?;
@@ -3377,6 +3414,8 @@ async fn run() -> Result<()> {
             }
             let s = Session::open(&Env::chain_only(agent.env_file.as_deref())?, cfg, &agent.agent).await?;
             let (text, findings) = s.health_text(owner_key.as_deref(), recovery_key.as_deref(), from_block).await?;
+            // #834: the block it was read at is still the chain's, or there is no verdict
+            decision::all_stand().await?;
             print!("{text}");
             if findings > 0 {
                 eprintln!("health:         {findings} line(s) need the owner");

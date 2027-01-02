@@ -200,7 +200,11 @@ impl Env {
     pub fn reader(&self) -> Result<DynProvider> {
         let http = reqwest::Client::builder().timeout(self.rpc_timeout).build().context("building the RPC's HTTP client")?;
         let rpc_url: reqwest::Url = self.rpc_url.parse().context("the RPC URL is not a URL")?;
-        Ok(ProviderBuilder::new().connect_reqwest(http, rpc_url).erased())
+        // what it reads behind one answer is of one block (#834); the end of the run holds it against the chain
+        let one_block = crate::decision::OneBlock::default();
+        let provider = ProviderBuilder::new().layer(one_block.clone()).connect_reqwest(http, rpc_url).erased();
+        one_block.over(&provider);
+        Ok(provider)
     }
 
     pub fn load(env_file: Option<&Path>, bundler_override: Option<&str>) -> Result<Self> {
@@ -865,6 +869,9 @@ impl Reader {
 
 pub struct Session {
     pub provider: DynProvider,
+    /// The one block this session's reads of state are of, until something
+    /// is signed and sent on them (#834).
+    pub decision: crate::decision::Decision,
     /// The hot wallet that submits `handleOps` and pays for funding, if any.
     pub gas_wallet: Option<Address>,
     /// Set when operations are delivered through a bundler RPC.
@@ -1141,7 +1148,7 @@ pub(crate) fn answer<T>(result: std::result::Result<T, alloy::contract::Error>) 
 fn answered_no(e: &alloy::contract::Error) -> bool {
     match e {
         alloy::contract::Error::ZeroData(..) => true,
-        alloy::contract::Error::TransportError(e) => e.as_error_resp().is_some_and(|r| r.code == 3 || r.message.contains("revert")),
+        alloy::contract::Error::TransportError(e) => e.as_error_resp().is_some_and(|r| crate::decision::contract_said(r.code, &r.message)),
         _ => false,
     }
 }
@@ -1296,6 +1303,8 @@ impl Session {
         let rpc_url: reqwest::Url = env.rpc_url.parse().context("the RPC URL is not a URL")?;
         let rpc_on_this_machine = on_this_machine(&rpc_url);
         let secrets = secrets_of([Some(env.rpc_url.as_str()), env.bundler_url.as_deref()]);
+        // every read of state behind a decision is of one block, named by its hash (#834)
+        let one_block = crate::decision::OneBlock::default();
         // alloy's recommended fillers, with its gas filler replaced by `NodePricedGas`
         let builder = || {
             ProviderBuilder::new()
@@ -1304,6 +1313,7 @@ impl Session {
                 .with_blob_gas_estimation()
                 .with_cached_nonce_management()
                 .fetch_chain_id()
+                .layer(one_block.clone())
         };
         let (provider, gas_wallet) = match &env.gas_key {
             Some(key) => {
@@ -1314,6 +1324,7 @@ impl Session {
             }
             None => (builder().connect_reqwest(http.clone(), rpc_url).erased(), None),
         };
+        let decision = one_block.over(&provider);
 
         let dep = cfg.load_deployments(base)?;
         let chain_id = provider.get_chain_id().await?;
@@ -1596,6 +1607,7 @@ impl Session {
         let token_paymaster = env.token_paymaster;
         let session = Self {
             provider,
+            decision,
             gas_wallet,
             bundler,
             token_paymaster,
@@ -1804,6 +1816,7 @@ impl Session {
         self.require_gas_wallet("paymaster deposit")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
         let nonce = self.gas_nonce().await?;
+        self.decision.before_send().await?;
         done("paymaster deposit", &self.mined(paymaster.deposit().value(amount).nonce(nonce).send().await?, nonce).await?)
     }
 
@@ -1813,6 +1826,7 @@ impl Session {
         self.require_gas_wallet("paymaster sponsor")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
         let nonce = self.gas_nonce().await?;
+        self.decision.before_send().await?;
         done(
             "paymaster sponsor",
             &self.mined(paymaster.setSponsored(self.account, budget, max_per_op).nonce(nonce).send().await?, nonce).await?,
@@ -1825,6 +1839,7 @@ impl Session {
         self.require_gas_wallet("paymaster stake")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
         let nonce = self.gas_nonce().await?;
+        self.decision.before_send().await?;
         done(
             "paymaster stake",
             &self.mined(paymaster.addStake(unstake_delay_sec).value(amount).nonce(nonce).send().await?, nonce).await?,
@@ -1926,6 +1941,7 @@ impl Session {
             bail!("the account-creation simulation returned {simulated}, expected {}", self.account);
         }
         let nonce = self.gas_nonce().await?;
+        self.decision.before_send().await?;
         let created = done("account create", &self.mined(create.nonce(nonce).send().await?, nonce).await?)?;
         for owed in self.creation_allowances().await? {
             eprintln!("allowances:     {owed}");
@@ -1959,6 +1975,7 @@ impl Session {
         }
         let tx = TransactionRequest::default().with_to(self.account).with_value(amount);
         let nonce = self.gas_nonce().await?;
+        self.decision.before_send().await?;
         done("account fund", &self.mined(self.provider.send_transaction(tx.nonce(nonce)).await?, nonce).await?)
     }
 
@@ -3654,29 +3671,37 @@ impl Session {
 
     /// Root validator and recovery state, for `owner status`.
     pub async fn owner_status(&self) -> Result<()> {
+        // gathered, and printed once the block it was read at is known to have stayed (#834)
+        let mut out = String::new();
+        macro_rules! say {
+            ($($line:tt)*) => {{
+                out.push_str(&format!($($line)*));
+                out.push('\n');
+            }};
+        }
         let kernel = IKernel::new(self.account, self.provider.clone());
         let root = kernel.rootValidator().call().await?;
         // checksummed, as the deployments file writes it, so the two compare as text
         let validator = Address::from_slice(&root[1..21]);
-        println!("account:        {}", self.account);
-        println!("root validator: {validator} (type 0x{:02x})", root[0]);
+        say!("account:        {}", self.account);
+        say!("root validator: {validator} (type 0x{:02x})", root[0]);
         // which key that is: what the owner compares with a phone's screen before a key is
         // deleted there (docs/MOBILE_OWNER_DESIGN.md §5.4)
         match root[0] {
             0x01 if self.known_validators().contains(&validator) => {
                 let k = IP256ValidatorView::new(validator, self.provider.clone()).publicKeys(self.account).call().await?;
                 let key = hw_signer::PublicKey { x: k.x.0, y: k.y.0 };
-                println!("root key:       {}", key_text(&key, "                "));
+                say!("root key:       {}", key_text(&key, "                "));
             }
             // the hybrid experiment's root: a pair, the P-256 key and the second key's hash
             #[cfg(feature = "hybrid-experimental")]
             0x01 if [self.cfg.hybrid_validator(&self.dep)?, self.cfg.hybrid_recovery_validator(&self.dep)?].contains(&Some(validator)) => {
                 let keys = crate::abi::IHybridValidatorView::new(validator, self.provider.clone()).keys(self.account).call().await?;
                 let key = hw_signer::PublicKey { x: keys.x.0, y: keys.y.0 };
-                println!("root key:       a pair (the hybrid experiment): {}", key_text(&key, "                "));
-                println!("root second:    the key whose hash is {}", keys.second);
+                say!("root key:       a pair (the hybrid experiment): {}", key_text(&key, "                "));
+                say!("root second:    the key whose hash is {}", keys.second);
             }
-            _ => println!("root key:       not readable here (the root validator is not one of this repository's P-256 validators)"),
+            _ => say!("root key:       not readable here (the root validator is not one of this repository's P-256 validators)"),
         }
         // the recovery validators with a key on this account; with none, the one that would take it
         let mut recovery = self.recovery_installed().await?;
@@ -3684,7 +3709,7 @@ impl Session {
             recovery.extend(self.dep.p256_recovery_validator);
         }
         if recovery.is_empty() {
-            println!("recovery:       (no p256RecoveryValidator in deployments)");
+            say!("recovery:       (no p256RecoveryValidator in deployments)");
         }
         // an earlier one that still holds a key of the account: a recovery runs from it while no current one does (#812)
         let earlier = self.earlier_recovery_validators();
@@ -3701,11 +3726,11 @@ impl Session {
                 .call()
                 .await?;
             let is_root = root == vid;
-            println!(
+            say!(
                 "recovery:       {v} (installed = {installed}, may take root = {may_take_root}, is root now = {is_root})"
             );
             if earlier.contains(&v) {
-                println!(
+                say!(
                     "                an earlier recovery validator: `owner add-recovery` puts the key on the current one, and \
                      `owner remove-recovery --earlier {v}` takes it off this one"
                 );
@@ -3713,20 +3738,20 @@ impl Session {
             // installed, and Kernel would refuse what it signs (#818)
             if installed {
                 if let Some(why) = self.recovery_cannot_sign(v).await? {
-                    println!("                CAN SIGN NO RECOVERY: {why}");
+                    say!("                CAN SIGN NO RECOVERY: {why}");
                 }
             }
             // what the three mean (#405)
-            println!(
+            say!(
                 "                installed: the module is on the account. may take root: the account allows it the one call that\n                makes it the root, which is how the recovery key replaces a lost owner key. is root now: it has made that call"
             );
             // which key that is, to compare with `key show --keyfile <the recovery file>` (issue #115)
             let k = IP256ValidatorView::new(v, self.provider.clone()).publicKeys(self.account).call().await?;
             if !k.x.is_zero() || !k.y.is_zero() {
                 let key = hw_signer::PublicKey { x: k.x.0, y: k.y.0 };
-                println!("recovery key:   {}", key_text(&key, "                "));
+                say!("recovery key:   {}", key_text(&key, "                "));
                 for line in self.recovery_lines(v).await? {
-                    println!("{line}");
+                    say!("{line}");
                 }
             }
         }
@@ -3740,16 +3765,18 @@ impl Session {
                 .call()
                 .await?;
             let is_root = root == vid;
-            println!(
+            say!(
                 "recovery pair:  {v} (installed = {installed}, may take root = {may_take_root}, is root now = {is_root})"
             );
             let keys = crate::abi::IHybridValidatorView::new(v, self.provider.clone()).keys(self.account).call().await?;
             if !keys.x.is_zero() || !keys.y.is_zero() {
                 let key = hw_signer::PublicKey { x: keys.x.0, y: keys.y.0 };
-                println!("recovery key:   {}", key_text(&key, "                "));
-                println!("recovery second: the key whose hash is {}", keys.second);
+                say!("recovery key:   {}", key_text(&key, "                "));
+                say!("recovery second: the key whose hash is {}", keys.second);
             }
         }
+        crate::decision::all_stand().await?;
+        print!("{out}");
         Ok(())
     }
 
@@ -3797,7 +3824,17 @@ impl Session {
         let waited = std::time::Instant::now();
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            let t = self.chain_time().await?;
+            // The chain's clock as it moves, and not the decision's block, which stands still (#834).
+            // The period named is a word on the block the operation lands in, as a fee is: the
+            // policy holds the operation to it
+            let t = self
+                .decision
+                .live()
+                .get_block_by_number(alloy::eips::BlockNumberOrTag::Latest)
+                .await?
+                .context("no latest block")?
+                .header
+                .timestamp;
             // a chain that stands still (a local one) is not waited for past the edge
             if index(t)? > index(now)? || waited.elapsed().as_secs() > left.saturating_add(30) {
                 return index(t);
@@ -5283,6 +5320,8 @@ impl Session {
         }
         let mut user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
         let beside = if signer.needs_request() { self.beside_request(&op, from_block).await? } else { BesideRequest::default() };
+        // #834: what was read is still the chain's, or nothing is signed
+        self.decision.before_signature().await?;
         op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as, &beside)?, Some(user_op_hash))?;
         eprintln!(
             "path:           {}",
@@ -5308,6 +5347,8 @@ impl Session {
             // where a search of the chain for the operation starts, and every signed form of it
             // the bundler is given: one nonce, so at most one of them runs (AK8-06)
             let from_block = self.provider.get_block_number().await.context("reading the chain's block number")?;
+            // #834: the block the operation was prepared on, held against the chain once more
+            self.decision.before_send().await?;
             let mut given = vec![user_op_hash];
             let sent = match bundler.send(&op, user_op_hash).await {
                 Ok(hash) => Ok(hash),
@@ -5363,9 +5404,13 @@ impl Session {
                         if budget_judged {
                             self.native_budget_covers(&op, period).await.with_context(held)?;
                         }
+                        // said with the first operation's hash, which the bundler holds
+                        let first_held = held();
                         user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
+                        self.decision.before_signature().await.with_context(|| first_held.clone())?;
                         op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as, &beside)?, Some(user_op_hash))?;
                         eprintln!("userOpHash:     {user_op_hash}");
+                        self.decision.before_send().await.with_context(|| first_held.clone())?;
                         given.push(user_op_hash);
                         bundler.send(&op, user_op_hash).await
                     }
@@ -5407,6 +5452,8 @@ impl Session {
             // The bundler names a transaction, and that is all it is believed for: how the
             // operation ended is in the chain's own receipt of it, by the EntryPoint's event
             let outcome = self.outcome_of(tx, &given, sender, nonce).await.context(went_out)?;
+            // #834: whatever came of it, what is read from here on is of a block at or after its own
+            self.decision.included(outcome.block);
             if !outcome.success {
                 bail!(
                     "operation {} was included in tx {tx} but its execution reverted: 0x{}",
@@ -5424,6 +5471,7 @@ impl Session {
 
         let beneficiary = beneficiary.expect("checked before signing");
         let gas_nonce = self.gas_nonce().await?;
+        self.decision.before_send().await?;
         let pending = match ep.handleOps(vec![op], beneficiary).nonce(gas_nonce).send().await {
             Ok(p) => p,
             Err(e) => {
@@ -5435,6 +5483,10 @@ impl Session {
                             format!("{} (op {}), inner revert 0x{}", f.reason, f.opIndex, hex::encode(&f.inner))
                         }
                     };
+                    // #834: the nonce was free at the block this was prepared at, and the chain's latest has it used
+                    if reason.starts_with("AA25") {
+                        return Err(self.decision.overtaken(&format!("EntryPoint rejected the operation: {reason}")));
+                    }
                     bail!("EntryPoint rejected the operation: {reason}");
                 }
                 // the node's own answer refused it; a failure of the transport may come after it was sent
@@ -5533,7 +5585,8 @@ impl Session {
     /// chain's own word on an operation a bundler was given and says it
     /// refused (AK8-06).
     async fn find_operation(&self, hashes: &[B256], from: u64) -> Result<(Option<B256>, u64)> {
-        let to = self.provider.get_block_number().await.context("reading the chain's block number")?;
+        // the chain as it moves (#834): the operation went out after the decision's block, and is looked for in what came since
+        let to = self.decision.live().get_block_number().await.context("reading the chain's block number")?;
         if to < from {
             bail!("the chain's node answers at block {to}, behind block {from}, where it was when the operation went out");
         }
@@ -5579,9 +5632,11 @@ impl Session {
         let started = std::time::Instant::now();
         let mut said = false;
         loop {
-            let in_blocks = self.provider.get_transaction_count(wallet).latest().await.context("the gas wallet's count in blocks")?;
-            let with_unmined =
-                self.provider.get_transaction_count(wallet).pending().await.context("the gas wallet's count with what is unmined")?;
+            // asked of the node as it moves: the wait is for these two to change, and the wallet's
+            // next nonce is no fact a decision on the account rests on (#834)
+            let live = self.decision.live();
+            let in_blocks = live.get_transaction_count(wallet).latest().await.context("the gas wallet's count in blocks")?;
+            let with_unmined = live.get_transaction_count(wallet).pending().await.context("the gas wallet's count with what is unmined")?;
             if in_blocks == with_unmined {
                 return Ok(in_blocks);
             }
@@ -5619,13 +5674,17 @@ impl Session {
     ) -> Result<alloy::rpc::types::TransactionReceipt> {
         use alloy::providers::PendingTransactionError::{TransportError, TxWatcher};
         let tx = *pending.tx_hash();
-        match pending.with_timeout(Some(self.tx_wait)).get_receipt().await {
-            Err(TransportError(alloy::transports::RpcError::NullResp)) => self.receipt_of(tx).await,
+        let receipt = match pending.with_timeout(Some(self.tx_wait)).get_receipt().await {
+            Err(TransportError(alloy::transports::RpcError::NullResp)) => self.receipt_of(tx).await?,
             Err(TxWatcher(alloy::providers::WatchTxError::Timeout)) => {
-                Err(NotMined { tx, wallet: self.gas_wallet.unwrap_or_default(), nonce, waited: self.tx_wait }.into())
+                return Err(NotMined { tx, wallet: self.gas_wallet.unwrap_or_default(), nonce, waited: self.tx_wait }.into());
             }
-            receipt => Ok(receipt?),
-        }
+            receipt => receipt?,
+        };
+        // What is read after it is of a block at or after the one it is in (#834), however the
+        // receipt came: a node that withheld it at first is the one likely to be behind
+        self.decision.included(receipt.block_number.unwrap_or_default());
+        Ok(receipt)
     }
 
     /// How the operation ended in `tx`, by the chain's own receipt of it.

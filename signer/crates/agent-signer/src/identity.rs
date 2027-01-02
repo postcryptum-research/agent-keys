@@ -522,6 +522,9 @@ pub async fn wallet(s: &Session, given: Option<Address>, agent_id: u64, deadline
     let until = deadline_at(now, deadline)?;
     let digest = wallet_digest(chain_id, reg.address, id, s.account, owner, U256::from(until));
 
+    // #834: the facts below are of one block, and it is still the chain's, or the key signs nothing.
+    // Asked before they are shown: a run made again by the tool shows them once
+    s.decision.before_signature().await?;
     println!("{}", reg.line);
     println!("The owner's key signs this binding, and nothing else:");
     println!("  agent:        {agent_id}");
