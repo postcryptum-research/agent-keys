@@ -4813,13 +4813,19 @@ impl Session {
         let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
         let id32 = B256::right_padding_from(new.as_slice());
         if carried_by_policy {
+            // What goes on is the old installation's record and not the owner's word, which by
+            // now is the node's too (`brakes_of`): a node may show another guardian or pause
+            // than the chain holds, so the lines name the record as what is carried, and the
+            // word as what this node shows
+            let by_policy = format!("carried over from {old} to {new} by the policy");
             match (guardian, shown) {
-                (Some(g), _) => eprintln!("guardian:       {g}, carried over from {old} to {new} by the policy"),
+                (Some(g), _) => eprintln!("guardian:       the old installation's, {by_policy} (this node shows {g})"),
                 (None, Some(_)) => calls.push((policy, U256::ZERO, guard.setGuardian(id32, Address::ZERO).calldata().clone())),
                 (None, None) => {}
             }
-            for module in paused {
-                eprintln!("paused:         {module}, carried over from {old} to {new} by the policy, as whose pause it was");
+            if !paused.is_empty() {
+                let shows = paused.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
+                eprintln!("paused:         the old installation's pauses, {by_policy}, each as whose it was (this node shows {shows})");
             }
         } else if guardian.is_some() || !paused.is_empty() {
             // On any other pair of policies, and after `--no-carry`, the new

@@ -13749,8 +13749,11 @@ fn safe_guarded() {
     let dry = chain.ok(&[&refs(&with(FACILITATOR, &judge))[..], &["--dry-run"]].concat());
     assert!(!dry.contains(&set_guardian) && !dry.contains(&pause), "{dry}");
     let said = chain.ok(&refs(&with(FACILITATOR, &judge)));
-    assert!(said.contains(&format!("guardian:       {FACILITATOR}, carried over from 0x73616631 to 0x73616632 by the policy")), "{said}");
-    assert!(said.to_lowercase().contains(&format!("paused:         {}, carried over from 0x73616631 to 0x73616632 by the policy", judge.to_lowercase())), "{said}");
+    // the lines name the old installation's record as what goes on, and the owner's word as what this node shows
+    let by_policy = "carried over from 0x73616631 to 0x73616632 by the policy";
+    assert!(said.contains(&format!("guardian:       the old installation's, {by_policy} (this node shows {FACILITATOR})")), "{said}");
+    let paused_line = format!("paused:         the old installation's pauses, {by_policy}, each as whose it was (this node shows {})", judge.to_lowercase());
+    assert!(said.to_lowercase().contains(&paused_line), "{said}");
     let shown = chain.ok(&["permission", "show", "--agent", &rotated]);
     assert!(shown.contains(&guardian_line) && shown.contains("PAUSE module"), "{shown}");
     assert!(shown.contains("(paused by the guardian)"), "a pause carried over stays whose it was: {shown}");

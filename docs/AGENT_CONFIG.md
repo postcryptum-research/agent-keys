@@ -1345,7 +1345,9 @@ installation's own record. So the rotation sends no call for them, a pause
 stays whose it was (the guardian's is still the guardian's to lift), and a
 guardian or a pause that a node hid from the tool goes on all the same:
 the words are what the owner expects the new permission to have, and the
-chain's record is what it gets. `--guardian none` against a guardian the
+chain's record is what it gets. The rotation's `guardian:` and `paused:`
+lines say so: what is carried is the old installation's, and the owner's
+word is named as what this node shows. `--guardian none` against a guardian the
 node shows is the owner's word to drop it, and the batch unsets it after
 the install. From a policy that has no answer for them, and after
 `--no-carry`, which names no old installation, the new mandate starts with
