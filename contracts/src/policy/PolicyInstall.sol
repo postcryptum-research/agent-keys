@@ -964,8 +964,9 @@ contract PolicyInstall {
     /// a shape judge (every selector it reads under the mandate) or a venue
     /// decoder. While paused, validation refuses its calls and the rest of the
     /// mandate runs. The mandate's guardian, or the account itself (the
-    /// owner), may do it. Outside validation: it reads the judge's `shapes()`
-    /// and the guardian, which validation never does.
+    /// owner), may do it. Outside validation: it reads the guardian and the
+    /// selectors recorded for the judge at install, which validation never
+    /// does. The judge itself is not called.
     /// @param account The account.
     /// @param id The permission id; its current mandate is the one paused.
     /// @param module The shape judge or venue decoder.
