@@ -154,6 +154,11 @@ pub struct Facts {
     /// mandate's life beside its budgets per period (#470). An earlier
     /// instance refuses the form at install.
     pub total_policy_modules: Vec<Address>,
+    /// The policy modules that carry a guardian and the pauses themselves
+    /// (#846): a mandate installed on one, continuing an installation on
+    /// one, starts with that installation's guardian and its pauses of the
+    /// modules both pin. On any other pair the mandate starts with neither.
+    pub brake_policy_modules: Vec<Address>,
     /// The policy modules that take a payee list for an ERC-6909 id, under
     /// its `idAsset`, and refuse an id without one beside its contract's
     /// `transfer` or `transferFrom` (#514). An earlier instance refuses such
@@ -2002,6 +2007,22 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             // a rotation off a withdrawn policy is the remedy and is not refused: the screen says
             // whose count the new mandate starts from
             b.withdrawn_met(s, "this mandate continues the counts kept by", c.policy);
+            // The guardian and the pauses (#846): the policy reads them itself where both instances
+            // hold that code, and starts the mandate with neither otherwise. The phone reads neither
+            // installation, so the row says what the install does and what would change it
+            if b.facts.brake_policy_modules.contains(&module) && b.facts.brake_policy_modules.contains(&c.policy) {
+                b.row(
+                    s,
+                    "Guardian and pauses continue",
+                    "this mandate starts with that installation's guardian, if it had one, and with each pause that installation had of a shape judge or a venue this mandate pins too, paused by whoever had paused it: the policy reads them from its own record, and no rotation lifts one. Only a `setGuardian` or a `pause` shown below in this operation changes that",
+                );
+            } else {
+                b.row(
+                    s,
+                    "Guardian and pauses",
+                    "not continued by the policy: this mandate starts with no guardian and nothing paused, whatever that installation had. Only a `setGuardian` or a `pause` shown below in this operation gives it either",
+                );
+            }
             // a total is of the mandate's life: carried under any period, and from zero after none (#470);
             // the phone does not read the predecessor's period, so the row says both cases (#487)
             if !totals.is_none() {
@@ -4340,6 +4361,7 @@ mod tests {
             face_policy_modules: vec![],
             carry_policy_modules: BTreeMap::new(),
             total_policy_modules: vec![],
+            brake_policy_modules: vec![],
             id_payee_policy_modules: vec![],
             gas_policy_modules: vec![],
             withdrawn: BTreeMap::new(),

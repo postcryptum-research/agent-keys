@@ -301,6 +301,15 @@ const ID_PAYEE_POLICIES: &[Address] = &[POLICY_OF_20261222, POLICY_OF_20261224, 
 /// (#514): the instance of 2026-12-22 was the first, and the three since
 /// do too.
 const GAS_POLICIES: &[Address] = &[POLICY_OF_20261222, POLICY_OF_20261224, PREVIOUS_POLICY, CURRENT_POLICY];
+/// The instances that carry a guardian and the pauses themselves (#846):
+/// installed with a mandate that continues an installation, such a policy
+/// reads that installation's guardian and its pauses of the new mandate's
+/// modules, from its own record or from another instance of this list, and
+/// starts the mandate with them. No instance on a test network has this code
+/// yet: the current policy and those before it start a mandate with no
+/// guardian and nothing paused, and the owner's tools set both again in the
+/// rotation's batch, by the owner's word (#838).
+const BRAKE_POLICIES: &[Address] = &[];
 
 /// The venues this build knows, each by its decoder's address and code. The
 /// decoders of signed orders, of swaps and of the Gateway were deployed with
@@ -951,6 +960,9 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                 if GAS_POLICIES.contains(&addr) {
                     f.gas_policy_modules.push(addr);
                 }
+                if BRAKE_POLICIES.contains(&addr) {
+                    f.brake_policy_modules.push(addr);
+                }
                 // The local test chain runs this build's contracts at these addresses
                 // (the CLI's fixtures, held to the build by scripts/test-fixtures.py):
                 // the policy there holds everything the current source does.
@@ -965,6 +977,7 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                         &mut f.total_policy_modules,
                         &mut f.id_payee_policy_modules,
                         &mut f.gas_policy_modules,
+                        &mut f.brake_policy_modules,
                     ] {
                         if !list.contains(&addr) {
                             list.push(addr);
@@ -982,6 +995,10 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
             k if k.starts_with("agentPolicyV") => {
                 if let Some((_, hash)) = CARRY_POLICIES.iter().find(|(a, _)| *a == addr) {
                     f.carry_policy_modules.insert(addr, Some(*hash));
+                }
+                // and one that answers for its guardian and its pauses too (#846)
+                if BRAKE_POLICIES.contains(&addr) {
+                    f.brake_policy_modules.push(addr);
                 }
             }
             "p256Signer" => f.signer_modules.push(addr),
@@ -1489,6 +1506,8 @@ mod tests {
                 ]),
                 "{chain}"
             );
+            // no instance on a test network carries a guardian and the pauses itself yet (#846)
+            assert!(f.brake_policy_modules.is_empty(), "{chain}");
             assert_eq!(f.names[&judge], "SafeShapes", "{chain}");
             let j = &f.shape_judges[&judge];
             assert_eq!(j.code_hash, b256!("207ed8b8691dcbe2de023cf786e4a1bf28d2e59f863e13e5eef7dd38e8af5133"), "{chain}");
@@ -1523,6 +1542,8 @@ mod tests {
         assert_eq!(f.carry_policy_modules.keys().copied().collect::<Vec<_>>(), vec![policy]);
         let f = from_deployments(BASE_SEPOLIA, 31337, false);
         assert_eq!(f.carry_policy_modules, BTreeMap::from([(policy, None)]));
+        // the local test chain runs this build's policy, which carries them
+        assert_eq!(f.brake_policy_modules, vec![policy]);
         // a judge the deployments file does not name at that address is not known
         let mut other = BTreeMap::new();
         other.insert("safeShapes".to_string(), serde_json::json!("0x0000000000000000000000000000000000000001"));

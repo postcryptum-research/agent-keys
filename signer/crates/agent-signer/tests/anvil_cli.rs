@@ -13606,9 +13606,11 @@ fn safe_guarded() {
 
     // A rotation carries the guardian over to the new permission, in the same
     // operation, and a pause of a module the new mandate pins: the guardian
-    // pauses the judge, the owner rotates. The pause carried over is the
-    // owner's: the guardian cannot lift it, the owner can. The new config
-    // writes the Safe's selector without `0x`, and its judge is pinned all the same
+    // pauses the judge, the owner rotates. This build's policy carries both
+    // itself (#846): the install reads the old installation's record, and the
+    // pause carried over stays the guardian's, which lifts it on the new
+    // permission. The new config writes the Safe's selector without `0x`, and
+    // its judge is pinned all the same
     chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), pauseCall { paused: true, ..lift }.abi_encode());
     let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
     assert!(shown.contains("PAUSE module") && shown.contains("(paused by the guardian)"), "who paused (#264): {shown}");
@@ -13659,24 +13661,97 @@ fn safe_guarded() {
     };
     unseen("guardian(address,bytes32)", format!("--guardian {}, and this node says the guardian of 0x73616631 is none", FACILITATOR.to_lowercase()));
     unseen("paused(address,bytes32,address)", format!("--paused {}, and this node says that 0x73616631 has paused: none", judge.to_lowercase()));
-    // `--guardian none` rotates without one, and says which one is left behind; nothing is sent here
+    // What neither word reaches (#846): a node that shows no guardian and no pause for any
+    // permission, and an owner who names none. The rotation goes through, and the new permission
+    // has both all the same: the install reads the old installation's record and not the node.
+    // Before, both were gone, and the agent's Safe transactions ran again
+    let guardian_line = format!("guardian        {FACILITATOR}");
+    let tried = |run: &dyn Fn(), then: &dyn Fn(String)| {
+        let snapshot = chain.rpc("evm_snapshot", json!([]));
+        run();
+        then(chain.ok(&["permission", "show", "--agent", &rotated]));
+        assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+    };
+    let hidden = ["guardian(address,bytes32)", "paused(address,bytes32,address)"].map(|view| hex::encode(&alloy::primitives::keccak256(view)[..4]));
+    let blind = node_with(&chain, move |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_lowercase();
+        (request["method"] == "eth_call" && hidden.iter().any(|selector| data.starts_with(selector))).then(|| json!({ "result": format!("0x{}", "00".repeat(32)) }))
+    });
+    tried(
+        &|| {
+            let out = chain.output_through(&blind, &refs(&with("none", "none")));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        },
+        &|kept| assert!(kept.contains(&guardian_line) && kept.contains("(paused by the guardian)"), "hidden by the node, kept by the chain: {kept}"),
+    );
+    // `--guardian none` against the guardian the node shows is the owner's word to drop it: the
+    // install carries it, and a call in the same batch unsets it. The pause, named, goes on
+    let (set_guardian, pause) = ["setGuardian(bytes32,address)", "pause(address,bytes32,address,bool)"].map(|f| hex::encode(&alloy::primitives::keccak256(f)[..4])).into();
     let dry = chain.ok(&[&refs(&with("none", &judge))[..], &["--dry-run"]].concat());
     assert!(dry.contains(&format!("guardian:       {FACILITATOR} of 0x73616631 is not carried over (--guardian none)")), "{dry}");
-    let set_guardian = hex::encode(&alloy::primitives::keccak256("setGuardian(bytes32,address)")[..4]);
-    assert!(!dry.contains(&set_guardian), "{dry}");
-    assert!(chain.ok(&[&refs(&with(FACILITATOR, &judge))[..], &["--dry-run"]].concat()).contains(&set_guardian));
+    assert!(dry.contains(&set_guardian) && !dry.contains(&pause), "{dry}");
+    tried(
+        &|| {
+            chain.ok(&refs(&with("none", &judge)));
+        },
+        &|kept| assert!(!kept.contains(&guardian_line) && kept.contains("(paused by the guardian)"), "{kept}"),
+    );
+    // `--no-carry` names no predecessor, and the policy carries nothing: the counts start from
+    // zero by that word, and the guardian and the pause are set by calls of the batch, as on a
+    // policy from before #846. A pause set so is the owner's
+    let dry = chain.ok(&[&refs(&with(FACILITATOR, &judge))[..], &["--no-carry", "--dry-run"]].concat());
+    assert!(dry.contains(&set_guardian) && dry.contains(&pause), "{dry}");
+    tried(
+        &|| {
+            chain.ok(&[&refs(&with(FACILITATOR, &judge))[..], &["--no-carry"]].concat());
+        },
+        &|kept| assert!(kept.contains(&guardian_line) && kept.contains("paused by the owner"), "{kept}"),
+    );
+    // Which policies carry them is the build's record, never a guess (#846). Another instance of
+    // the same code, at an address the build does not list, is taken as one that does not: the
+    // batch sets both. Here that instance does carry them, from the old one's answer, so the
+    // pause ends as the guardian's and the owner's: a wrong "no" lifts nothing. A wrong "yes",
+    // on a policy that starts a mandate with neither, would leave both out
+    let unlisted = {
+        let fixture: Value =
+            serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap()).unwrap();
+        let mut code = hex::decode(fixture["agentPolicyInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(policy_args(&chain));
+        let built = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+        let mut deployments: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+        deployments["agentPolicy"] = json!(built);
+        let file = chain.dir.join("unlisted-deployments.json");
+        std::fs::write(&file, deployments.to_string()).unwrap();
+        let cfg = chain.dir.join("safe2-unlisted.json");
+        let mut c: Value = serde_json::from_str(&std::fs::read_to_string(&rotated).unwrap()).unwrap();
+        c["deployments"] = json!(file);
+        std::fs::write(&cfg, c.to_string()).unwrap();
+        cfg.display().to_string()
+    };
+    let elsewhere = ["permission", "rotate", "--agent", &unlisted, "--old-id", "0x73616631", "--guardian", FACILITATOR, "--paused", &judge];
+    let dry = chain.ok(&[&elsewhere[..], &["--dry-run"]].concat());
+    assert!(dry.contains(&set_guardian) && dry.contains(&pause), "{dry}");
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    chain.ok(&elsewhere);
+    let kept = chain.ok(&["permission", "show", "--agent", &unlisted]);
+    assert!(kept.contains(&guardian_line) && kept.contains("(paused by the owner and the guardian)"), "{kept}");
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+    // Carried by the policy, they take no call: neither `setGuardian` nor `pause` is in the batch
+    let dry = chain.ok(&[&refs(&with(FACILITATOR, &judge))[..], &["--dry-run"]].concat());
+    assert!(!dry.contains(&set_guardian) && !dry.contains(&pause), "{dry}");
     let said = chain.ok(&refs(&with(FACILITATOR, &judge)));
-    assert!(said.contains(&format!("guardian:       {FACILITATOR}, carried over")), "{said}");
-    assert!(said.to_lowercase().contains(&format!("paused:         {}, carried over", judge.to_lowercase())), "{said}");
+    assert!(said.contains(&format!("guardian:       {FACILITATOR}, carried over from 0x73616631 to 0x73616632 by the policy")), "{said}");
+    assert!(said.to_lowercase().contains(&format!("paused:         {}, carried over from 0x73616631 to 0x73616632 by the policy", judge.to_lowercase())), "{said}");
     let shown = chain.ok(&["permission", "show", "--agent", &rotated]);
-    assert!(shown.contains(&format!("guardian        {FACILITATOR}")) && shown.contains("PAUSE module"), "{shown}");
-    assert!(shown.contains("paused by the owner"), "a pause carried over is the owner's: {shown}");
+    assert!(shown.contains(&guardian_line) && shown.contains("PAUSE module"), "{shown}");
+    assert!(shown.contains("(paused by the guardian)"), "a pause carried over stays whose it was: {shown}");
     let third = exec(&account, &counter, increment.clone(), 0);
     chain.fails(&["op", "send", "--agent", &rotated, "--target", &safe, "--data", &third, "--safe-nonce", "3"]);
+    // the guardian lifts on the new permission the pause it set on the old one
     let on_new = pauseCall { paused: false, id: B256::right_padding_from(b"saf2"), ..lift };
     chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), on_new.abi_encode());
-    assert!(chain.ok(&["permission", "show", "--agent", &rotated]).contains("PAUSE module"), "the guardian does not lift the owner's pause");
-    chain.ok(&["permission", "pause", "--agent", &rotated, "--module", &judge, "--lift"]);
+    assert!(!chain.ok(&["permission", "show", "--agent", &rotated]).contains("PAUSE module"), "the guardian lifts its own pause");
     chain.ok(&["op", "send", "--agent", &rotated, "--target", &safe, "--data", &third, "--safe-nonce", "3"]);
     assert_eq!(chain.counter(), before + U256::from(6));
 }
@@ -13753,6 +13828,7 @@ mod carry_287 {
         function currentNonce() external view returns (uint32);
         function validationConfig(bytes21 vId) external view returns (uint32 nonce, address hook);
         function getNonce(address sender, uint192 key) external view returns (uint256);
+        function guardian(address account, bytes32 id) external view returns (address);
         function configs(address account, bytes32 id)
             external view returns (uint48 validUntil, uint32 epoch, uint128 maxValuePerOp, uint128 budget, uint128 spent, uint48 validAfter);
         function spentBefore(address account, bytes32 id, uint32 epoch)
@@ -13799,6 +13875,9 @@ fn an_enable_mode_install_carries_the_spent_amounts() {
     chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account, amount: U256::from(10_000_000u64) }.abi_encode());
     let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(2_500_000u64) }.abi_encode()).to_string();
     chain.ok(&["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer]);
+    // the old permission has a guardian, which the install below carries too (#846): read and
+    // written in validation, in the account's slots, and traced with the rest
+    chain.ok(&["permission", "guardian", "--agent", &cfg, "--guardian", FACILITATOR]);
     chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x6f6c6431"]);
     let policy = chain.addr("agentPolicy");
     let (old_id, new_id) = (FixedBytes::<4>::from([0x6f, 0x6c, 0x64, 0x31]), FixedBytes::<4>::from([0x6e, 0x65, 0x77, 0x31]));
@@ -13934,6 +14013,8 @@ fn an_enable_mode_install_carries_the_spent_amounts() {
     assert_eq!(now.spent, ended.spent, "the new permission starts from the old one's count");
     let limit = tokenLimitCall::abi_decode_returns(&chain.call(&policy, tokenLimitCall { account, id: new32, token: usdc.parse().unwrap() }.abi_encode())).unwrap();
     assert_eq!(limit.spent, 2_500_000, "and from the old one's count of the token");
+    let guardian = guardianCall::abi_decode_returns(&chain.call(&policy, guardianCall { account, id: new32 }.abi_encode())).unwrap();
+    assert_eq!(guardian, FACILITATOR.parse::<Address>().unwrap(), "and with the old one's guardian (#846)");
 }
 
 /// #287 through the CLI: `permission rotate` starts the new permission from
