@@ -180,6 +180,14 @@ impl Chain {
     }
 }
 
+impl Chain {
+    /// #834: the reads of state that another program made through this chain's node are not the
+    /// tool's, and come off the watcher's list: those `theirs` picks, and no other.
+    fn not_the_tools(&self, theirs: impl Fn(&str) -> bool) {
+        self.astray.lock().unwrap().retain(|read| !theirs(read));
+    }
+}
+
 impl Drop for Chain {
     fn drop(&mut self) {
         // the traces need the chain; the chain and its directory (with a key file) must go whatever happens to them
@@ -7854,6 +7862,17 @@ fn the_agentkit_examples_smoke_runs_on_the_local_chain() {
 
     let (ended_well, said) = run_agentkit(&chain, &example, "smoke.ts", &cfg, &[("X402_URL", &url)]);
     assert!(ended_well, "the example's smoke run failed:\n{said}");
+    // The example reads the chain with a client of its own, at the node's latest block and through the
+    // node the tool reads: the account's balance for AgentKit's wallet details, and the counter for its
+    // reading action. Those are the example's and no reads of the tool's, whose every read of state
+    // names a block (#834): they come off the watcher's list, and any other read there still fails
+    // the test
+    let (its_account, its_counter) = (account.to_lowercase(), counter.to_lowercase());
+    chain.not_the_tools(|read| {
+        let read = read.to_lowercase();
+        read.starts_with(&format!("eth_getbalance at \"latest\": [\"{its_account}\""))
+            || (read.starts_with("eth_call at \"latest\": [{") && read.contains(&format!("\"to\":\"{its_counter}\"")) && read.contains("\"data\":\"0x06661abd\""))
+    });
     assert!(said.contains("OK: allowed call executed, out-of-mandate transfer refused"), "{said}");
     // AgentKit was told the account and the chain of this deployments file, not Base Sepolia
     assert!(said.to_lowercase().contains(&account.to_lowercase()) && said.contains("31337"), "{said}");

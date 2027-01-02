@@ -2201,6 +2201,10 @@ layer fails the suite the day it is written. Two reads are let through by
 name, since they are of the chain as it moves: the gas wallet's counts of its
 own transactions, and the look at a token after an x402 payment was handed
 over. `the_watching_node_names_a_read_of_no_block` holds the watcher itself.
+Another program that reads through the same node is not the tool: the AgentKit
+example asks for the account's balance and for the counter with a client of
+its own, at the latest block, and the test that runs it takes those two reads
+off the list and no other.
 
 **The rule's own tests.**
 `every_read_behind_a_decision_is_of_one_block_named_by_its_hash` records what
