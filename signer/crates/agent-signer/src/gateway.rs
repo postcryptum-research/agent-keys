@@ -442,7 +442,7 @@ impl Session {
 
         // Sign first: a signer that fails has charged nothing. Then register, and ask the account as Circle will
         let policy = self.installed_policy().await?;
-        let signature = self.sign_for_account(digest)?;
+        let signature = self.sign_for_account(digest).await?;
         let inc = self
             .send_op(policy, U256::ZERO, kernel::order_register_calldata(v.decoder, &config, &order), false, a.sponsored, None)
             .await?;
@@ -469,6 +469,8 @@ impl Session {
         // front end's, or a success that cannot be read. Only Circle's own refusal is "not delivered"
         let unknown = |what: String| format!("booked, and whether Circle took the transfer is not known: {what}. {booked}. {kept}");
 
+        // #834: what was read since the registration is held against the chain before Circle is given the signature
+        self.decision.before_handover().await.with_context(|| format!("{booked}; nothing was sent to Circle. {kept}"))?;
         // Circle reads a block up to five minutes old: a refusal of the signature is asked again while the account vouches
         let started = std::time::Instant::now();
         let (status, text) = loop {

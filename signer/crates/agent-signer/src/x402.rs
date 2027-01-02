@@ -1050,6 +1050,13 @@ impl Session {
                 inc.tx, auth.valid_before
             )
         };
+        // #834: what the signature rests on is held against the chain before the server is given it
+        self.decision.before_handover().await.with_context(|| {
+            format!(
+                "the payment registered in tx {} was not sent to the server; x402 reclaim returns it to the budget after {}",
+                inc.tx, auth.valid_before
+            )
+        })?;
         // the same request again, its method and body as before: only the payment is added
         let resp = request.send(paid_http, answered.as_str()).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
         let status = resp.status().as_u16();
@@ -1072,7 +1079,9 @@ impl Session {
         // (#405, #417). A token that does not answer leaves it unknown, and the request's result
         // stands either way. "Used" is final. With a success reported and not yet shown, the token
         // is asked again for a bounded time before anything is concluded.
-        let token = IEip3009Token::new(auth.token, self.provider.clone());
+        // Asked of the chain as it moves, under the decision's block (#834): the settlement is what
+        // a later block shows, and this is a report of what was sent, on which nothing is decided
+        let token = IEip3009Token::new(auth.token, self.decision.live().clone());
         let mut at_token = token.authorizationState(self.account, auth.nonce).call().await.ok();
         if reports_success(&settlement) {
             for _ in 0..SETTLEMENT_REREADS {
@@ -1125,6 +1134,8 @@ impl Session {
             auth.nonce,
         );
         let wrapped = kernel::kernel_wrapped_hash(self.account, self.dep.chain_id, digest);
+        // #834: what was read since the registration is still the chain's, or nothing is signed
+        self.decision.before_signature().await?;
         let sig = open_signer(&self.cfg.agent, Role::Agent)?.sign_digest(&wrapped.0)?;
         #[cfg(not(feature = "hybrid-experimental"))]
         let signature = kernel::permission_1271_signature(self.cfg.permission_id()?, &sig);

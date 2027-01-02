@@ -64,7 +64,8 @@ Native amounts are in wei. With `--check` the command exits with 2 when the
 chain and the config differ (a `DIFF` line, or a permission that is not
 installed), for a script that reads the exit code; without it the exit code
 says only that the chain was read. An error, the chain not read among them,
-is 1 either way. A paused module is a state the owner or the guardian set,
+is 1 either way, and 3 says that the node gave no one block to read at
+([One block behind every decision](#one-block-behind-every-decision)). A paused module is a state the owner or the guardian set,
 and is not counted as a difference.
 
 The terms are worth what holds the agent to them, so the command looks at the
@@ -320,6 +321,10 @@ account, the policy and the signer are code of the build's deployments. 2
 when something is not established; the list of what closes the output, and
 the mandate is still printed. 1 for an error, the chain not read among them:
 then nothing is printed, since a mandate read in part would read as whole.
+3 when the node gave no one block to read at, or that block did not stay
+part of the chain ([One block behind every
+decision](#one-block-behind-every-decision)): nothing is printed then
+either.
 
 **`--json`** prints one object in place of the text: `chainId`, `account`,
 `permissionId`, `install` (the transaction, its block, the installation's
@@ -1359,6 +1364,106 @@ the instances on the test networks today are of the second kind
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)) `[V anvil_cli: safe_guarded,
 one_wrong_answer_about_the_old_mandate_changes_no_rotation]`.
 
+## One block behind every decision
+
+The file is intent and the chain is state, and the tool decides on state it
+reads through a node: whether an operation fits the mandate, what a payment
+may still spend, whether a report finds the chain as the file says. A node
+asked for "the latest" state answers each request for itself. Two answers to
+one command can be of two blocks, and through an address that stands for
+several machines they can be of two forks, so a decision taken on them can
+rest on a state the chain never held. The tool therefore reads everything
+behind one decision at one block, and decides only if that block stayed part
+of the chain
+([#834](https://github.com/postcryptum-research/agent-keys/issues/834)):
+
+- **One block, named by its hash.** The first read of a command takes the
+  node's latest block. Every read of state after it (a contract's view, code,
+  storage, a balance, an account's nonce) names that block by its hash and
+  asks for the canonical chain (`{"blockHash": "0x…", "requireCanonical":
+  true}`, EIP-1898). The chain's head and its clock are that block's number
+  and timestamp. A machine on another fork does not have the hash and
+  refuses, where it would answer for a number.
+- **Held against the chain before the key signs, and again before anything
+  is handed over.** The node is asked for the block of that number: its hash
+  is the one read at, or nothing is signed. The same is asked once more
+  before an operation goes to the bundler or the EntryPoint, a transaction
+  to the node, or a signed message to its receiver (an x402 payment, a
+  channel's voucher, a Gateway transfer). A report (`health`, `account
+  status`, `owner status`, `permission show`, `permission read`, `permission
+  spent`, `channel show`, `job show`) asks it before it prints what it read,
+  and every command asks it once more when it ends.
+- **After an inclusion or a hand-over, a block at or after it.** Once an
+  operation of the command is in a block, what is read next is of a new block
+  and never of one before the inclusion: a node whose latest block is before
+  it is waited for, about fifteen seconds, and then refused. The same holds
+  for a transaction the account's own records name, such as the registration
+  of a channel's deposit: a block before it is decided on by nobody. Once a
+  signed message was handed to its receiver, what is read next (whether a
+  deposit was taken, say) is of a new block too, since what the receiver
+  makes of it is in blocks to come.
+
+When the block did not stay, or the node refused a read that named it, the
+command decides nothing and says `indeterminate`. Nodes word an unknown
+block each in their own way, so any error the node answers to such a read
+counts, whatever its text; a contract's own revert is an answer and does
+not. The read is asked again for about fifteen seconds first, since a
+machine behind the address may not have the block yet. While nothing was
+signed or sent, the tool then makes the whole command once more by itself,
+from a fresh block, and says so on the standard error. A second
+`indeterminate` stands, and the command exits with 3. After a signature the
+tool does not go on by itself: it says that the chain changed since the
+operation was prepared and that nothing was sent, and the command is given
+again by whoever gave it. A command that had printed its result before the
+block left the chain says that what it printed is not to be relied on, and
+exits with 3 as well. The same is said, with the same exit code, when
+the chain refuses at the send an operation's nonce that was free at the
+block read at: a block after it holds an operation the decision did not
+see.
+
+A node that takes no hash where a block is named cannot be used, and the
+refusal says so. A read by the block's number does not stand in for it:
+two such reads can come from two forks and a third machine can confirm the
+number's hash. The public nodes of the five test networks of the deployments
+took the hash when asked on 2027-01-02 [V: the table in #834]. Another public
+node of Arbitrum Sepolia (`arbitrum-sepolia.drpc.org`) did not on that day:
+it answered `Unknown state` to every read that named a block taken from it a
+moment before by its hash, and `permission read` through it ended
+`indeterminate` twice and exited with 3, naming that [V: the command through
+that node, 2027-01-02 12:16 UTC].
+
+A node keeps the state of a block for a time of its own, and a command reads
+at its block until its last read. Asked on 2027-01-02 for the balance of one
+address at older and older blocks, by their hashes, the public nodes of Base
+Sepolia, Sepolia and Arc's test network answered for blocks hours old, and
+Arbitrum Sepolia's for one 26 minutes old (not for one 94 minutes old). The
+BNB test network's own nodes (`data-seed-prebsc-1-s1.bnbchain.org`, and
+`-2-`) answered for a block 80 back, 37 seconds old, and refused one 96
+back, 44 seconds old, by hash and by number alike; two other public nodes of
+that network answered for older ones [V: `eth_getBalance` with `{blockHash,
+requireCanonical}` through each node, 2027-01-02 11:52 to 11:55 UTC]. A
+command that reads for longer than its node keeps state, such as a report
+behind a long walk of the history, ends `indeterminate` there, and the
+refusal says how old the block was: the answer is a node that keeps state
+longer, named in `RPC_URL`. `permission read` of an account of the
+deployments' tests read whole under this rule on each of the five test
+networks through a provider's nodes, in 9 to 11 seconds, with no read
+refused and no second run [V: the command on each network, 2027-01-02
+12:19 UTC].
+
+Some of what the tool asks is not of the decision's block, by its nature:
+
+- a fee, a gas estimate, and what a bundler or a paymaster answers: words on
+  the block the operation will land in, which the config bounds;
+- the walks of the history (`eth_getLogs`, and the state at the block of an
+  install or of an inclusion), which name their blocks by number;
+- the gas wallet's count of its own transactions, which includes those not
+  yet in a block;
+- the wait at the edge of a budget period and the wait for an operation's
+  inclusion, which watch the chain move, and the look at a token after an
+  x402 payment was handed over, which reports a settlement and decides
+  nothing.
+
 ## Which commands read what, and what they change
 
 | Command | Reads from the file | Changes on-chain | Signed by |
@@ -1412,7 +1517,7 @@ one_wrong_answer_about_the_old_mandate_changes_no_rotation]`.
 | `key show --phone <label> --agent <cfg>` | the `phone` key spec with that label | nothing: prints the enrolled key from the file, no session | — |
 | `key check --phone <label> --agent <cfg>` | the `phone` key spec, `account`, `deployments` | nothing on-chain: the phone signs a fresh digest, which shows that it still holds the key | — (the phone's user confirms) |
 | `account create` | the keys, `salt`, `deployments` (and `ownerKeyOnly`) | creates the account with a plain call of the factory, from the gas wallet; for an account made from the owner's key alone, the owner then installs the first mandate (`permission add`). For one created with its mandate it names the allowances the mandate comes with, which a creation does not give: the owner's `permission allowance` does (AK8-13, [the gas](#the-gas-a-ceiling-on-its-price)) | gas wallet |
-| `health` (`--owner-key <fingerprint>`, `--recovery-key <fingerprint>`, `--from-block <n>`) | everything; `agentPublicKey` is required | nothing: reads the chain and says what needs the owner. That is a recovery that was started, a recovery key that is root, a root or recovery key that is not the expected one (the options; without `--owner-key`, a phone's key from the config), a delay that is not the config's, a delay under one day where the chain is not a test network (installed before the CLI refused one, or by another tool: `owner replace-recovery` with a day or more; [#584](https://github.com/postcryptum-research/agent-keys/issues/584)), a recovery key left on an earlier validator, a mandate that is not as the config says (every `DIFF` of `permission show`), that holds an entry the config does not name, that has a module paused, or that has ended, and an allowance of zero where the mandate comes with one, a venue's or a token paymaster's (the agent is refused there until `permission allowance`; AK8-13). For the entries beyond the config it reads the transaction that installed the permission, as `permission show --installed` does, and `--from-block` is that command's: for an RPC that does not answer for the chain's earlier state. Exits with 0 when nothing does, 2 when something does, 1 when the check could not be made: a read that failed, or an install that cannot be read, so that "nothing beyond the config" is not known. It opens no key, reads no gas wallet and needs the RPC alone, so it can run on a timer ([FAQ](FAQ.md#how-do-i-notice-that-somebody-is-recovering-my-account)). Whether a key still signs is `key check` | — |
+| `health` (`--owner-key <fingerprint>`, `--recovery-key <fingerprint>`, `--from-block <n>`) | everything; `agentPublicKey` is required | nothing: reads the chain and says what needs the owner. That is a recovery that was started, a recovery key that is root, a root or recovery key that is not the expected one (the options; without `--owner-key`, a phone's key from the config), a delay that is not the config's, a delay under one day where the chain is not a test network (installed before the CLI refused one, or by another tool: `owner replace-recovery` with a day or more; [#584](https://github.com/postcryptum-research/agent-keys/issues/584)), a recovery key left on an earlier validator, a mandate that is not as the config says (every `DIFF` of `permission show`), that holds an entry the config does not name, that has a module paused, or that has ended, and an allowance of zero where the mandate comes with one, a venue's or a token paymaster's (the agent is refused there until `permission allowance`; AK8-13). For the entries beyond the config it reads the transaction that installed the permission, as `permission show --installed` does, and `--from-block` is that command's: for an RPC that does not answer for the chain's earlier state. Exits with 0 when nothing does, 2 when something does, 1 when the check could not be made: the node was not reached, or an install cannot be read, so that "nothing beyond the config" is not known, and with 3 when the node refused a read or gave no one block to make the check at ([One block behind every decision](#one-block-behind-every-decision)). It opens no key, reads no gas wallet and needs the RPC alone, so it can run on a timer ([FAQ](FAQ.md#how-do-i-notice-that-somebody-is-recovering-my-account)). Whether a key still signs is `key check` | — |
 | `permission allowance` | `venues`, `tokens`, `account` | sets the allowance of each venue in the config back to one budget of the token it sells, and of each paymaster that bills a token to one budget of it; a sponsor's is set to zero. The owner renews a used allowance this way | owner key |
 | `account fund`, `paymaster deposit` / `sponsor` / `stake` | `account`, `deployments` | ETH transfers / paymaster settings; each fails, naming the transaction, when it was included and reverted | gas wallet / paymaster owner |
 
@@ -1431,6 +1536,11 @@ budget is at or over the share). A command line the CLI does not take (a
 mistyped flag, a missing value, arguments that do not go together) is an
 error and exits with 1, with nothing on the standard output, so that a
 timer or a script never reads a line that was not run as a finding (#698).
+Any command exits with 3 when it decided nothing because the node gave it
+no one block to decide on ([One block behind every
+decision](#one-block-behind-every-decision)): the check was neither passed
+nor failed. A timer asks again on 3, and takes a 3 that keeps coming as a
+fault of the node.
 
 The agent's own key can only ever do the first row. Every row that changes
 the account's rights needs the owner (or recovery) key — which, by the key

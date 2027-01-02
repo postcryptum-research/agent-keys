@@ -544,7 +544,7 @@ impl Session {
         }
         // 1. sign it under the permission first: the signature does not depend on
         // the registration, and a signer that fails then has charged nothing
-        let signature = self.sign_for_account(digest)?;
+        let signature = self.sign_for_account(digest).await?;
 
         // 2. register: the mandate judges it like any other operation
         let call = kernel::order_register_calldata(v.decoder, &config, &encoded);
@@ -579,7 +579,11 @@ impl Session {
     /// the agent key over Kernel's wrapped hash, as the permission's 70 bytes
     /// (`0x02 ‖ permissionId ‖ 0xff ‖ r ‖ s`). It holds only for a digest the
     /// mandate registered, until the registration's end.
-    pub(crate) fn sign_for_account(&self, digest: B256) -> Result<Bytes> {
+    ///
+    /// What was read before it is held against the chain first (#834): the
+    /// key signs nothing on a block that did not stay part of the chain.
+    pub(crate) async fn sign_for_account(&self, digest: B256) -> Result<Bytes> {
+        self.decision.before_signature().await?;
         let wrapped = kernel::kernel_wrapped_hash(self.account, self.dep.chain_id, digest);
         let sig = open_signer(&self.cfg.agent, Role::Agent)?.sign_digest(&wrapped.0)?;
         #[cfg(not(feature = "hybrid-experimental"))]
@@ -635,7 +639,7 @@ impl Session {
         if until < U256::from(now) {
             bail!("the order (digest {}) was registered until {until}, and the chain's time is {now}: the account no longer vouches for it", judged.digest);
         }
-        let signature = self.sign_for_account(judged.digest)?;
+        let signature = self.sign_for_account(judged.digest).await?;
         if let Some(magic) = self.refused_by_account(judged.digest, &signature).await? {
             bail!("the account does not vouch for the order (digest {}; isValidSignature = {magic}): nothing is given out", judged.digest);
         }

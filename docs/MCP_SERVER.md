@@ -82,7 +82,11 @@ or resources the surface is small. A test drives the exact wire messages instead
   (a JSON array) is refused with `-32600`, as is a message without `"jsonrpc": "2.0"`; a line that is not
   JSON gets `-32700`, an unknown method `-32601`, a tool that is not served `-32602`;
 - what a served tool refuses, its arguments among them, is the tool's error (`isError: true`), so that
-  the model reads why.
+  the model reads why;
+- a tool call reads the chain at one block and gives its text out only if that block stayed part of the
+  chain ([One block behind every decision](AGENT_CONFIG.md#one-block-behind-every-decision)). A call that
+  ends `indeterminate` before anything was signed or sent is made once more by the server, from a fresh
+  block; a second time is the tool's error, which says `indeterminate` and why.
 
 Requests are answered one at a time: a `ping` sent while an operation is on its way is answered after it.
 A `pay_x402` request is bounded by `--fetch-timeout`, so a URL that never answers holds the server that

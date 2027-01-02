@@ -489,7 +489,9 @@ impl Session {
 
     /// The account's signature for a voucher: Kernel's mark of the validator,
     /// and what the validator reads (`VoucherValidator`, the contract's notice).
-    fn sign_voucher(&self, validator: Address, decoder: Address, channel: &Channel, amount: u128, deposits: &Bytes) -> Result<(B256, Bytes)> {
+    /// What was read before it is held against the chain first (#834).
+    async fn sign_voucher(&self, validator: Address, decoder: Address, channel: &Channel, amount: u128, deposits: &Bytes) -> Result<(B256, Bytes)> {
+        self.decision.before_signature().await?;
         let digest = voucher_digest(escrow_domain(channel.chain_id, channel.escrow), channel.id, amount);
         let wrapped = kernel::kernel_wrapped_hash(self.account, self.dep.chain_id, digest);
         let sig = open_signer(&self.cfg.agent, Role::Agent)?.sign_digest(&wrapped.0)?;
@@ -622,9 +624,8 @@ impl Session {
         // the nonce of a registration that was not seen, which the next one takes
         let mut pinned = None;
         for c in state.book.channels.iter().filter(|c| self.is_with(c, on.place, token, terms)) {
-            // a node behind another one is asked again: what it does not have yet would be charged twice
-            let seen = ask_again(|| self.channel_seen(c, on, policy, token_domain, chain_now), Result::is_ok, ASK_AGAIN, ASK_EVERY);
-            let (held, deposits, free) = seen.await.with_context(|| so_far.clone())?;
+            // a node behind a deposit's registration ends the decision: what it does not have yet would be charged twice
+            let (held, deposits, free) = self.channel_seen(c, on, policy, token_domain, chain_now).await.with_context(|| so_far.clone())?;
             pinned = pinned.or(free);
             // paid in under an earlier installation or another permission: no voucher of this one covers
             // what the seller counts there
@@ -687,9 +688,9 @@ impl Session {
         let mut rests_on: Vec<(B256, Deposit)> = deposits.into_iter().filter(|(_, _, taken)| *taken).map(|(at, d, _)| (at, d)).collect();
         rests_on.extend(deposit.clone());
         let entries = listed(rests_on, ceiling).with_context(|| format!("no list of the deposits charged covers a voucher of {ceiling}"))?;
-        let (digest, signature) = self.sign_voucher(validator, v.decoder, &channel, ceiling, &entries).with_context(|| so_far.clone())?;
+        let (digest, signature) = self.sign_voucher(validator, v.decoder, &channel, ceiling, &entries).await.with_context(|| so_far.clone())?;
         let mut deposit = match deposit {
-            Some((digest, d)) => Some((digest, d, self.sign_for_account(digest).with_context(|| so_far.clone())?)),
+            Some((digest, d)) => Some((digest, d, self.sign_for_account(digest).await.with_context(|| so_far.clone())?)),
             None => None,
         };
         if let Some((_, d, _)) = deposit.as_mut().filter(|_| fresh) {
@@ -752,6 +753,8 @@ impl Session {
             )
         };
         let header = B64.encode(serde_json::to_vec(&payload)?);
+        // #834: the block the voucher was prepared on is held against the chain before the server is given it
+        self.decision.before_handover().await.with_context(|| format!("the voucher of {ceiling} was not sent; {}", standing()))?;
         let resp = request.send(paid_http, answered.as_str()).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
         let status = resp.status().as_u16();
         // a header that does not read says nothing: the answer paid for is given out all the same, and
@@ -817,8 +820,9 @@ impl Session {
         token_domain: B256,
         chain_now: u64,
     ) -> Result<(OnChain, Option<Vec<(B256, Deposit, bool)>>, Option<U256>)> {
+        // the decision's block (#834): its number for what is said, and every read of it by its hash
         let block = self.provider.get_block_number().await?;
-        let at = BlockId::number(block);
+        let at = BlockId::latest();
         let held = self.at_escrow(on.place, c.id, at).await?;
         let token = IEip3009Token::new(c.token, self.provider.clone());
         let mut out = Vec::with_capacity(c.deposits.len());
@@ -831,9 +835,17 @@ impl Session {
                 (None, _) if taken => return Ok((held, None, None)),
                 // of an earlier installation, or not there yet
                 (None, Some(tx)) if d.valid_before > chain_now => {
-                    let receipt = self.provider.get_transaction_receipt(tx).await?;
-                    if receipt.and_then(|r| r.block_number).is_none_or(|of| of > block) {
-                        bail!("the node does not have the transaction {tx} at its block {block}, which registered a deposit of {} until {}: it would be charged a second time. Run this again", d.amount, d.valid_before);
+                    // asked again while the node has none: the one that answers here may be behind the one the operation went through
+                    let receipt = ask_again(|| self.provider.get_transaction_receipt(tx), |r| matches!(r, Ok(Some(_))), ASK_AGAIN, ASK_EVERY).await?;
+                    let behind = format!(
+                        "the node does not have the transaction {tx} at its block {block}, which registered a deposit of {} until {}: it would be charged a second time",
+                        d.amount, d.valid_before
+                    );
+                    match receipt.and_then(|r| r.block_number) {
+                        Some(of) if of <= block => {}
+                        // the decision's block is before the registration's: nothing is decided on it, and the next one is at or after it
+                        Some(of) => return Err(self.decision.behind(of, behind)),
+                        None => bail!("{behind}. Run this again"),
                     }
                 }
                 (None, None) if d.valid_before > chain_now => {

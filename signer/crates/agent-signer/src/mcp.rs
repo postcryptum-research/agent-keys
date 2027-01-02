@@ -398,8 +398,20 @@ impl Server {
             Some(Value::Object(args)) => args,
             Some(_) => return Err((INVALID_PARAMS, "`arguments` must be an object".to_string())),
         };
-        let (text, is_error) = match self.run(name, tool, args).await {
+        // A tool call is a run of its own (#834): what it read is held against the chain once more
+        // before its text is given out, and a call that ends indeterminate before anything was
+        // signed or sent is made once more, from a fresh block
+        crate::decision::reset();
+        let ended = match crate::decision::close(self.run(name, tool, args).await, false).await {
+            Err(e) if crate::decision::runs_again(&e) => {
+                crate::decision::reset();
+                crate::decision::close(self.run(name, tool, args).await, false).await
+            }
+            ended => ended,
+        };
+        let (text, is_error) = match ended {
             Ok(done) => done,
+            Err(e) if crate::decision::of(&e).is_some() => (crate::decision::words(&e), true),
             Err(e) => (format!("{e:#}"), true),
         };
         Ok(json!({"content": [{"type": "text", "text": self.redact(&text)}], "isError": is_error}))
