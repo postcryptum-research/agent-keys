@@ -1389,9 +1389,10 @@ of the chain
   is the one read at, or nothing is signed. The same is asked once more
   before an operation goes to the bundler or the EntryPoint, a transaction
   to the node, or a signed message to its receiver (an x402 payment, a
-  channel's voucher, a Gateway transfer). A report (`health`, `permission
-  show`, `permission read`, `permission spent`) asks it before it prints its
-  verdict, and every command asks it once more when it ends.
+  channel's voucher, a Gateway transfer). A report (`health`, `account
+  status`, `owner status`, `permission show`, `permission read`, `permission
+  spent`, `channel show`, `job show`) asks it before it prints what it read,
+  and every command asks it once more when it ends.
 - **After an inclusion or a hand-over, a block at or after it.** Once an
   operation of the command is in a block, what is read next is of a new block
   and never of one before the inclusion: a node whose latest block is before

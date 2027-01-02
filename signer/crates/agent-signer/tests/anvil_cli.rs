@@ -18342,6 +18342,10 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     assert!(spent(0));
     let shown = done(&["job", "show", "1"]);
     assert_eq!((shown["state"].clone(), shown["price"].clone(), shown["ofThisAccount"].clone()), (json!("open"), json!("0"), json!(true)));
+    // #834: of a block that left the chain nothing is shown, and the code is the one of a decision not taken
+    let (reorganised, _) = node_reorganised(&chain, |_| true);
+    let gone = chain.output_through(&reorganised, &["job", "show", "--agent", &cfg, "1"]);
+    assert_eq!((gone.status.code(), String::from_utf8_lossy(&gone.stdout).as_ref()), (Some(3), ""), "{}", String::from_utf8_lossy(&gone.stderr));
     assert_eq!((shown["providerListed"].clone(), shown["evaluatorListed"].clone(), shown["refundable"].clone()), (json!(true), json!(true), json!(false)));
     // the description is anyone's text: what turns a line or drives a terminal is shown as its code
     assert_eq!(shown["description"], "a report\\u{202e} on \"x\"\\u{9b}2J");
@@ -19269,6 +19273,10 @@ fn requests_paid_through_a_payment_channel() {
     set(&|t| t.claims_count = None);
     paid(&cfg, &[], &["the server has charged 640 so far", "740 through this channel so far"]);
     let shown = said(&cfg, &["channel", "show"]);
+    // #834: of a block that left the chain nothing is shown, and the code is the one of a decision not taken
+    let (reorganised, _) = node_reorganised(&chain, |_| true);
+    let gone = chain.output_through(&reorganised, &["channel", "show", "--agent", &cfg]);
+    assert_eq!((gone.status.code(), String::from_utf8_lossy(&gone.stdout).as_ref()), (Some(3), ""), "{}", String::from_utf8_lossy(&gone.stderr));
     let one = &shown["channels"][0];
     assert_eq!(
         (one["channel"].clone(), one["balance"].clone(), one["claimed"].clone(), one["charged"].clone(), one["signed"].clone(), one["withdrawal"].clone()),
@@ -24003,6 +24011,16 @@ fn a_block_that_left_the_chain_is_decided_on_by_nobody() {
     let (code, printed, said) = through(&once, &show);
     assert_eq!(code, Some(0), "{said}\n{printed}");
     assert_eq!(printed.matches("account:").count(), chain.ok(&show).matches("account:").count(), "{printed}");
+    assert_eq!(said.matches("run once more, from a fresh block").count(), 1, "{said}");
+    // the account's status is such a report too: gathered, held against the chain, and printed once
+    let status = ["account", "status", "--agent", &pinned];
+    let (always, _) = node_reorganised(&chain, |_| true);
+    let (code, printed, said) = through(&always, &status);
+    assert_eq!((code, printed.as_str()), (Some(3), ""), "{said}");
+    let (once, _) = node_reorganised(&chain, |k| k == 0);
+    let (code, printed, said) = through(&once, &status);
+    assert_eq!(code, Some(0), "{said}\n{printed}");
+    assert_eq!(printed.matches("account:").count(), chain.ok(&status).matches("account:").count(), "{printed}");
     assert_eq!(said.matches("run once more, from a fresh block").count(), 1, "{said}");
 }
 

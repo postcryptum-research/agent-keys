@@ -524,6 +524,22 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   then does not vouch for it, says that the charge returns when the budget
   period turns (#748). In `0.1.0-pre.5` the message sends the reader to
   `order reclaim`, a command that does not exist.
+- `agent-signer`: everything a command decides on is read at one block,
+  named by its hash, and a new exit code, 3, says that nothing was decided
+  (#834). Where that block did not stay part of the chain, or the node
+  refused a read that named it, the command ends `indeterminate`: it is
+  neither a refusal (1) nor a finding of `health`, `permission show
+  --installed --check` or `permission spent --alert-at` (2). While nothing
+  was signed or sent, the tool first makes the run once more by itself, from
+  a fresh block, and says so on the standard error; a report prints nothing
+  of such a block. A script or a timer around the tool treats 3 as "run it
+  again", and after a signature or a send reads the chain first. A node that
+  takes no block hash where a block is named (EIP-1898), or keeps too
+  little state to answer for a block some seconds old, can no longer be
+  used: `docs/AGENT_CONFIG.md`, "One block behind every decision". In
+  `0.1.0-pre.5` each read asks for the node's latest block, so two reads of
+  one command can be of two blocks, or of two forks behind one address, and
+  there is no exit code 3.
 
 ## 0.1.0-pre.5, 2026-12-25
 

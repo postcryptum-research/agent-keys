@@ -2604,7 +2604,12 @@ async fn run() -> Result<()> {
         }
         Cmd::Key { cmd } => run_key(cmd)?,
         Cmd::Account { cmd } => match cmd {
-            AccountCmd::Status { agent } => print!("{}", session(&agent).await?.status().await?),
+            AccountCmd::Status { agent } => {
+                let text = session(&agent).await?.status().await?;
+                // #834: read at one block, and printed once that block is known to have stayed
+                decision::all_stand().await?;
+                print!("{text}");
+            }
             AccountCmd::Fund { agent, wei } => {
                 let s = session(&agent).await?;
                 let amount: U256 = wei.parse().context("--wei")?;
@@ -3370,7 +3375,12 @@ async fn run() -> Result<()> {
                     bail!("the request was answered with {status}");
                 }
             }
-            ChannelCmd::Show { agent, venue, from_block } => println!("{}", session(&agent).await?.channel_show(venue, from_block).await?),
+            ChannelCmd::Show { agent, venue, from_block } => {
+                let shown = session(&agent).await?.channel_show(venue, from_block).await?;
+                // #834: read at one block, and printed once that block is known to have stayed
+                decision::all_stand().await?;
+                println!("{shown}");
+            }
             ChannelCmd::Withdraw { agent, venue, channel, amount, from_block, as_owner, sponsored } => {
                 let asked = channel::Withdrawing { venue, channel, amount, from_block, as_owner, sponsored };
                 println!("{}", session(&agent).await?.channel_withdraw(&asked).await?);
@@ -3402,7 +3412,12 @@ async fn run() -> Result<()> {
                     }
                     done
                 }
-                JobCmd::Show { agent, venue, job } => session(&agent).await?.job_show(venue, number(job)?).await?,
+                JobCmd::Show { agent, venue, job } => {
+                    let shown = session(&agent).await?.job_show(venue, number(job)?).await?;
+                    // #834: read at one block, and printed once that block is known to have stayed
+                    decision::all_stand().await?;
+                    shown
+                }
             };
             println!("{done}");
         }

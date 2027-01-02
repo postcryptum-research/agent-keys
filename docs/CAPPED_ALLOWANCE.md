@@ -108,7 +108,9 @@ agent-signer op send --agent allowance.json --target <TOKEN> \
 An agent on the MCP server does the same with `send_call`
 ([`MCP_SERVER.md`](MCP_SERVER.md)). `agent-signer permission spent --agent
 allowance.json --alert-at 80` shows what the week and the total have left, and
-exits with 2 once either is 80% used, so that a scheduler can tell you.
+exits with 2 once either is 80% used, so that a scheduler can tell you. An
+exit with 3 is no alert: the node gave no one block to read at, nothing was
+established, and the scheduler runs it again.
 
 - **Money that comes back does not renew the allowance.** The mandate counts
   what went out. An agent that withdraws its gains to the account can send no

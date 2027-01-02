@@ -2255,7 +2255,7 @@ takes as empty where a token gives none) end with code 3.
 | a run that ended indeterminate is not made again | `a_block_that_left_the_chain_is_decided_on_by_nobody`, `a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain` |
 | it is made again as often as it ends so | `a_block_that_left_the_chain_is_decided_on_by_nobody` |
 | an indeterminate ending exits with 1 | `a_block_that_left_the_chain_is_decided_on_by_nobody`, `a_node_that_takes_no_block_hash_is_decided_on_by_nobody`, `health_says_ok_of_no_mandate_it_did_not_read_whole` |
-| a report prints its verdict before the block is held against the chain | `a_block_that_left_the_chain_is_decided_on_by_nobody` |
+| a report prints its verdict before the block is held against the chain | `a_block_that_left_the_chain_is_decided_on_by_nobody` (`permission show`, `account status`), `jobs_paid_through_an_escrow_under_a_mandate` (`job show`), `requests_paid_through_a_payment_channel` (`channel show`) |
 | a tool call's text is given out without the check at its end | `a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain` |
 | an inclusion raises no floor: the next call reads at the block before it | `a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain` |
 | a receipt that came at the second asking notes no inclusion | `a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain` |
