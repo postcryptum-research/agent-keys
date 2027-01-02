@@ -11,6 +11,13 @@ pragma solidity ^0.8.38;
 interface IVenueDecoder {
     /// @notice Judges `order` for `account` under the owner's `config`.
     /// Reverts unless the order is one the config allows.
+    /// @dev One pair of answers has a meaning of its own: for a call
+    /// (`validTo` of zero, `VenueCalls`), a `mostSold` of `type(uint256).max`
+    /// together with a `notBefore` of `type(uint48).max` says that the call
+    /// names no amount and takes what the account approved to `spender()`
+    /// earlier in the same operation (`VenueCalls.AS_APPROVED` and its mark,
+    /// issue #674), and `AgentPolicy` then asks for that approval. A decoder
+    /// answers the pair to say that and for nothing else.
     /// @param account The account the order is for: the one that will vouch for it.
     /// @param config The owner's configuration for this venue, in the decoder's encoding.
     /// @param order The venue's order, in the decoder's encoding.
