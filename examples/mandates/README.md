@@ -42,7 +42,9 @@ CLI's in the tests.
    fill in, and then how the file differs from the chain.
 2. The owner installs it, with the owner key: `agent-signer permission add
    --agent <file>` beside the account's other permissions, or `agent-signer
-   permission rotate --agent <file> --old-id <id>` in place of one. The file
+   permission rotate --agent <file> --old-id <id> --guardian <address or
+   none> --paused <modules or none>` in place of one, the two options being
+   the owner's word on what is kept of that one's guardian and pauses. The file
    names no `maxFeePerGas`, the most an operation of the agent's may offer per
    gas: the command proposes one from the chain's fees and prints it, and
    that number goes into the file as `policy.maxFeePerGas` if you want the

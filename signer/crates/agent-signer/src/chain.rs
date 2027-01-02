@@ -3846,14 +3846,89 @@ impl Session {
         self.send_raw(kernel::execute_calldata(policy, U256::ZERO, &data), true, sponsored).await
     }
 
-    /// The guardian of a permission's current mandate: none where the
-    /// permission is not installed, its policy has no guardians, or none is
-    /// named. A failure to ask is an error, never "none".
-    pub async fn guardian_of(&self, perm: PermissionId) -> Result<Option<Address>> {
-        let Some(policy) = self.policy_if_installed(perm).await? else { return Ok(None) };
-        let id32 = B256::right_padding_from(perm.as_slice());
-        let g = answer(crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone()).guardian(self.account, id32).call().await)?;
-        Ok(g.filter(|g| !g.is_zero()))
+    /// The guardian and the pauses a rotation carries from the old
+    /// permission to the new one (#251). Which they are is the owner's word,
+    /// [`Brakes`], and not the node's (#838): the new mandate would take as its
+    /// guardian any address the node named, and would lose a guardian or a
+    /// pause the node answered "none" for, and nothing on the chain holds
+    /// either, the install knowing no guardian and no pause. So both words
+    /// are asked for at every rotation, and what the node shows is held
+    /// against them:
+    ///
+    /// - `--guardian <address>` is carried where the node shows that address
+    ///   for the old permission, and refused with both otherwise;
+    ///   `--guardian none` rotates without one, whatever the node shows.
+    /// - `--paused` names the modules of the new mandate whose pause is
+    ///   carried, and the node must show exactly those paused: a pause is a
+    ///   restriction somebody set, the guardian perhaps, and a rotation
+    ///   neither drops one nor adds one. To rotate without it, it is lifted
+    ///   first.
+    ///
+    /// A pause the owner has not heard of and the node does not show is the
+    /// case neither word reaches: it takes the policy carrying the pauses
+    /// itself, as it carries the counts.
+    async fn brakes_of(&self, old: PermissionId, old_policy: Address, brakes: &Brakes) -> Result<(Option<Address>, Vec<Address>)> {
+        let new = self.cfg.permission_id()?;
+        let before = crate::abi::IAgentPolicyGuardian::new(old_policy, self.provider.clone());
+        let old32 = B256::right_padding_from(old.as_slice());
+        // a policy from before #251 answers neither view: it has no guardian and no pause
+        let shown = answer(before.guardian(self.account, old32).call().await)?.filter(|g| !g.is_zero());
+        let mut modules: Vec<Address> = self.cfg.policy.venues.iter().map(|v| v.decoder).collect();
+        modules.extend(self.dep.safe_shapes.filter(|_| self.cfg.allows_safe()));
+        modules.sort();
+        let mut shown_paused = Vec::new();
+        for module in &modules {
+            if answer(before.paused(self.account, old32, *module).call().await)? == Some(true) {
+                shown_paused.push(*module);
+            }
+        }
+        let list = |l: &[Address]| if l.is_empty() { "none".to_string() } else { l.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(",") };
+        let named = |g: Option<Address>| g.map_or("none".to_string(), |g| g.to_string());
+        let (Some(guardian), Some(paused)) = (&brakes.guardian, &brakes.paused) else {
+            bail!(
+                "a rotation names what the new permission keeps of the old one's guardian and pauses: `--guardian <address>` or \
+                 `--guardian none`, and `--paused <module>[,<module>]` or `--paused none`. They are the owner's word and not the \
+                 node's (#838): a node that answers \"none\" for a guardian or a pause that is there would have the rotation drop \
+                 it, and one that names an address would give the new mandate a guardian nobody chose. This node says of {old}: \
+                 guardian {}, paused {}. Pass what you know to be so; nothing is sent",
+                named(shown),
+                list(&shown_paused)
+            );
+        };
+        match guardian {
+            Some(g) if shown != Some(*g) => bail!(
+                "--guardian {g}, and this node says the guardian of {old} is {}: the two must agree for it to be carried over. \
+                 Nothing is sent. Where the node is wrong, ask another; where the guardian is another now, name that one, or \
+                 `--guardian none` to rotate without one",
+                named(shown)
+            ),
+            None => {
+                if let Some(g) = shown {
+                    eprintln!("guardian:       {g} of {old} is not carried over (--guardian none): {new} starts with none");
+                }
+            }
+            Some(_) => {}
+        }
+        let mut wanted = paused.clone();
+        wanted.sort();
+        wanted.dedup();
+        if let Some(module) = wanted.iter().find(|m| !modules.contains(m)) {
+            bail!(
+                "--paused {module}: it is no module of the new mandate (its shape judge and its venues' decoders: {}), and a \
+                 pause is carried only for a module the new mandate pins too. Nothing is sent",
+                list(&modules)
+            );
+        }
+        if wanted != shown_paused {
+            bail!(
+                "--paused {}, and this node says that {old} has paused: {}. The two must agree: a pause is a restriction \
+                 somebody set, and a rotation neither drops one nor adds one. Nothing is sent. Where the node is wrong, ask \
+                 another; to rotate without a pause, lift it first (`permission pause --id {old} --module <module> --lift`)",
+                list(&wanted),
+                list(&shown_paused)
+            );
+        }
+        Ok((*guardian, wanted))
     }
 
     /// The policy a permission of this account is installed with.
@@ -3978,10 +4053,11 @@ impl Session {
         old: PermissionId,
         old_cfg: Option<&AgentConfig>,
         carry: bool,
+        brakes: &Brakes,
         sponsored: bool,
         unread: Unread,
     ) -> Result<Included> {
-        let call_data = self.rotate_calldata(old, old_cfg, carry, unread).await?;
+        let call_data = self.rotate_calldata(old, old_cfg, carry, brakes, unread).await?;
         self.send_raw_from(call_data, SignAs::Owner, sponsored, None, unread.from_block).await
     }
 
@@ -4638,7 +4714,7 @@ impl Session {
         Ok(())
     }
 
-    pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, carry: bool, unread: Unread) -> Result<Bytes> {
+    pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, carry: bool, brakes: &Brakes, unread: Unread) -> Result<Bytes> {
         self.check_mandate_targets().await?;
         self.judge_for_install()?;
         // a permission that is not installed has nothing to uninstall, and the account reverts the
@@ -4655,6 +4731,8 @@ impl Session {
         let Some(old_policy) = self.policy_if_installed(old).await? else {
             bail!("{}. Nothing is sent", self.installed_without_a_policy(old));
         };
+        // the owner's word on the guardian and the pauses, before anything else is read for it (#838)
+        let (guardian, paused) = self.brakes_of(old, old_policy, brakes).await?;
         // what the permission being replaced leaves behind and the new one does not take over
         let stale = self.stale_allowances(old, old_cfg, &self.allowance_targets()?, true, unread).await?;
         let new = self.cfg.permission_id()?;
@@ -4696,31 +4774,18 @@ impl Session {
             (self.account, U256::ZERO, kernel::grant_execute_calldata(new)),
         ];
         // The old permission's guardian, and its pauses of the modules the new
-        // mandate pins too, go on with the new one (#251): read before the old
-        // one is removed, set once the new one is installed. A pause carried
-        // over is the owner's: the account sets it
-        let guardian = self.guardian_of(old).await?;
-        let mut modules: Vec<Address> = self.cfg.policy.venues.iter().map(|v| v.decoder).collect();
-        modules.extend(self.dep.safe_shapes.filter(|_| self.cfg.allows_safe()));
-        let mut paused = Vec::new();
-        if let Some(old_policy) = self.policy_if_installed(old).await? {
-            let before = crate::abi::IAgentPolicyGuardian::new(old_policy, self.provider.clone());
-            let old32 = B256::right_padding_from(old.as_slice());
-            for module in modules {
-                if answer(before.paused(self.account, old32, module).call().await)? == Some(true) {
-                    paused.push(module);
-                }
-            }
-        }
+        // mandate pins too, go on with the new one (#251), as the owner named
+        // them and the node showed them (`brakes_of`): set once the new one is
+        // installed. A pause carried over is the owner's: the account sets it
         if guardian.is_some() || !paused.is_empty() {
             let policy = self.dep.agent_policy;
             let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
             let id32 = B256::right_padding_from(new.as_slice());
             if answer(guard.guardian(self.account, id32).call().await)?.is_none() {
                 bail!(
-                    "permission {old} has a guardian or a paused module, and the policy {policy} the new permission is \
-                     installed with has neither: remove the guardian and lift the pauses first \
-                     (`permission guardian --id {old} --guardian none`, `permission pause --id {old} --lift`) to rotate without them"
+                    "a guardian or a paused module is to be carried over from {old}, and the policy {policy} the new permission \
+                     is installed with has neither: rotate with `--guardian none`, and lift the pauses first \
+                     (`permission pause --id {old} --module <module> --lift`)"
                 );
             }
             if let Some(g) = guardian {
@@ -5704,6 +5769,42 @@ pub struct Unread {
     /// with the venues and the paymasters the configs at hand and the
     /// deployments file name. Without it the removal is refused there.
     pub leave: bool,
+}
+
+/// What a rotation keeps of the old permission's guardian and pauses (#251),
+/// on the owner's word (#838): `permission rotate` takes both as options and
+/// refuses without either. What the node shows is held against them
+/// (`Session::brakes_of`).
+#[derive(Clone, Debug, Default)]
+pub struct Brakes {
+    /// `--guardian`: the address carried over, or none (`--guardian none`).
+    /// `None` where the option was not given.
+    pub guardian: Option<Option<Address>>,
+    /// `--paused`: the modules whose pause is carried over; empty for
+    /// `--paused none`. `None` where the option was not given.
+    pub paused: Option<Vec<Address>>,
+}
+
+impl Brakes {
+    /// From the two options as typed: an address or `none`, and addresses
+    /// separated by commas or `none`.
+    pub fn parse(guardian: Option<&str>, paused: Option<&str>) -> Result<Self> {
+        let guardian = match guardian {
+            None => None,
+            Some("none") => Some(None),
+            Some(g) => Some(Some(g.parse().context("--guardian: an address or `none`")?)),
+        };
+        let paused = match paused {
+            None => None,
+            Some("none") => Some(Vec::new()),
+            Some(list) => Some(
+                list.split(',')
+                    .map(|m| m.trim().parse().with_context(|| format!("--paused: addresses separated by commas, or `none` ({m:?} is neither)")))
+                    .collect::<Result<Vec<Address>>>()?,
+            ),
+        };
+        Ok(Self { guardian, paused })
+    }
 }
 
 /// The mandate a permission was last installed with, and where: the

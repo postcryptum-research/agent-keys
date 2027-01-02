@@ -244,6 +244,14 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   to a start from zero, off a policy from before #287 too. Under another budget period
   the install names the old installation all the same, and the policy carries what its
   own record of the two periods allows.
+- `agent-signer permission rotate`: the guardian and the pauses of the new mandate are
+  the owner's word (#838, Low, from the same check). The rotation set for the new
+  mandate whatever guardian the node named for the old one, an address nobody chose
+  where the node answered wrongly, and dropped a guardian or a pause the node did not
+  show. It takes `--guardian <address>|none` and `--paused <module>[,<module>]|none`, is
+  refused without both with what the node shows, and carries a guardian or a pause only
+  where the owner's word and the node's agree; where they differ it is refused with
+  both. A rotation scripted before this needs the two options added.
 - `agent-signer permission rotate`, `permission revoke`: no allowance is left standing
   on one answer of the node (#841, Low, from the same check). A node that named no
   policy for the installed permission, no pin for a venue, or another spender than the
