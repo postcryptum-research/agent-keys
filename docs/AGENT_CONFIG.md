@@ -1294,20 +1294,34 @@ and so do the six before them (deployed on 2026-12-31 at
 testnet 2026-12-04, at `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`): a
 rotation off one of those to the current instance carries the spent
 amounts, and the phone shows it from its core 0.4.6 on. The instances of 2026-11-28 and
-earlier do not, so a rotation off one of them starts the new permission
-from zero, as before, and the line says why.
+earlier do not, and a rotation off one of them is refused until the owner
+adds `--no-carry`: the new permission then starts from zero, and the line
+says so.
+
+Whether the new permission counts on is not left to the node (#837). The
+install that names the old installation is what makes the policy carry its
+counts, and the policy cannot know that an install without that name should
+have had one. So where the node's answers do not show the old installation,
+or either policy answering for an ended one, the rotation is refused with
+nothing sent: sent without the name, it would refill every budget within
+its period and start a total over the mandate's life again. `--no-carry` is
+the owner's word for a start from zero, of budgets and totals alike, and
+the one way to it; it asks nothing. A failure to ask the node (a dropped
+connection, a rate limit) stops the rotation the same way, before anything
+is signed `[V anvil_cli:
+one_wrong_answer_about_the_old_mandate_changes_no_rotation,
+a_failure_to_ask_the_predecessor_stops_the_rotation]`.
+
 The policy carries a count only under the same budget period, and the
 native count only with the same native face; where the period changes,
-every budget starts from zero, and the line says so. A total over the
-mandate's life is carried with the counts, and under another period too,
-where it is all that is carried: a rotation that changes the period names
-the old installation only for a mandate with a total, and sends the plain
-form otherwise. A `totals:` line says which count each total starts from
-([a total](#a-total-over-the-mandates-life)). A failure to ask the node (a
-dropped connection, a rate limit) stops the rotation, before anything is
-signed, rather than start the new permission from zero. `--no-carry`
-starts the new permission's budgets and totals from zero on purpose, and
-asks nothing.
+every budget per period starts from zero, and a total over the mandate's
+life is carried all the same. The policy tells the two apart by its own
+record of both periods, so the install names the old installation under
+another period too, and the `spent amounts:` line says that the budgets
+start from zero and why `[V anvil_cli:
+a_rotation_carries_the_spent_amounts,
+a_total_is_carried_across_a_change_of_period]`. A `totals:` line says which
+count each total starts from ([a total](#a-total-over-the-mandates-life)).
 
 ## Which commands read what, and what they change
 
@@ -1344,7 +1358,7 @@ asks nothing.
 | `identity wallet --agent-id <n>` (`--registry <address>`, `--deadline <unix time>`) | `owner` (a key this machine holds, not a phone), `account`, `deployments` | nothing is sent: for an agent whose token another address holds, shows and signs the binding that names this account as the agent's wallet, asks the account whether it vouches, and prints the signature and the call for the token's owner to send | **signs a message**: the binding, built from what is shown |
 | `identity feedback --agent-id <n> --payment <nonce> --value <n>` (`--decimals`, `--tag1`, `--tag2`, `--endpoint`, `--registry`, `--reputation`, `--from-block <N>`, `--uri <uri>` with `--out <file>`) | everything | the agent's operation in ERC-8004's reputation registry ([`ERC8004.md`](ERC8004.md#feedback-about-an-agent-that-was-paid)): says what one of the account's x402 payments was worth to the agent it paid. The payment has to be settled at the token and to the address the identity registry holds as that agent's wallet; the feedback file names its transaction as the proof of payment, and the call carries the file, or its URI, and the file's hash. A file that is there is not written over. Tried as the account's call first and read back after; `--dry-run` prints the payment, the hash and the call | sign the operation: the mandate has to allow `giveFeedback` (`0x3c036a7e`) at the reputation registry |
 | `permission spent` (`--alert-at <percent>`) | everything | nothing: each budget's share spent in the current window (the native budget and each token's), and each total's share over the mandate's life, by the latest block's time, in whole per cent and `<1%` for a share above none and below one; with `--alert-at`, exits with 2 when a share, a total's among them, is at or over that percentage, for a scheduler that tells the owner. Every count is the policy's own; under a period the agent's operations of the current window, read from their transactions' calls of the EntryPoint (`handleOps` or `handleAggregatedOps`), say which tokens were charged in it, and where one cannot be read a token's count is written `spent up to` and the operation named, never taken for no charge; a count the permission started from at a rotation is shown in the window it is of ([choosing the window](#choosing-the-window-and-the-budget)). Under a period it finds the block where the current window began by the blocks' times: a node that has dropped its old blocks (EIP-4444, error 4444) is fine as long as it reaches back to that block, and one that does not is refused with the reason `[V spent_is_read_from_a_node_that_dropped_old_blocks]` | — |
-| `permission rotate` / `add` | `agent`, `permissionId`, `policy`, `account`, `deployments` | installs this file's permission, refused where a token's `payees` say `"anyone"` or nothing ([who a token may be paid to](#who-a-token-may-be-paid-to)) (rotate: and removes `--old-id`, starts the new permission from what the old one spent where both policies take that (#287; `--no-carry` starts from zero), says of each total which count it starts from (#470), names the old permission's guardian, if any, for the new one, and pauses there, as the owner's pause, each module the old mandate had paused and the new one pins; refused where the new permission's policy has no guardian, until the old guardian is removed and the pauses lifted; `--add-payee <token> <address>`, given once or several times, and `--add-payees <file>` rotate to the config with those addresses added to their tokens' payee lists and write it over the file once included, #514 and #668; the old permission's venues and paymasters, whose allowances it takes back, are read from the transaction that installed it, and where the RPC does not show that the rotation is refused: `--from-block <block>` finds the install in the policy's logs, `--leave-unread-allowances` goes on with the venues and the paymasters the configs at hand and the deployments file name, AK8-07 and #579, [the gas](#the-gas-a-ceiling-on-its-price)). A config that allows a Safe transaction or a batch pins the `safeShapes` judge only where the policy takes judges; where it does and the deployments file names none, only the commands that would install the mandate are refused | owner key |
+| `permission rotate` / `add` | `agent`, `permissionId`, `policy`, `account`, `deployments` | installs this file's permission, refused where a token's `payees` say `"anyone"` or nothing ([who a token may be paid to](#who-a-token-may-be-paid-to)) (rotate: and removes `--old-id`, starts the new permission from what the old one spent, and is refused where the node's answers do not show that or a policy does not take it, until the owner says `--no-carry` for a start from zero (#287, #837), says of each total which count it starts from (#470), names the old permission's guardian, if any, for the new one, and pauses there, as the owner's pause, each module the old mandate had paused and the new one pins; refused where the new permission's policy has no guardian, until the old guardian is removed and the pauses lifted; `--add-payee <token> <address>`, given once or several times, and `--add-payees <file>` rotate to the config with those addresses added to their tokens' payee lists and write it over the file once included, #514 and #668; the old permission's venues and paymasters, whose allowances it takes back, are read from the transaction that installed it, and where the RPC does not show that the rotation is refused: `--from-block <block>` finds the install in the policy's logs, `--leave-unread-allowances` goes on with the venues and the paymasters the configs at hand and the deployments file name, AK8-07 and #579, [the gas](#the-gas-a-ceiling-on-its-price)). A config that allows a Safe transaction or a batch pins the `safeShapes` judge only where the policy takes judges; where it does and the deployments file names none, only the commands that would install the mandate are refused | owner key |
 | `permission revoke --id` | `account` | removes a permission and takes back the allowances it came with, its venues' and its paymasters', each set to zero without asking the node whether it is there (#841) (`--dry-run` prints the account and the call, and sends nothing). Both are read from the transaction that installed it; where the RPC does not show that, the revoke is refused, and `--from-block <block>` or `--leave-unread-allowances` takes it on (AK8-07 and #579, [the gas](#the-gas-a-ceiling-on-its-price)) | owner key |
 | `permission guardian --guardian <address or none>` | `permissionId` (or `--id`), `account` | names the guardian of the permission's mandate, or removes it ([#251](https://github.com/postcryptum-research/agent-keys/issues/251)): the guardian may pause a shape judge or a venue of that mandate and lift the pause; it cannot widen the mandate, move funds or lift a pause the owner set. `permission rotate` carries the old permission's guardian over to the new one, in the same operation; `permission add` starts with none. The call is tried from the account first, so a policy from before the guardian (the instances before 2026-11-28) is refused before the owner signs. `permission show` names the guardian | owner key |
 | `permission pause --module <address>` (`--lift` to lift it) | `permissionId` (or `--id`), `account` | pauses one module of the mandate, a shape judge or a venue decoder: the policy refuses its calls and the rest of the mandate runs. The owner's lift clears the guardian's pause too; the guardian's lift clears only its own. A venue's pause also reaches its orders registered before it: the account vouches for none of them until the pause is lifted. An address that is none of the mandate's modules is refused before the owner signs. `permission show` lists what is paused, and who paused it: the owner, the guardian, or both ([#264](https://github.com/postcryptum-research/agent-keys/issues/264); a policy deployed before it says only that the module is paused). The guardian sends the same call from its own address: `cast send <agentPolicy> "pause(address,bytes32,address,bool)" <account> <permission id, right-padded to 32 bytes> <module> true` | owner key (the guardian from its own address) |

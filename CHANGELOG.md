@@ -233,6 +233,17 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   mandate's cap, and read the paid request and its answer. The URL is refused before
   anything is sent and such a redirect is not followed; `http` stays for an address of
   this machine, as a local seller is reached.
+- `agent-signer permission rotate`: whether the new mandate counts on from the old one
+  is no longer a node's answer (#837, Low, from the check that changes one answer of the
+  node at a time, #834). Where the old permission's policy or its installation read as
+  absent, or a policy as one that answers for no ended installation, the rotation went
+  out in the plain form and the new mandate started from zero: the whole budget again
+  within its period, and a total over the mandate's life from its start. The policy
+  cannot hold that, since only an install that names the old installation makes it
+  carry. Such a rotation is refused with nothing sent, and `--no-carry` is the one way
+  to a start from zero, off a policy from before #287 too. Under another budget period
+  the install names the old installation all the same, and the policy carries what its
+  own record of the two periods allows.
 - `agent-signer permission rotate`, `permission revoke`: no allowance is left standing
   on one answer of the node (#841, Low, from the same check). A node that named no
   policy for the installed permission, no pin for a venue, or another spender than the

@@ -3900,24 +3900,33 @@ impl Session {
     }
 
     /// The ended installation a rotation's new permission continues (#287):
-    /// the old permission's, where its policy answers for an ended
-    /// installation's counts and the policy the new one goes to takes the
-    /// form that names it. Under another budget period the policy carries no
-    /// count, since a count is of a window, and still carries a total, which
-    /// is of the mandate's life (#487): where the new mandate sets a total,
-    /// the predecessor comes with the reason its counts per period start from
-    /// zero; where it sets none, the plain form is sent, since the form that
-    /// names the predecessor would carry nothing. Otherwise the reason, which
-    /// the rotation prints; the new permission then starts from zero. A
-    /// failure to ask is an error that stops the rotation: read as "no such
-    /// view", it would start the new permission from zero.
-    async fn predecessor(&self, old: PermissionId, wanted: bool) -> Result<std::result::Result<(kernel::Carry, Option<String>), String>> {
+    /// the old permission's, under its policy `policy`. The install that
+    /// names it is what makes the policy carry its counts, and the policy
+    /// cannot know that a plain install should have named one. So which of
+    /// the two is sent is not left to the node (#837): a predecessor that
+    /// cannot be read, in its installation or in either policy's answer for
+    /// an ended one, refuses the rotation, and `--no-carry` (`None` here) is
+    /// the one way to a start from zero. A policy from before #287 is
+    /// rotated off that way. A failure to ask is an error, as it was.
+    ///
+    /// The budget period decides nothing here. Under another period the
+    /// policy carries no count, since a count is of a window, and still
+    /// carries a total, which is of the mandate's life (#487); it tells the
+    /// two apart by its own record of both periods. What the node answers
+    /// for the old period is the reason the rotation prints beside the
+    /// predecessor, and nothing else.
+    async fn predecessor(&self, old: PermissionId, policy: Address, wanted: bool) -> Result<Option<(kernel::Carry, Option<String>)>> {
         use crate::abi::IAgentPolicyCarry::IAgentPolicyCarryErrors as E;
         if !wanted {
-            return Ok(Err("--no-carry".into()));
+            return Ok(None);
         }
-        let Some(policy) = self.policy_if_installed(old).await? else {
-            return Ok(Err(format!("{old} has no policy installed")));
+        let new = self.cfg.permission_id()?;
+        let refused = |why: String| {
+            anyhow::anyhow!(
+                "what {old} spent cannot be carried over to {new}: {why}. Nothing is sent: the rotation would start the new \
+                 mandate's budgets and totals from zero, a refill within the period, and that is the owner's word alone (#837). \
+                 `--no-carry` is that word, and the way off a policy from before #287; where the node is wrong, ask another"
+            )
         };
         // A policy that answers for ended installations says of one still in
         // force that it has not ended; one from before #287 has no such view
@@ -3925,42 +3934,39 @@ impl Session {
         let before = crate::abi::IAgentPolicyCarry::new(policy, self.provider.clone());
         let old32 = B256::right_padding_from(old.as_slice());
         let Some(config) = answer(before.configs(self.account, old32).call().await)? else {
-            return Ok(Err(format!("the policy {policy} of {old} does not answer `configs`")));
+            return Err(refused(format!("the policy {policy} of {old} does not answer `configs`")));
         };
         // Only `NotEnded` says the policy answers; another revert, or no data,
         // is a policy from before #287; a failure to ask is an error (`answer`)
         let asked = before.spentBefore(self.account, old32, config.epoch).call().await;
         if !matches!(&asked, Err(e) if ended(e)) {
             answer(asked)?;
-            return Ok(Err(format!("the policy {policy} of {old} predates #287: it answers for no ended installation")));
+            return Err(refused(format!("the policy {policy} of {old} answers for no ended installation, as one from before #287 does")));
         }
         let after = crate::abi::IAgentPolicyCarry::new(self.dep.agent_policy, self.provider.clone());
         let asked = after.spentBefore(Address::ZERO, B256::ZERO, 0).call().await;
         if !matches!(&asked, Err(e) if ended(e)) {
             answer(asked)?;
-            return Ok(Err(format!(
-                "the AgentPolicy at {} (deployments.agentPolicy) predates #287: it takes no install that carries them",
+            return Err(refused(format!(
+                "the AgentPolicy at {} (deployments.agentPolicy) takes no install that carries them, as one from before #287 does",
                 self.dep.agent_policy
             )));
         }
         // A count is of a window: under another period the policy carries
-        // none, and a total alone (#487)
+        // none, and a total alone (#487). The policy's to say: this names the
+        // predecessor either way, and the node's answer is the line's reason
         let trading = crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone());
         let mut counts = None;
         if let Some(p) = answer(trading.period(self.account, old32).call().await)? {
             if p.seconds_ != self.trading.period {
-                let why = format!(
+                counts = Some(format!(
                     "the budgets renew otherwise than before ({} s, now {} s), and the policy carries a count only within its window",
                     p.seconds_, self.trading.period
-                );
-                if self.cfg.totals()?.is_none() {
-                    return Ok(Err(why));
-                }
-                counts = Some(why);
+                ));
             }
         }
         let code = self.provider.get_code_at(policy).await?;
-        Ok(Ok((kernel::Carry { policy, code_hash: alloy::primitives::keccak256(&code), id: old32, epoch: config.epoch }, counts)))
+        Ok(Some((kernel::Carry { policy, code_hash: alloy::primitives::keccak256(&code), id: old32, epoch: config.epoch }, counts)))
     }
 
     /// Root operation signed by the owner key: replace permission `old` with
@@ -4643,6 +4649,12 @@ impl Session {
                  install the new one with `permission add`"
             );
         }
+        // The old permission's policy, read once: what the permission spent, its guardian and its
+        // pauses are asked of it. A permission that is installed has one, so an answer that names
+        // none contradicts the answer above, and nothing is built on the weaker of the two (#841)
+        let Some(old_policy) = self.policy_if_installed(old).await? else {
+            bail!("{}. Nothing is sent", self.installed_without_a_policy(old));
+        };
         // what the permission being replaced leaves behind and the new one does not take over
         let stale = self.stale_allowances(old, old_cfg, &self.allowance_targets()?, true, unread).await?;
         let new = self.cfg.permission_id()?;
@@ -4651,10 +4663,17 @@ impl Session {
         // The new permission starts from what the old one spent (#287), where
         // the old one's policy answers for an ended installation: the old one
         // ends in this batch, uninstalled before the install reads it
-        let permission_data = match self.predecessor(old, carry).await? {
-            Ok((c, counts)) => {
+        let permission_data = match self.predecessor(old, old_policy, carry).await? {
+            Some((c, counts)) => {
                 match counts {
                     None => eprintln!("spent amounts:  carried over from {old} (its installation {} on {}) to {new}", c.epoch, c.policy),
+                    // no total to carry either: the install names the predecessor all the same (#837)
+                    Some(why) if self.cfg.totals()?.is_none() => eprintln!(
+                        "spent amounts:  {new} starts each budget per period from zero: {why}. The install names {old} (its \
+                         installation {} on {}) all the same: whether a count is carried is the policy's to say, by its own \
+                         record of the two periods",
+                        c.epoch, c.policy
+                    ),
                     // the totals alone (#487): each `totals:` line below says what it starts from
                     Some(why) => eprintln!(
                         "spent amounts:  {new} starts each budget per period from zero: {why}; its totals continue from {old} \
@@ -4665,9 +4684,9 @@ impl Session {
                 self.totals_notice(Ok((old, &c))).await?;
                 account_material(&self.cfg, &self.dep, &self.token_domains, &self.trading, &self.shapes, Some(&c), self.gas.as_ref())?.0
             }
-            Err(why) => {
-                eprintln!("spent amounts:  {new} starts from zero: {why}");
-                self.totals_notice(Err(why)).await?;
+            None => {
+                eprintln!("spent amounts:  {new} starts from zero: --no-carry");
+                self.totals_notice(Err("--no-carry".into())).await?;
                 self.permission_data.clone()
             }
         };

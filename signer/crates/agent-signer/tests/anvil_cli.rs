@@ -13944,8 +13944,9 @@ fn a_rotation_carries_the_spent_amounts() {
     assert!(said.contains("spent amounts:  0x66726531 starts from zero: --no-carry"), "{said}");
     assert_eq!(spent([0x66, 0x72, 0x65, 0x31]), (0, 0), "--no-carry: from zero");
 
-    // another budget period and no total: the policy would carry nothing, so the plain form goes, and one
-    // line says why (with a total, `a_total_is_carried_across_a_change_of_period`)
+    // another budget period and no total: the install names the predecessor all the same (#837), the
+    // policy carries nothing by its own record of the two periods, and one line says why (with a
+    // total, `a_total_is_carried_across_a_change_of_period`)
     let daily = mandate("daily.json", "0x64617931", Some(account.to_string()));
     let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&daily).unwrap()).unwrap();
     v["policy"]["period"] = json!(86400);
@@ -13953,11 +13954,118 @@ fn a_rotation_carries_the_spent_amounts() {
     chain.ok(&["op", "send", "--agent", &fresh, "--target", &usdc, "--data", &transfer]);
     let said = chain.ok(&["permission", "rotate", "--agent", &daily, "--old-id", "0x66726531"]);
     assert!(
-        said.contains("spent amounts:  0x64617931 starts from zero: the budgets renew otherwise than before (0 s, now 86400 s)"),
+        said.contains("spent amounts:  0x64617931 starts each budget per period from zero: the budgets renew otherwise than before (0 s, now 86400 s)")
+            && said.contains("The install names 0x66726531"),
         "{said}"
     );
     assert!(!said.contains("carried over"), "{said}");
     assert_eq!(spent([0x64, 0x61, 0x79, 0x31]), (0, 0), "another period: from zero");
+}
+
+/// #837, by the check that changes one answer of the node (#834). A rotation asks the node
+/// about the mandate it replaces: its policy, its installation, whether each policy answers for
+/// an ended one, its period. Here each read of each of those views is answered otherwise in
+/// turn, every other read as the chain answers, and the rotation then is either refused with
+/// nothing sent, or leaves what the honest one leaves: the new mandate counts from what the old
+/// one spent.
+#[test]
+fn one_wrong_answer_about_the_old_mandate_changes_no_rotation() {
+    use carry_287::*;
+    let chain = chain_or_skip!("rotate-one-wrong");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let mandate = |name: &str, permission: &'static str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission,
+                account,
+                allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": [PAYEE]}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account: Address = chain.deploy(&mandate("old.json", "0x6f6c6431", None)).parse().unwrap();
+    let old = mandate("old-pinned.json", "0x6f6c6431", Some(account.to_string()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account, amount: U256::from(10_000_000u64) }.abi_encode());
+    let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(2_500_000u64) }.abi_encode()).to_string();
+    chain.ok(&["op", "send", "--agent", &old, "--target", &usdc, "--data", &transfer]);
+    let policy = chain.addr("agentPolicy");
+    let (old_id, new_id) = (B256::right_padding_from(b"old1"), B256::right_padding_from(b"new1"));
+    let spent = |id: B256| {
+        let native = configsCall::abi_decode_returns(&chain.call(&policy, configsCall { account, id }.abi_encode())).unwrap().spent;
+        let token = tokenLimitCall::abi_decode_returns(&chain.call(&policy, tokenLimitCall { account, id, token: usdc.parse().unwrap() }.abi_encode()))
+            .unwrap()
+            .spent;
+        (native, token)
+    };
+    let installed = |id: B256| !configsCall::abi_decode_returns(&chain.call(&policy, configsCall { account, id }.abi_encode())).unwrap().validUntil.is_zero();
+    let before = spent(old_id);
+    assert!(before.0 > 0 && before.1 == 2_500_000, "{before:?}");
+    let new = mandate("new.json", "0x6e657731", Some(account.to_string()));
+    let rotate = ["permission", "rotate", "--agent", &new, "--old-id", "0x6f6c6431"];
+    let through = |node: &str, args: &[&str]| {
+        let out = chain.output_through(node, args);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+
+    let words = |n: usize| json!({ "result": format!("0x{}", "00".repeat(32 * n)) });
+    // the view, the answer given in place of the chain's, and what is said once where the rule holds
+    let changed = [
+        // no policy, of a permission that is installed
+        ("permissionConfig(bytes4)", words(5), "names no policy for it"),
+        // no installation to continue
+        ("configs(address,bytes32)", json!({ "result": "0x" }), "does not answer `configs`"),
+        // an answer where an installation in force has the policy say it has not ended
+        ("spentBefore(address,bytes32,uint32)", words(5), "answers for no ended installation"),
+        // another period than the chain holds: the line is the node's, the carry the chain's
+        ("period(address,bytes32)", json!({ "result": format!("0x{:064x}{:064x}", 1, 0) }), "starts each budget per period from zero"),
+    ];
+    // the read of each view at which its rule showed
+    let mut shown_at = std::collections::HashMap::new();
+    for (view, answer, rule) in changed {
+        let (mut k, mut shown) = (0, false);
+        loop {
+            let snapshot = chain.rpc("evm_snapshot", json!([]));
+            let block = chain.rpc("eth_blockNumber", json!([]));
+            let (node, seen) = node_changing(&chain, view, k, answer.clone());
+            let (ok, said) = through(&node, &rotate);
+            let reached = seen.load(Ordering::SeqCst) > k;
+            if reached && ok {
+                assert_eq!(spent(new_id), before, "{view}, read {k}: the new mandate counts from what the old one spent: {said}");
+            } else if reached {
+                assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "{view}, read {k}: refused, and nothing was sent: {said}");
+                assert!(installed(old_id) && !installed(new_id), "{view}, read {k}: {said}");
+            }
+            if reached && said.contains(rule) {
+                shown = true;
+                shown_at.entry(view).or_insert(k);
+            }
+            assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+            if !reached {
+                break;
+            }
+            k += 1;
+        }
+        assert!(k > 0 && shown, "{view}: the rotation reads it, and says {rule:?} where it is answered otherwise ({k} reads)");
+    }
+
+    // the way on where the predecessor cannot be read is the owner's word, and it alone
+    let unread = shown_at["configs(address,bytes32)"];
+    let (node, _) = node_changing(&chain, "configs(address,bytes32)", unread, json!({ "result": "0x" }));
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let (ok, said) = through(&node, &rotate);
+    assert!(!ok && said.contains("`--no-carry` is that word") && !said.contains("starts from zero:"), "{said}");
+    let (node, _) = node_changing(&chain, "configs(address,bytes32)", unread, json!({ "result": "0x" }));
+    let (ok, said) = through(&node, &[&rotate[..], &["--no-carry"]].concat());
+    assert!(ok && said.contains("spent amounts:  0x6e657731 starts from zero: --no-carry"), "{said}");
+    assert_eq!(spent(new_id), (0, 0));
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+    assert!(installed(old_id) && !installed(new_id));
 }
 
 /// A node in front of `chain_url` that fails every request whose body

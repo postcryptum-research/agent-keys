@@ -1205,10 +1205,12 @@ enum PermissionCmd {
         #[arg(long)]
         old_config: Option<PathBuf>,
         /// Start the new permission's budgets and totals from zero. By
-        /// default it starts from what the old one spent, where both
-        /// policies take that (#287): a rotation does not refill a budget
-        /// within its period. Under another period only the totals are
-        /// carried (#487).
+        /// default it starts from what the old one spent (#287): a rotation
+        /// does not refill a budget within its period, and one whose old
+        /// permission cannot be read for what it spent is refused, since
+        /// this is the only word for a start from zero (#837). It is the
+        /// way off a policy from before #287. Under another period only the
+        /// totals are carried (#487).
         #[arg(long)]
         no_carry: bool,
         /// Add one payee to a token's payee list (#514): the config with the
