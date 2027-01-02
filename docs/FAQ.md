@@ -432,7 +432,7 @@ refused until you give one. It opens no key, signs nothing
 and needs only the RPC, so it can run on a timer:
 
 ```sh
-# every hour; a mail only when something needs you (exit code 2) or the check could not be made (1)
+# every hour; a mail only when something needs you (exit code 2) or the check could not be made (1, or 3: the node gave no one block to check at)
 0 * * * * out=$(agent-signer health --agent agent.json --env-file .env --owner-key <fingerprint> --recovery-key <fingerprint> 2>&1) || echo "$out" | mail -s "agent account" you@example.org
 ```
 

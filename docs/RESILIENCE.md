@@ -750,7 +750,9 @@ acceptable next to a no-export primary key.
    [V `health_says_ok_of_no_mandate_it_did_not_read_whole`]. It opens no key and
    needs the RPC alone, so a timer can run it, on the agent's machine and on
    another one that a thief of the first cannot silence. Exit code 2 says that
-   something needs the owner, 1 that the check could not be made. The two
+   something needs the owner, 1 that the check could not be made, and 3 that
+   the node gave no one block to make it at (the next run of the timer asks
+   again). The two
    together answer both questions: whether the key still signs, and whether it
    is still the account's key.
    

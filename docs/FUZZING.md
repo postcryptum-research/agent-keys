@@ -2180,6 +2180,115 @@ is taken out only as the environment gives it, or only as the client prints it; 
 empty URL is taken out of every text; a test network's id is taken for a key, and
 any number for a network's id.
 
+### One block behind a decision (#834)
+
+The tool decides on what a node tells it, and every read of state behind one
+decision is of one block, named by its hash. That block is held against the
+chain before the key signs, before anything is handed over, before a report
+prints and when the run ends; a run that was given no one block decides
+nothing and ends `indeterminate`, with exit code 3
+([`AGENT_CONFIG.md`, "One block behind every decision"](AGENT_CONFIG.md#one-block-behind-every-decision)).
+The rule lives in one layer of the node's client, so that a read added later
+cannot forget the block. The local-chain suite holds it in three ways.
+
+**In every test.** The node a test's commands speak to is `node_watching` in
+front of the chain. It answers as the chain does and notes each read of state
+(`eth_call`, `eth_getCode`, `eth_getStorageAt`, `eth_getBalance`,
+`eth_getTransactionCount`) that names neither a block's hash with
+`requireCanonical` nor a number of its own. A test whose commands made such a
+read fails when it ends, whatever it was about: a read that goes around the
+layer fails the suite the day it is written. Two reads are let through by
+name, since they are of the chain as it moves: the gas wallet's counts of its
+own transactions, and the look at a token after an x402 payment was handed
+over. `the_watching_node_names_a_read_of_no_block` holds the watcher itself.
+
+**The rule's own tests.**
+`every_read_behind_a_decision_is_of_one_block_named_by_its_hash` records what
+three reports and an operation ask of the node: one hash in all their reads,
+the node asked for its latest block once and for its head never, and the
+block of that hash asked for by its number after the last read, twice before
+an operation is sent. `a_block_that_left_the_chain_is_decided_on_by_nobody`
+answers that question with another hash, as a node does after the chain
+reorganised (`node_reorganised`): at every look, where the tool's second run
+ends the same and the code is 3 with nothing signed; at the first look only,
+where the run the tool makes again goes through, once; between the signature
+and the send, where nothing goes out and the tool does not sign again by
+itself; under a report, which prints nothing of such a block; and under a
+command that had printed, which says that its output is not to be relied on.
+`a_node_that_takes_no_block_hash_is_decided_on_by_nobody` refuses every read
+that names a hash, as a node without EIP-1898 does, and
+`a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain` holds the
+same for a tool call of the MCP server.
+
+**A node that is behind, and a node that refuses.** `node_a_block_behind`
+gives, once an operation was included, the block before it as the latest:
+the tests that put it under `job open`, `identity register`, `identity uri`
+and `feedback give`
+(`jobs_paid_through_an_escrow_under_a_mandate`,
+`the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_mandate`,
+`the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof`)
+end as with an honest node, since no block from before an inclusion is read
+at. A channel's deposit is registered in one run and sent
+in another, and the state file names the registration's transaction:
+`a_node_that_is_behind_charges_no_deposit_twice` and
+`a_node_that_stays_behind_ends_a_payment_uncharged` give the block before it
+as the latest, for a while and for good, and
+`a_deposit_without_its_transaction_is_not_charged_again` has the chain refuse
+at the send a nonce that was free at the block read at.
+`requests_paid_through_a_payment_channel` reads whether a deposit was taken
+after the voucher was handed over, at a block taken anew. A read that the
+node refuses is no answer to go on without:
+`health_says_ok_of_no_mandate_it_did_not_read_whole` (a view of the policy)
+and `gateway_transfers_under_a_mandate` (a token's symbol, which the listing
+takes as empty where a token gives none) end with code 3.
+
+| Rule broken | Caught by |
+|---|---|
+| a read that names the latest block goes to the node as it is | `every_read_behind_a_decision_is_of_one_block_named_by_its_hash`, and `agent_lifecycle` through the watching node |
+| the hash is named without `requireCanonical` | `every_read_behind_a_decision_is_of_one_block_named_by_its_hash` |
+| the block is not held against the chain before a signature | `a_block_that_left_the_chain_is_decided_on_by_nobody`, `every_read_behind_a_decision_is_of_one_block_named_by_its_hash` |
+| nor before the send | the same two |
+| a run that ended indeterminate is not made again | `a_block_that_left_the_chain_is_decided_on_by_nobody`, `a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain` |
+| it is made again as often as it ends so | `a_block_that_left_the_chain_is_decided_on_by_nobody` |
+| an indeterminate ending exits with 1 | `a_block_that_left_the_chain_is_decided_on_by_nobody`, `a_node_that_takes_no_block_hash_is_decided_on_by_nobody`, `health_says_ok_of_no_mandate_it_did_not_read_whole` |
+| a report prints its verdict before the block is held against the chain | `a_block_that_left_the_chain_is_decided_on_by_nobody` |
+| a tool call's text is given out without the check at its end | `a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain` |
+| an inclusion raises no floor: the next call reads at the block before it | `a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain` |
+| a receipt that came at the second asking notes no inclusion | `a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain` |
+| the first read takes a block from before one the run knows | `a_node_that_stays_behind_ends_a_payment_uncharged` |
+| a channel goes on at a block before a registration its file names | `a_node_that_is_behind_charges_no_deposit_twice`, `a_node_that_stays_behind_ends_a_payment_uncharged` |
+| what is read after a hand-over is of the block before it | `requests_paid_through_a_payment_channel` |
+| a nonce the chain refuses at the send is an error like any other | `a_deposit_without_its_transaction_is_not_charged_again` |
+| a read the node refused is passed on as before, with no second asking and no mark | `a_node_that_takes_no_block_hash_is_decided_on_by_nobody`, `health_says_ok_of_no_mandate_it_did_not_read_whole`, `gateway_transfers_under_a_mandate` |
+| a refused read that the command took for no answer leaves the decision standing | `gateway_transfers_under_a_mandate` |
+| the chain's head is the node's, not the decision's block | `every_read_behind_a_decision_is_of_one_block_named_by_its_hash` |
+| the chain's clock is the node's latest block, not the decision's | `every_read_behind_a_decision_is_of_one_block_named_by_its_hash` |
+| nothing is held against the chain when a run ends | `a_block_that_left_the_chain_is_decided_on_by_nobody`, `a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain`, `gateway_transfers_under_a_mandate` |
+
+Each rule was broken once, alone, on 2027-01-02 (UTC), and a test failed each
+time. Two went unnoticed at first: a block from before an inclusion read at
+by a later call, and the clock taken from the node's latest block. The first
+is now the last part of
+`a_tool_call_gives_out_nothing_read_at_a_block_that_left_the_chain`, a server
+behind `node_a_block_behind`, and the second a report that judges by the
+clock (`permission spent`) among the three of
+`every_read_behind_a_decision_is_of_one_block_named_by_its_hash`. The server
+test, once written, failed on the code as it was: a receipt that the node
+withheld at first and gave at the second asking noted no inclusion, so the
+call after an operation read the mandate as of the block before it. That is
+corrected, and its break is the eleventh row.
+
+**What it does not cover.** A node that answers wrongly for the hash it is
+asked: the rule makes the answers of one block, not true, and one wrong
+answer at a time is the matter of the check that changes one answer
+(#837, #838, #841 came from it). What is not of the decision's block by its
+nature: the walks of the history by `eth_getLogs`, a gas estimate, a fee, a
+bundler's and a paymaster's answers, and the waits that watch the chain move.
+The time between the last check and the inclusion: the chain decides at the
+inclusion what it decides, and the policy holds the operation to the period
+it names. A reorganisation on a real network was not provoked; the stand-ins
+answer as a node does after one.
+
 ### x402 with odd sellers and unreliable nodes (#781)
 
 Two local-chain tests hold what `x402 fetch`, `quote`, `reclaim` and `payments`
