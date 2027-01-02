@@ -315,6 +315,12 @@ interrupt it, so an endpoint that accepts and never answers would otherwise stop
 timeout the tool returns the error, and the server answers the next request.
 `a_silent_rpc_or_bundler_ends_in_an_error_not_a_hang` holds it.
 
+Where operations are sent from a gas wallet and not through a bundler, the wait for the transaction to be
+in a block ends after `TX_WAIT_SECS` (the env file; 300 by default; issue #840): a node that takes a
+transaction and does not mine it answers every request, and the tool then returns the transaction's hash,
+the wallet and the nonce as its error. `a_transaction_the_node_does_not_mine_ends_the_command_and_nothing_is_sent_behind_it`
+holds it.
+
 A tool that sends an operation and does not see it included, a bundler that timed out or dropped the
 connection among the reasons, returns the command's error: the operation went out and may still be
 included, with its hash and its EntryPoint nonce. No tool takes a nonce, so calling the same tool again

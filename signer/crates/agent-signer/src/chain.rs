@@ -144,11 +144,32 @@ pub struct Env {
     /// endpoint that accepts and never answers ends a command, or a call of
     /// the MCP server, which nobody can interrupt, instead of hanging it.
     pub rpc_timeout: Duration,
+    /// `TX_WAIT_SECS`: the most a command waits for a transaction it sent
+    /// from the gas wallet to be in a block (issue #840). `RPC_TIMEOUT_SECS`
+    /// bounds one request and not this wait: a node that takes a transaction
+    /// and does not mine it answers every request. Past it the command ends
+    /// with what is still out ([`NotMined`]).
+    pub tx_wait: Duration,
 }
 
 /// The default of `RPC_TIMEOUT_SECS`: generous, so that one chunk of a slow
 /// public RPC's `eth_getLogs` (`x402 reclaim`) still fits.
 const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The default of `TX_WAIT_SECS`: many blocks of the slowest chain the tool
+/// is used on, so that a fee the market passes for a minute still lands.
+const DEFAULT_TX_WAIT: Duration = Duration::from_secs(300);
+
+/// A setting that is a whole number of seconds, at least 1, or its default.
+fn seconds_of(name: &str, default: Duration) -> Result<Duration> {
+    match std::env::var(name) {
+        Ok(s) => match s.trim().parse::<u64>() {
+            Ok(secs) if secs >= 1 => Ok(Duration::from_secs(secs)),
+            _ => bail!("{name} {s:?}: a whole number of seconds, at least 1"),
+        },
+        Err(_) => Ok(default),
+    }
+}
 
 impl Env {
     /// The RPC alone, for a command that only reads the chain: no gas wallet's
@@ -169,14 +190,9 @@ impl Env {
         if let Some(path) = env_file {
             dotenvy::from_path(path).with_context(|| format!("loading {}", path.display()))?;
         }
-        let rpc_timeout = match std::env::var("RPC_TIMEOUT_SECS") {
-            Ok(s) => match s.trim().parse::<u64>() {
-                Ok(secs) if secs >= 1 => Duration::from_secs(secs),
-                _ => bail!("RPC_TIMEOUT_SECS {s:?}: a whole number of seconds, at least 1"),
-            },
-            Err(_) => DEFAULT_RPC_TIMEOUT,
-        };
-        Ok(Self { rpc_url, gas_key: None, bundler_url: None, token_paymaster: None, rpc_timeout })
+        let rpc_timeout = seconds_of("RPC_TIMEOUT_SECS", DEFAULT_RPC_TIMEOUT)?;
+        let tx_wait = seconds_of("TX_WAIT_SECS", DEFAULT_TX_WAIT)?;
+        Ok(Self { rpc_url, gas_key: None, bundler_url: None, token_paymaster: None, rpc_timeout, tx_wait })
     }
 
     /// A provider for reads alone, with no wallet and no session: each
@@ -856,6 +872,8 @@ pub struct Session {
     /// A paymaster that takes a token from the account for the gas of the
     /// agent's operations (`GAS_TOKEN_PAYMASTER`).
     pub token_paymaster: Option<Address>,
+    /// The most a sent transaction is waited for (`TX_WAIT_SECS`, #840).
+    pub(crate) tx_wait: Duration,
     pub cfg: AgentConfig,
     pub dep: Deployments,
     /// Kernel `initialize` data, known only when the config carries the
@@ -1573,6 +1591,7 @@ impl Session {
             gas_wallet,
             bundler,
             token_paymaster,
+            tx_wait: env.tx_wait,
             cfg,
             dep,
             init_data,
@@ -1776,7 +1795,8 @@ impl Session {
     pub async fn paymaster_deposit(&self, amount: U256) -> Result<B256> {
         self.require_gas_wallet("paymaster deposit")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        done("paymaster deposit", &self.mined(paymaster.deposit().value(amount).send().await?).await?)
+        let nonce = self.gas_nonce().await?;
+        done("paymaster deposit", &self.mined(paymaster.deposit().value(amount).nonce(nonce).send().await?, nonce).await?)
     }
 
     /// List (or delist) this account for sponsorship. Only the paymaster's
@@ -1784,7 +1804,11 @@ impl Session {
     pub async fn sponsor(&self, budget: u128, max_per_op: u128) -> Result<B256> {
         self.require_gas_wallet("paymaster sponsor")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        done("paymaster sponsor", &self.mined(paymaster.setSponsored(self.account, budget, max_per_op).send().await?).await?)
+        let nonce = self.gas_nonce().await?;
+        done(
+            "paymaster sponsor",
+            &self.mined(paymaster.setSponsored(self.account, budget, max_per_op).nonce(nonce).send().await?, nonce).await?,
+        )
     }
 
     /// Stake the paymaster in the EntryPoint so public bundlers relay its
@@ -1792,7 +1816,11 @@ impl Session {
     pub async fn paymaster_stake(&self, amount: U256, unstake_delay_sec: u32) -> Result<B256> {
         self.require_gas_wallet("paymaster stake")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        done("paymaster stake", &self.mined(paymaster.addStake(unstake_delay_sec).value(amount).send().await?).await?)
+        let nonce = self.gas_nonce().await?;
+        done(
+            "paymaster stake",
+            &self.mined(paymaster.addStake(unstake_delay_sec).value(amount).nonce(nonce).send().await?, nonce).await?,
+        )
     }
 
     pub async fn counter(&self) -> Result<U256> {
@@ -1889,7 +1917,8 @@ impl Session {
         if simulated != self.account {
             bail!("the account-creation simulation returned {simulated}, expected {}", self.account);
         }
-        let created = done("account create", &self.mined(create.send().await?).await?)?;
+        let nonce = self.gas_nonce().await?;
+        let created = done("account create", &self.mined(create.nonce(nonce).send().await?, nonce).await?)?;
         for owed in self.creation_allowances().await? {
             eprintln!("allowances:     {owed}");
         }
@@ -1921,7 +1950,8 @@ impl Session {
             }
         }
         let tx = TransactionRequest::default().with_to(self.account).with_value(amount);
-        done("account fund", &self.mined(self.provider.send_transaction(tx).await?).await?)
+        let nonce = self.gas_nonce().await?;
+        done("account fund", &self.mined(self.provider.send_transaction(tx.nonce(nonce)).await?, nonce).await?)
     }
 
     /// Build, sign in hardware, and submit one `execute(single)` operation.
@@ -4683,6 +4713,10 @@ impl Session {
             Some(_) => None,
             None => Some(self.require_gas_wallet("submitting without a bundler (no BUNDLER_URL)")?),
         };
+        // #840: the gas wallet is settled before anything is signed, and its nonce is read again at the send
+        if beneficiary.is_some() {
+            self.gas_nonce().await?;
+        }
         let ep = IEntryPoint::new(self.dep.entry_point, self.provider.clone());
         let deployed = self.is_deployed().await?;
         // #316: a withdrawn module is not used by the agent, and no account is created with one
@@ -5144,7 +5178,8 @@ impl Session {
         eprintln!("delivery:       self-bundled via handleOps");
 
         let beneficiary = beneficiary.expect("checked before signing");
-        let pending = match ep.handleOps(vec![op], beneficiary).send().await {
+        let gas_nonce = self.gas_nonce().await?;
+        let pending = match ep.handleOps(vec![op], beneficiary).nonce(gas_nonce).send().await {
             Ok(p) => p,
             Err(e) => {
                 if let Some(decoded) = e.as_decoded_interface_error::<IEntryPoint::IEntryPointErrors>() {
@@ -5163,7 +5198,7 @@ impl Session {
                 return Err(if answered { failed } else { failed.context(MayBeIncluded { user_op_hash, nonce }) });
             }
         };
-        let receipt = self.mined(pending).await.context(MayBeIncluded { user_op_hash, nonce })?;
+        let receipt = self.mined(pending, gas_nonce).await.context(MayBeIncluded { user_op_hash, nonce })?;
         if !receipt.status() {
             bail!("handleOps transaction {} reverted", receipt.transaction_hash);
         }
@@ -5285,17 +5320,65 @@ impl Session {
             .with_context(|| format!("tx {tx} is said to be in a block, and the chain's node has no receipt of it"))
     }
 
-    /// The receipt of a transaction this wallet sent, once it is in a block.
-    /// Where one node has it and the next has not seen that block, alloy ends
-    /// with an empty answer; the receipt is then asked for again (#783).
+    /// The gas wallet's next nonce, for a transaction about to be sent from
+    /// it (#840). The node is asked twice, for its count in blocks and for its
+    /// count with what it holds unmined, and the nonce is given only where the
+    /// two agree: then no transaction of the wallet is ahead of the new one,
+    /// and one wrong answer cannot put the new one behind a nonce nobody
+    /// sent, where a node holds it for as long as it likes. Where they
+    /// differ it is said once and asked again, since a transaction of
+    /// another command lands in a block or two; past `TX_WAIT_SECS` it is a
+    /// refusal, before anything is sent.
+    pub(crate) async fn gas_nonce(&self) -> Result<u64> {
+        let wallet = self.require_gas_wallet("sending a transaction")?;
+        let started = std::time::Instant::now();
+        let mut said = false;
+        loop {
+            let in_blocks = self.provider.get_transaction_count(wallet).latest().await.context("the gas wallet's count in blocks")?;
+            let with_unmined =
+                self.provider.get_transaction_count(wallet).pending().await.context("the gas wallet's count with what is unmined")?;
+            if in_blocks == with_unmined {
+                return Ok(in_blocks);
+            }
+            if started.elapsed() > self.tx_wait {
+                bail!(
+                    "the gas wallet {wallet} is not settled: the node counts {in_blocks} of its transactions in blocks and \
+                     {with_unmined} with those it holds unmined, and the two still differ after {} s (TX_WAIT_SECS). A new \
+                     transaction would wait behind what is unmined, so nothing was sent. Wait for it, or replace it: a \
+                     transaction of this wallet with nonce {in_blocks} at a higher fee",
+                    self.tx_wait.as_secs()
+                );
+            }
+            if !said {
+                eprintln!(
+                    "gas wallet:     {wallet}: the node counts {in_blocks} of its transactions in blocks and {with_unmined} with \
+                     those it holds unmined; waiting for the two to agree, {} s at most (TX_WAIT_SECS)",
+                    self.tx_wait.as_secs()
+                );
+                said = true;
+            }
+            tokio::time::sleep(ASK_EVERY).await;
+        }
+    }
+
+    /// The receipt of a transaction this wallet sent with `nonce`, once it is
+    /// in a block. Where one node has it and the next has not seen that
+    /// block, alloy ends with an empty answer; the receipt is then asked for
+    /// again (#783). The wait ends after `TX_WAIT_SECS` with what is still
+    /// out ([`NotMined`], #840): a node that took a transaction and does not
+    /// mine it answers every request, so no request's limit ends it.
     pub(crate) async fn mined(
         &self,
         pending: alloy::providers::PendingTransactionBuilder<alloy::network::Ethereum>,
+        nonce: u64,
     ) -> Result<alloy::rpc::types::TransactionReceipt> {
-        use alloy::providers::PendingTransactionError::TransportError;
+        use alloy::providers::PendingTransactionError::{TransportError, TxWatcher};
         let tx = *pending.tx_hash();
-        match pending.get_receipt().await {
+        match pending.with_timeout(Some(self.tx_wait)).get_receipt().await {
             Err(TransportError(alloy::transports::RpcError::NullResp)) => self.receipt_of(tx).await,
+            Err(TxWatcher(alloy::providers::WatchTxError::Timeout)) => {
+                Err(NotMined { tx, wallet: self.gas_wallet.unwrap_or_default(), nonce, waited: self.tx_wait }.into())
+            }
             receipt => Ok(receipt?),
         }
     }
@@ -5354,6 +5437,36 @@ pub struct Included {
     pub block: u64,
     pub gas_used: u64,
 }
+
+/// A transaction of the gas wallet that the node took and that no block had
+/// when `TX_WAIT_SECS` had passed (#840): it is still out, and the error
+/// says all that is needed to find it or to end it.
+#[derive(Debug, Clone, Copy)]
+pub struct NotMined {
+    pub tx: B256,
+    pub wallet: Address,
+    pub nonce: u64,
+    pub waited: Duration,
+}
+
+impl std::fmt::Display for NotMined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "transaction {} was sent and is in no block after {} s (TX_WAIT_SECS): the node holds it and may still mine \
+             it. It is of the gas wallet {} and carries nonce {}. Read the chain for that hash before anything new is \
+             tried. To end it instead, send a transaction of that wallet with nonce {} at a higher fee (a transfer of \
+             nothing to itself will do). Until it is mined or replaced, a command that sends from this wallet waits for it",
+            self.tx,
+            self.waited.as_secs(),
+            self.wallet,
+            self.nonce,
+            self.nonce
+        )
+    }
+}
+
+impl std::error::Error for NotMined {}
 
 /// An operation that went out, taken by a bundler, given to one that did not
 /// answer, or sent in `handleOps`, whose inclusion was not seen: it may still

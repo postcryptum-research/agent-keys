@@ -9610,6 +9610,124 @@ fn a_silent_rpc_or_bundler_ends_in_an_error_not_a_hang() {
     assert!(started.elapsed() < std::time::Duration::from_secs(60), "took {:?}", started.elapsed());
 }
 
+/// The gas wallet of every local chain's commands: the key in `gas.key`.
+const GAS_WALLET: &str = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+
+/// The CLI through the RPC `rpc` with `TX_WAIT_SECS` set, ended by the test if it has not ended
+/// within a minute: a command that waits without end must fail its test (#840).
+fn output_waiting(chain: &Chain, rpc: &str, tx_wait: &str, args: &[&str]) -> Output {
+    let env = chain.dir.join("tx-wait.env");
+    std::fs::write(&env, format!("RPC_URL={rpc}\nGAS_WALLET_KEYFILE={}\nTX_WAIT_SECS={tx_wait}\n", chain.dir.join("gas.key").display())).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
+    cmd.args(args).args(["--env-file", env.to_str().unwrap()]);
+    for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS", "TX_WAIT_SECS"] {
+        cmd.env_remove(var);
+    }
+    output_within(cmd, Duration::from_secs(60))
+}
+
+/// The transactions of the gas wallet that the node holds, in no block: their hashes.
+fn held_of_gas_wallet(chain: &Chain) -> Vec<String> {
+    let pool = chain.rpc("txpool_content", json!([]));
+    let mut hashes = Vec::new();
+    for part in ["pending", "queued"] {
+        for (from, by_nonce) in pool[part].as_object().into_iter().flatten() {
+            if from.eq_ignore_ascii_case(GAS_WALLET) {
+                hashes.extend(by_nonce.as_object().into_iter().flatten().map(|(_, tx)| tx["hash"].as_str().unwrap().to_string()));
+            }
+        }
+    }
+    hashes
+}
+
+/// Issue #840: a transaction the node took and does not mine. No request's limit ends that wait,
+/// since the node answers every request. The command ends after `TX_WAIT_SECS` and says what is
+/// still out: the transaction's hash, the gas wallet, the nonce it carries and the operation. The
+/// next command finds the wallet unsettled before it signs and sends nothing behind it; once the
+/// first is in a block, all is as after one run.
+#[test]
+fn a_transaction_the_node_does_not_mine_ends_the_command_and_nothing_is_sent_behind_it() {
+    let chain = chain_or_skip!("tx-wait");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain)));
+    chain.deploy(&cfg);
+    let before = chain.counter();
+    let said_of = |out: &Output| format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+
+    // a node that takes transactions and puts none in a block
+    chain.rpc("evm_setAutomine", json!([false]));
+    let started = Instant::now();
+    let out = output_waiting(&chain, &chain.url, "3", &["demo", "--agent", &cfg]);
+    let said = said_of(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(started.elapsed() < Duration::from_secs(30), "took {:?}", started.elapsed());
+    let held = held_of_gas_wallet(&chain);
+    assert_eq!(held.len(), 1, "one transaction is out: {held:?}\n{said}");
+    assert!(said.contains(&format!("transaction {} was sent and is in no block after 3 s (TX_WAIT_SECS)", held[0])), "{said}");
+    assert!(said.contains(&format!("the gas wallet {GAS_WALLET} and carries nonce ")), "{said}");
+    assert!(said.contains("went out and was not seen included") && said.contains("userOpHash:"), "{said}");
+
+    // the next command: the wallet is not settled, so nothing is signed and nothing more is sent
+    let out = output_waiting(&chain, &chain.url, "3", &["demo", "--agent", &cfg]);
+    let said = said_of(&out);
+    assert!(!out.status.success() && said.contains("is not settled") && said.contains("nothing was sent"), "{said}");
+    assert!(!said.contains("userOpHash:"), "nothing was signed: {said}");
+    assert_eq!(held_of_gas_wallet(&chain), held, "nothing was sent behind it");
+
+    // a block: the first lands, once, and the wallet sends again
+    chain.rpc("evm_mine", json!([]));
+    chain.rpc("evm_setAutomine", json!([true]));
+    assert_eq!(chain.counter(), before + U256::from(1));
+    assert!(held_of_gas_wallet(&chain).is_empty());
+    let out = output_waiting(&chain, &chain.url, "3", &["demo", "--agent", &cfg]);
+    assert!(out.status.success(), "{}", said_of(&out));
+    assert_eq!(chain.counter(), before + U256::from(2));
+
+    // a value that is not a number of seconds is refused, with the setting's name
+    let out = output_waiting(&chain, &chain.url, "0", &["demo", "--agent", &cfg]);
+    assert!(!out.status.success() && said_of(&out).contains("TX_WAIT_SECS"), "{}", said_of(&out));
+}
+
+/// Issue #840, the way in that needs a node that is wrong once: the gas wallet's count answered
+/// one too high. A transaction given that nonce stands behind one nobody sent, and a node holds
+/// it for as long as it likes. The count is asked twice, in blocks and with what is unmined, and
+/// a nonce is taken only where the two agree: with either answer wrong, at the check before the
+/// signature or at the send, the command asks again, sends with the true nonce, and leaves
+/// nothing in the node's pool.
+#[test]
+fn one_wrong_count_of_the_gas_wallet_puts_no_transaction_behind_a_gap() {
+    let chain = chain_or_skip!("tx-count");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain)));
+    chain.deploy(&cfg);
+
+    // the command asks four times: twice before it signs, twice at the send
+    for wrong in 0..4usize {
+        let before = chain.counter();
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (seen, upstream) = (asked.clone(), chain.url.clone());
+        let node = node_with(&chain, move |request| {
+            let ours = request["method"] == "eth_getTransactionCount"
+                && request["params"][0].as_str().is_some_and(|a| a.eq_ignore_ascii_case(GAS_WALLET));
+            if !ours || seen.fetch_add(1, Ordering::SeqCst) != wrong {
+                return None;
+            }
+            let truth: Value = serde_json::from_str(&http_post(&upstream, &request.to_string())).unwrap();
+            let count = u64::from_str_radix(truth["result"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+            Some(json!({ "result": format!("{:#x}", count + 1) }))
+        });
+        let out = output_waiting(&chain, &node, "20", &["demo", "--agent", &cfg]);
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "answer {wrong} wrong: {said}");
+        assert!(asked.load(Ordering::SeqCst) > wrong, "answer {wrong} was asked for: {said}");
+        assert!(said.contains("waiting for the two to agree"), "answer {wrong} wrong, and it is said: {said}");
+        assert_eq!(chain.counter(), before + U256::from(1), "answer {wrong} wrong: the operation ran once");
+        assert!(held_of_gas_wallet(&chain).is_empty(), "answer {wrong} wrong: nothing is left in the pool");
+    }
+}
+
 /// The way back on an account that never had the P-256 recovery. `--back` before the move is
 /// refused, with nothing sent: without the refusal the owner's P-256 key alone would sign the
 /// batch on an account that never moved. After the move and back, the P-256 recovery has its
