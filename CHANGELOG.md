@@ -224,6 +224,15 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   nobody sent, where a node holds it until the wallet's next transaction lets it
   through; and a command no longer queues behind an unmined transaction of its wallet:
   it waits for it, and past the limit it is refused before it signs.
+- `agent-signer`: a URL over `http` to another machine is not paid (#836, Low, from
+  reading the x402 client against a published formal analysis of agent payment
+  protocols). `x402 fetch`, `x402 quote`, `channel pay` and the MCP tool `pay_x402` took
+  such a URL as they took an `https` one, and followed a redirect from `https` to it. On
+  that connection nothing says that the `402` came from the seller: a party on the path
+  could name its own payee where the mandate pays anyone, or raise the price to the
+  mandate's cap, and read the paid request and its answer. The URL is refused before
+  anything is sent and such a redirect is not followed; `http` stays for an address of
+  this machine, as a local seller is reached.
 - `P256RecoveryValidator`: until it is the account's root it accepts one call, the
   takeover to itself, byte for byte: `changeRootValidator(this validator, address(1),
   "", "")`, the form the CLI sends (#816, High, the contract's part). Kernel asks a

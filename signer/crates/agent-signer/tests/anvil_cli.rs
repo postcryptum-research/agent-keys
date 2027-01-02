@@ -6107,6 +6107,18 @@ fn x402_an_odd_answer_charges_nothing_and_a_failed_payment_keeps_what_was_known(
     }
     assert!(heard.lock().unwrap().is_empty() && spent(0));
 
+    // ---- #836: on an unencrypted connection to another machine nothing says the price came from the
+    // seller. Such a URL is refused before anything is sent (the name is of no machine), and a redirect
+    // that leads to one is not followed. On this machine http stays: every seller above is reached so
+    let leads = http_stub(|_| Some("HTTP/1.1 307 Temporary Redirect\r\nLocation: http://seller.example/paid\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()));
+    for asked in ["fetch", "quote"] {
+        let said = chain.fails(&["x402", asked, "--agent", &cfg, "http://seller.example/paid"]);
+        assert!(said.contains("the URL is not https") && said.contains("nothing was fetched"), "{said}");
+        let said = chain.fails(&["x402", asked, "--agent", &cfg, &leads]);
+        assert!(said.contains("a redirect led to http://seller.example/paid, which is not https") && said.contains("It was not followed"), "{said}");
+    }
+    assert!(spent(0));
+
     // ---- a POST that a 301, 302 or 303 would turn into a GET is not sent on: the price would be the GET's.
     // A 307 keeps the request, and a GET goes on as before. A fragment is no redirect
     let moves = |code: u16, to: &str| {
@@ -15083,7 +15095,7 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     let pathed = mcp.fails("account_status", json!({"agent": "/etc/passwd"}));
     assert!(pathed.contains("`account_status` takes no argument `agent`") && pathed.contains("no tool takes a path"), "{pathed}");
     let filed = mcp.fails("pay_x402", json!({"url": "file:///etc/passwd", "max_amount": "1"}));
-    assert!(filed.contains("must be an http or https URL; nothing was fetched"), "{filed}");
+    assert!(filed.contains("must be an https URL; nothing was fetched"), "{filed}");
     assert_eq!((chain.counter(), mcp.signed()), before, "nothing was signed");
 
     // ---- x402: paid within the limits, and the result says what the server sent
@@ -15234,9 +15246,14 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     // and a global address is let through: an allowlist that refused everything would pass the rows
     // above. Port 9 (discard) serves nothing, so the fetch ends in a connection error or the timeout,
     // with or without a network, and only the refusal is asserted absent
-    for to in ["http://1.1.1.1:9/", "http://[2606:4700:4700::1111]:9/"] {
+    for to in ["https://1.1.1.1:9/", "https://[2606:4700:4700::1111]:9/"] {
         let text = strict.fails("pay_x402", json!({"url": to, "max_amount": "1"}));
         assert!(!text.starts_with("refused: ") && !text.contains("not a public address"), "{to}: {text}");
+    }
+    // #836: the same addresses over http pass the reach and are refused for the connection, unfetched
+    for to in ["http://1.1.1.1:9/", "http://[2606:4700:4700::1111]:9/"] {
+        let text = strict.fails("pay_x402", json!({"url": to, "max_amount": "1"}));
+        assert!(text.contains("the URL is not https") && text.contains("nothing was fetched"), "{to}: {text}");
     }
     assert_eq!(strict.signed(), 0);
     // #391: a proxy named in the environment is not used: the fetch goes to the address the check
@@ -15249,10 +15266,18 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
         counted.fetch_add(1, Ordering::SeqCst);
         Some("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string())
     });
-    let named = [("HTTP_PROXY", proxy.as_str()), ("http_proxy", proxy.as_str()), ("ALL_PROXY", proxy.as_str()), ("NO_PROXY", "127.0.0.1,localhost"), ("no_proxy", "127.0.0.1,localhost")];
+    let named = [
+        ("HTTP_PROXY", proxy.as_str()),
+        ("http_proxy", proxy.as_str()),
+        ("HTTPS_PROXY", proxy.as_str()),
+        ("https_proxy", proxy.as_str()),
+        ("ALL_PROXY", proxy.as_str()),
+        ("NO_PROXY", "127.0.0.1,localhost"),
+        ("no_proxy", "127.0.0.1,localhost"),
+    ];
     let mut proxied = Mcp::start_with(&chain, kept_cfg.to_str().unwrap(), None, &["--fetch-timeout", "3"], &named);
     proxied.init();
-    let (text, _) = proxied.call("pay_x402", json!({"url": "http://1.1.1.1:9/", "max_amount": "1"}));
+    let (text, _) = proxied.call("pay_x402", json!({"url": "https://1.1.1.1:9/", "max_amount": "1"}));
     assert_eq!(reached.load(Ordering::SeqCst), 0, "the fetch went through the proxy: {text}");
     assert!(!text.starts_with("refused: "), "{text}");
     assert_eq!(proxied.signed(), 0);
@@ -18623,6 +18648,8 @@ fn requests_paid_through_a_payment_channel() {
     let set = |change: &dyn Fn(&mut ChannelTerms)| w.set(change);
     let paid = |config: &str, more: &[&str], says: &[&str]| w.paid(config, more, says);
     let refused_pay = |config: &str, more: &[&str], why: &str| w.refused_pay(config, more, why);
+    // #836: over http to another machine nothing says the terms came from the seller; refused unsent
+    refused(&cfg, &["channel", "pay", "http://seller.example/paid"], "the URL is not https");
     // what the seller brings to the escrow, and whether it passes
     let claim = |p: &ChannelPayment, total: u128| -> bool {
         let row = VoucherClaim { voucher: Voucher { channel: p.config.clone(), maxClaimableAmount: p.ceiling }, signature: p.signature.clone(), totalClaimed: total };

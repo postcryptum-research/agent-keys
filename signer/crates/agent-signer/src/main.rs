@@ -599,6 +599,7 @@ enum ChannelCmd {
     Pay {
         #[command(flatten)]
         agent: AgentArgs,
+        /// The resource: an https URL (http for an address of this machine alone).
         url: String,
         /// The venue's decoder, when the config has several venues.
         #[arg(long)]
@@ -860,6 +861,7 @@ enum X402Cmd {
     Fetch {
         #[command(flatten)]
         agent: AgentArgs,
+        /// The resource: an https URL (http for an address of this machine alone).
         url: String,
         /// The request's method: GET, POST, PUT, PATCH or DELETE. GET by
         /// default, POST with a body.
@@ -909,6 +911,7 @@ enum X402Cmd {
     Quote {
         #[command(flatten)]
         agent: AgentArgs,
+        /// The resource: an https URL (http for an address of this machine alone).
         url: String,
         /// The request's method, as `x402 fetch` takes it.
         #[arg(long)]
