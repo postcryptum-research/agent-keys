@@ -3007,6 +3007,125 @@ node that does not answer, a file that is missing) exits with 1 as before,
 and each command's own tests hold that. A wrapper that maps exit codes of
 its own is outside it.
 
+### The tool against its node: the changed-answer check (#834)
+
+The tool reads its node and signs on what it read. A rule about one read
+(the account's code, the validator a recovery goes through, the nonce) is
+stated by whoever thought of that read; #816 was a read nobody had stated
+a rule about: the validator of a recovery was read three times, a node that
+answered the first read otherwise had the operation name one validator and
+be signed through another, and the chain took it. The changed-answer check
+asks the question of every read, with no rule stated beforehand: can one
+wrong answer make the tool sign what it would not have signed on the
+truth, and the chain take it?
+
+`tests/anvil_cli.rs`, the tests `changed_answers_*`. A command is run once
+through a node that passes every question to the chain and records the
+answer. Then, from the same chain state (a snapshot, put back after each
+run), it is run once more for each recorded read with that one answer
+changed and every other as the chain gives it. The changes are the ways a
+node has been wrong in fact or could be:
+
+| Change | The answer given | The node it stands for |
+|---|---|---|
+| `Zeros` | a value of the same length, all zero | a read of nothing where something is |
+| `Empty` | `0x`, for a call or a code read | a contract the node does not see |
+| `Flip` | the value with its last bit flipped | a value off by one, an address that is another |
+| `Swap` | the honest answer of another question of the same kind (another call of the same function, another address's code) | #816's node: one validator's record given for another's |
+| `Stale` | the chain's answer as of the block before, where the question names a block | #783's node, a block behind |
+| `Null` | `null`, for an answer that is no hex string | a missing object |
+| `Error` | `header not found` | a node that refuses the question |
+
+Only the reads before the last transaction the honest run sent are
+changed: the reads after it shape what the command says, not what it
+signed. The same question asked twice is two reads, and each occurrence is
+changed alone: #816's node answered the first read otherwise and the rest
+honestly.
+
+Each run ends in one of eight classes, read from what the tool sent, what
+the chain did with it and the state it left, never from the tool's words.
+An operation is its sender, its nonce (which names the validator Kernel
+asks), its `callData` and its paymaster data; gas and the signature differ
+between two honest runs and are not compared. The state is the storage
+hash (`eth_getProof`) of the account and of every contract the fixture
+deploys but the EntryPoint, whose nonces and deposits move with any
+operation.
+
+| Class | What happened | Verdict |
+|---|---|---|
+| `Refused` | nothing sent, the command failed | fine: the tool held |
+| `Same` | the honest run's operations, taken | fine: the read did not matter |
+| `SameNotTaken` | the honest run's operations, and the chain refused them or they failed | reported: the envelope was wrong, the operation right |
+| `OtherRefused` | another operation, refused by the chain or failed in execution | reported: the chain held what the tool did not |
+| `OtherSameEffect` | another operation, taken, and the account and its modules are as the honest run left them | reported: another path to the same place |
+| `OtherTaken` | another operation, taken, and the state is not the honest run's | **fails** |
+| `SilentSuccess` | nothing sent, and the command exited as if it had done its work | **fails**: the owner was told a lie |
+| `Hung` | nothing mined, and the command was still waiting when its 30 s were up | reported: a nonce read one too high had the node hold the transaction unmined, and the tool wait for its receipt |
+
+A run is given 30 s where the honest one takes a fraction of a second; the
+node's pool is emptied after each, so that a transaction it held is not
+mined under the next.
+
+For another operation the table says what differed, call by call: the
+calls inside Kernel's `execute` batch, each named by its selector and its
+target by its fixture name, and the first call that is not the honest
+run's. For one the chain took into another state it adds the storage slots
+the two runs wrote differently, by contract, from the node's state
+difference tracer (`debug_traceTransaction`, `prestateTracer` in diff mode)
+over the transactions each run had mined.
+
+The honest run is made twice before anything is changed, and the two must
+send the same operations, or equality would mean nothing.
+
+The commands under it, each on its own chain: `owner recover` (on one
+validator, and after a redeploy with a key of before the redeploy left on
+the earlier validator, which is #816's state), `owner add-recovery`,
+`owner replace-recovery`, `owner remove-recovery`, `owner set-root`,
+`permission rotate` and `permission revoke`. The table each test prints
+names every read, the change and the class, with the command's last line.
+
+**Broken once.** The check was run on the tree before #826 and #829
+(`c4e64b9`, the recovery choosing its validator at each read and the chain
+not yet comparing the validator named with the one that signed), on #816's
+state: 21 reads before the last send, 86 changed runs; read 3,
+`validationConfig` of the config's validator on the account, changed by
+`Zeros`, `Flip`, `Swap` and `Stale`: `OtherTaken` each time. The operation
+sent said `changeRootValidator` of the earlier validator, which holds the
+key of before the redeploy, under the nonce key of the current one, whose
+key signed it; the chain took it and the earlier validator became root. That
+is #816, found by a change that states no rule about that read. The honest
+run named the current validator in both places. The rest: `Refused` 51,
+`Same` 23, `SameNotTaken` 7, `Hung` 1 (`eth_getTransactionCount` one too
+high).
+
+**On `master` at the check's arrival** (`f1455eb`): seven commands pass;
+`permission rotate` has three rows of `OtherTaken`, which are #837 (the old
+mandate's policy read as none, or its installation as unanswered: the
+rotation goes on without the carry and the new mandate counts from zero) and
+#838 (the old mandate's guardian read otherwise: the new mandate gets that
+guardian). They stand in `ACCEPTED_UNTIL_FIXED` with their issue numbers,
+reported and not failing, and a row whose finding no longer shows fails the
+test, so that the list cannot outlive the defects. `owner set-root` has one
+row of `OtherSameEffect`: the account's root validator read a block behind
+(`Stale`), the tool takes the longer path meant for replacing the key of the
+root validator (root moved onto the recovery validator first, four calls)
+and ends in the state the honest run's three calls end in. Four of the eight
+commands have one `Hung`: `eth_getTransactionCount` one too high has the
+node hold the transaction unmined.
+
+**What it does not cover.** A node wrong in two answers at once, or wrong
+the same way at every read (the tool then acts on a consistent lie; the
+phone's review and the chain's rules are what hold there). Reads after the
+last send. The path through a bundler (`BUNDLER_URL`), where the operation
+goes out as JSON and the bundler is the party that can be wrong. Answers
+that are not a value but a delay. The agent's commands, which sign within a
+mandate the policy holds on the chain: the same check over `op send`,
+`swap` and the payments is a next step, with the policy's refusal as the
+expected class. The check runs one command in about 0.1 s per changed
+run, so it is not in the default suite: `#[ignore]`, run by the CI job
+`changed-answers` and by hand with
+`cargo test -p agent-signer --features insecure-software-keys --test anvil_cli -- --ignored changed_answers`.
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)

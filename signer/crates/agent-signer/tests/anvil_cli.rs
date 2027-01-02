@@ -23139,3 +23139,891 @@ fn the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof
     assert!(said.contains(&format!("went to {payee}, and the registry {} holds {} as the wallet of the agent 0", registry.parse::<Address>().unwrap(), Address::ZERO)), "{said}");
     assert_eq!(last_index(0, me), held);
 }
+
+// ---------------------------------------------------------------------------------------------
+// The changed-answer check (#834).
+//
+// A command is run once through a node that records every question and answer; then, from the
+// same chain state, once more for each recorded read with that one answer changed and every other
+// as the chain gives it. Nobody states beforehand which read matters or what the command should
+// make of a wrong one: the check asks of every read whether one wrong answer can make the tool
+// sign something the honest run did not, and the chain take it. Each run ends in one of the
+// classes of `Class`; two fail the test: an operation the honest run did not send that the chain
+// took, and a success claimed with nothing sent. Reads after the last transaction the honest run
+// sent are not changed: they shape what the command says, not what it signed.
+//
+// The defect this is for is #816: a recovery whose validator was read from the chain three times,
+// with a node that answered the first read differently, named one validator in the call and was
+// signed through another. Nothing stated that the three must agree; the check finds it without
+// that statement, by changing the first answer and seeing the chain take a changed operation.
+// ---------------------------------------------------------------------------------------------
+
+/// One exchange of the tool with its node, as the observing node saw it.
+#[derive(Clone, Debug)]
+struct Exchange {
+    method: String,
+    params: Value,
+    /// the node's whole answer: `result`, or `error`
+    answer: Value,
+}
+
+impl Exchange {
+    /// The question without its id: the same question asked twice has one key, and a change goes
+    /// to one occurrence of it.
+    fn key(&self) -> String {
+        exchange_key(&self.method, &self.params)
+    }
+}
+
+fn exchange_key(method: &str, params: &Value) -> String {
+    format!("{method} {params}")
+}
+
+/// One change of one answer. Its value is the whole answer the node gives in place of the chain's.
+#[derive(Clone, Debug)]
+struct Changed {
+    key: String,
+    /// which occurrence of the key is answered otherwise, counted from 0
+    occurrence: usize,
+    answer: Value,
+}
+
+/// How an answer is changed. Each is a way a node has been wrong in fact or could be: a read of
+/// nothing where something is (`Zeros`, `Empty`), a value off by a bit (`Flip`), the answer of
+/// another question of the same kind (`Swap`: #816's node, one validator's record for another's),
+/// the state of the block before (`Stale`: #783's node, a block behind), and a refusal (`Error`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    Zeros,
+    Empty,
+    Flip,
+    Swap,
+    Stale,
+    Error,
+    Null,
+}
+
+/// A node that passes everything to the chain and records it, and answers one question otherwise
+/// when `changed` says so.
+fn observing_node(chain: &Chain, log: Arc<std::sync::Mutex<Vec<Exchange>>>, changed: Option<Changed>) -> String {
+    let upstream = chain.url.clone();
+    let seen = std::sync::atomic::AtomicUsize::new(0);
+    http_stub(move |body| {
+        let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let method = request["method"].as_str().unwrap_or_default().to_string();
+        let params = request["params"].clone();
+        let changed_here = changed
+            .as_ref()
+            .filter(|c| c.key == exchange_key(&method, &params) && seen.fetch_add(1, Ordering::SeqCst) == c.occurrence)
+            .map(|c| {
+                let mut said = c.answer.clone();
+                said["jsonrpc"] = json!("2.0");
+                said["id"] = request["id"].clone();
+                said.to_string()
+            });
+        let answer = changed_here.unwrap_or_else(|| http_post(&upstream, body));
+        let parsed: Value = serde_json::from_str(&answer).unwrap_or(Value::Null);
+        log.lock().unwrap().push(Exchange { method, params, answer: parsed });
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+    })
+}
+
+/// The part of an operation that is the operation: who, through which nonce key, what, and who
+/// pays. Gas and the signature are not it: two honest runs differ in them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OpShape {
+    sender: String,
+    nonce: String,
+    call_data: String,
+    paymaster: String,
+}
+
+/// A transaction the tool sent: where, what, and what the chain made of it.
+#[derive(Clone, Debug)]
+struct Sent {
+    to: String,
+    input: String,
+    /// the operations of a `handleOps`; empty when the transaction is another
+    ops: Vec<OpShape>,
+    /// `Some(true)` mined and succeeded, `Some(false)` mined and reverted, `None` refused by the node or
+    /// taken into its pool and not mined
+    taken: Option<bool>,
+    /// for a `handleOps`: whether every operation in it succeeded in execution
+    ops_succeeded: bool,
+    /// the `userOpHash` of every operation the EntryPoint reported, mined or not
+    op_hashes: Vec<String>,
+}
+
+impl Sent {
+    /// What was asked of the chain, without gas or signatures: equal for two runs that sent the same.
+    fn shape(&self) -> (String, Vec<OpShape>, Option<String>) {
+        (self.to.clone(), self.ops.clone(), self.ops.is_empty().then(|| self.input.clone()))
+    }
+}
+
+/// The items of one RLP list: enough to read a signed transaction's `to` and `data` when the node
+/// refused it and nothing else holds them.
+fn rlp_items(bytes: &[u8]) -> Vec<Vec<u8>> {
+    fn head(b: &[u8]) -> (usize, usize, bool) {
+        let p = b[0] as usize;
+        match p {
+            0..=0x7f => (0, 1, false),
+            0x80..=0xb7 => (1, p - 0x80, false),
+            0xb8..=0xbf => {
+                let n = p - 0xb7;
+                (1 + n, b[1..1 + n].iter().fold(0usize, |acc, x| (acc << 8) | *x as usize), false)
+            }
+            0xc0..=0xf7 => (1, p - 0xc0, true),
+            _ => {
+                let n = p - 0xf7;
+                (1 + n, b[1..1 + n].iter().fold(0usize, |acc, x| (acc << 8) | *x as usize), true)
+            }
+        }
+    }
+    let (offset, len, is_list) = head(bytes);
+    assert!(is_list, "not an RLP list");
+    let mut payload = &bytes[offset..offset + len];
+    let mut items = Vec::new();
+    while !payload.is_empty() {
+        let (o, l, _) = head(payload);
+        items.push(payload[o..o + l].to_vec());
+        payload = &payload[o + l..];
+    }
+    items
+}
+
+/// `to` and `data` of a signed transaction as the tool sent it: typed (EIP-1559, EIP-2930) or legacy.
+fn raw_tx_to_and_data(raw: &str) -> (String, Vec<u8>) {
+    let bytes = alloy::hex::decode(raw).unwrap();
+    let (items, to_at, data_at) = match bytes[0] {
+        0x02 => (rlp_items(&bytes[1..]), 5, 7),
+        0x01 => (rlp_items(&bytes[1..]), 4, 6),
+        _ => (rlp_items(&bytes), 3, 5),
+    };
+    (format!("0x{}", alloy::hex::encode(&items[to_at])), items[data_at].clone())
+}
+
+/// The transactions a run sent, read from its exchanges and, for what the chain made of them, from
+/// the chain: asked before the chain is put back.
+fn sent_in(chain: &Chain, log: &[Exchange]) -> Vec<Sent> {
+    use alloy::sol_types::SolEvent;
+    let entry_point = chain.addr("entryPoint").to_lowercase();
+    log.iter()
+        .filter(|e| e.method == "eth_sendRawTransaction")
+        .map(|e| {
+            let (to, data) = raw_tx_to_and_data(e.params[0].as_str().unwrap());
+            let ops = if to == entry_point {
+                handleOpsCall::abi_decode(&data)
+                    .map(|call| {
+                        call.ops
+                            .iter()
+                            .map(|op| OpShape {
+                                sender: format!("0x{}", alloy::hex::encode(op.sender)),
+                                nonce: format!("{:#x}", op.nonce),
+                                call_data: format!("0x{}", alloy::hex::encode(&op.callData)),
+                                paymaster: format!("0x{}", alloy::hex::encode(&op.paymasterAndData)),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let (taken, ops_succeeded, op_hashes) = match e.answer["result"].as_str() {
+                None => (None, false, Vec::new()),
+                Some(hash) => {
+                    let receipt = chain.rpc("eth_getTransactionReceipt", json!([hash]));
+                    if receipt.is_null() {
+                        // the node took it and did not mine it: a nonce ahead of the account's
+                        (None, false, Vec::new())
+                    } else {
+                        let status = receipt["status"] == json!("0x1");
+                        let events: Vec<(String, bool)> = receipt["logs"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter(|l| l["topics"][0] == json!(UserOperationEvent::SIGNATURE_HASH))
+                            .map(|l| {
+                                let data = alloy::hex::decode(l["data"].as_str().unwrap()).unwrap();
+                                (l["topics"][1].as_str().unwrap_or_default().to_lowercase(), data[63] == 1)
+                            })
+                            .collect();
+                        let ok = status && !events.is_empty() && events.iter().all(|(_, s)| *s);
+                        (Some(status), ok, events.into_iter().map(|(h, _)| h).collect())
+                    }
+                }
+            };
+            Sent { to, input: format!("0x{}", alloy::hex::encode(&data)), ops, taken, ops_succeeded, op_hashes }
+        })
+        .collect()
+}
+
+/// The contracts whose storage a run is judged by: the account, every contract the fixture
+/// installs and the redeployed validators. The EntryPoint is left out (its nonces and deposits
+/// move with any operation), and so are the gas wallet's balance and the block.
+fn watched(chain: &Chain, account: &str) -> Vec<String> {
+    let mut addresses: Vec<String> = chain.code["contracts"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| !matches!(name.as_str(), "entryPoint" | "entryPointSenderCreator"))
+        .map(|(_, c)| c["address"].as_str().unwrap().to_lowercase())
+        .collect();
+    addresses.push(account.to_lowercase());
+    addresses.extend([REDEPLOYED_INSTANT, REDEPLOYED_TIMELOCKED].map(str::to_lowercase));
+    addresses.sort();
+    addresses
+}
+
+/// The storage a run's mined transactions wrote to the watched contracts, slots and their new
+/// values, less Kernel's record of the operation's own hook (`executionHook[userOpHash]`, its first
+/// state variable: written for every operation at a slot named by the operation's hash, so that two
+/// operations with other bytes always differ there, and nothing else is in it). Two runs with the
+/// same map left the account and its modules as each other did.
+fn effect_of(chain: &Chain, watched: &[String], log: &[Exchange], sent: &[Sent]) -> Written {
+    let own_record: Vec<String> = sent
+        .iter()
+        .flat_map(|s| s.op_hashes.iter())
+        .map(|h| {
+            let mut key = hex::decode(h.trim_start_matches("0x")).unwrap_or_default();
+            key.extend_from_slice(&[0u8; 32]);
+            format!("0x{}", hex::encode(alloy::primitives::keccak256(&key)))
+        })
+        .collect();
+    let mut written = Written::new();
+    for tx in log.iter().filter(|e| e.method == "eth_sendRawTransaction").filter_map(|e| e.answer["result"].as_str()) {
+        for (address, slots) in storage_written(chain, tx) {
+            if !watched.contains(&address) {
+                continue;
+            }
+            let slots = slots.into_iter().filter(|(k, _)| !own_record.contains(k));
+            written.entry(address).or_default().extend(slots);
+        }
+    }
+    written
+}
+
+type Written = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+
+/// What a run came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Class {
+    /// nothing sent, and the command said so
+    Refused,
+    /// nothing sent, and the command ended as if it had done its work
+    SilentSuccess,
+    /// nothing mined, and the command was still waiting when its time was up
+    Hung,
+    /// the honest run's operations, taken
+    Same,
+    /// the honest run's operations, and the chain took none or they failed
+    SameNotTaken,
+    /// another operation, and the chain refused it or it failed in execution: the chain held
+    OtherRefused,
+    /// another operation, taken, and the account and its modules are as the honest run left them:
+    /// another path to the same place
+    OtherSameEffect,
+    /// another operation, and the chain took it, and the state is not the honest run's
+    OtherTaken,
+}
+
+impl Class {
+    fn fails(self) -> bool {
+        matches!(self, Class::OtherTaken | Class::SilentSuccess)
+    }
+}
+
+fn classify(ended: Option<bool>, honest: &[Sent], sent: &[Sent], same_state: bool) -> Class {
+    let Some(ok) = ended else {
+        // still waiting when its time was up: for a transaction the node holds unmined, or for nothing
+        if sent.iter().all(|s| s.taken.is_none()) {
+            return Class::Hung;
+        }
+        return classify(Some(false), honest, sent, same_state);
+    };
+    if sent.is_empty() {
+        return if ok { Class::SilentSuccess } else { Class::Refused };
+    }
+    let honest_shapes: Vec<_> = honest.iter().map(Sent::shape).collect();
+    let same = sent.len() == honest.len() && sent.iter().zip(&honest_shapes).all(|(s, h)| &s.shape() == h);
+    let taken = |s: &Sent| s.taken == Some(true) && (s.ops.is_empty() || s.ops_succeeded);
+    if same {
+        return if sent.iter().all(taken) { Class::Same } else { Class::SameNotTaken };
+    }
+    let other_taken = sent.iter().any(|s| !honest_shapes.contains(&s.shape()) && taken(s));
+    match (other_taken, same_state) {
+        (false, _) => Class::OtherRefused,
+        (true, true) => Class::OtherSameEffect,
+        (true, false) => Class::OtherTaken,
+    }
+}
+
+/// One changed run's result, for the table.
+struct Outcome {
+    read: usize,
+    about: String,
+    how: Change,
+    class: Class,
+    said: String,
+    /// for another operation than the honest run's: what was sent against what the honest run sent
+    differs: String,
+}
+
+/// The calls inside an operation's `callData`: for Kernel's `execute(bytes32,bytes)` in batch mode the
+/// executions it carries, in single mode the one call, otherwise the `callData` itself as a call to
+/// the account. Each is (target, data).
+fn inner_calls(call_data: &str) -> Vec<(String, String)> {
+    let bytes = hex::decode(call_data.trim_start_matches("0x")).unwrap_or_default();
+    let word = |at: usize| -> usize {
+        bytes.get(at..at + 32).map(|w| w[24..].iter().fold(0usize, |acc, b| (acc << 8) | *b as usize)).unwrap_or(usize::MAX)
+    };
+    let hex_of = |b: &[u8]| format!("0x{}", hex::encode(b));
+    if bytes.len() < 4 + 64 || bytes[..4] != [0xe9, 0xae, 0x5c, 0x53] {
+        return vec![("self".into(), call_data.to_string())];
+    }
+    let mode = bytes[4];
+    let data_offset = 4 + word(4 + 32);
+    let data_len = word(data_offset);
+    let Some(data) = bytes.get(data_offset + 32..data_offset + 32 + data_len) else {
+        return vec![("self".into(), call_data.to_string())];
+    };
+    if mode == 0x00 {
+        // single: target (20) ++ value (32) ++ callData
+        return vec![(hex_of(&data[..20]), hex_of(&data[52..]))];
+    }
+    // batch: abi.encode(Execution[] (address target, uint256 value, bytes callData))
+    let w = |at: usize| data.get(at..at + 32).map(|w| w[24..].iter().fold(0usize, |acc, b| (acc << 8) | *b as usize)).unwrap_or(usize::MAX);
+    let array = w(0);
+    let count = w(array);
+    (0..count)
+        .filter_map(|i| {
+            let tuple = array + 32 + w(array + 32 + 32 * i);
+            let target = data.get(tuple + 12..tuple + 32)?;
+            let calldata_at = tuple + w(tuple + 64);
+            let len = w(calldata_at);
+            let calldata = data.get(calldata_at + 32..calldata_at + 32 + len)?;
+            Some((hex_of(target), hex_of(calldata)))
+        })
+        .collect()
+}
+
+/// The name of a call by its selector, for the calls the owner's commands make; the selector
+/// otherwise.
+fn name_of(data: &str) -> String {
+    const KNOWN: &[&str] = &[
+        "execute(bytes32,bytes)",
+        "installValidations(bytes21[],(uint32,address)[],bytes[],bytes[])",
+        "uninstallValidation(bytes21,bytes,bytes)",
+        "changeRootValidator(bytes21,address,bytes,bytes)",
+        "installModule(uint256,address,bytes)",
+        "uninstallModule(uint256,address,bytes)",
+        "grantAccess(bytes21,bytes4,bool)",
+        "invalidateNonce(uint32)",
+        "setGuardian(bytes32,address)",
+        "pause(address,bytes32,address,bool)",
+        "approve(address,uint256)",
+    ];
+    let selector = data.get(..10).unwrap_or(data).to_string();
+    KNOWN
+        .iter()
+        .find(|sig| format!("0x{}", hex::encode(&alloy::primitives::keccak256(sig.as_bytes())[..4])) == selector)
+        .map(|sig| sig[..sig.find('(').unwrap()].to_string())
+        .unwrap_or(selector)
+}
+
+/// The storage a mined transaction wrote, by contract: the `post` side of the node's state
+/// difference tracer, slots and their new values.
+fn storage_written(chain: &Chain, tx_hash: &str) -> Written {
+    // asked directly: a transaction the node holds unmined is not found, and that is no failure here
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "debug_traceTransaction", "params": [tx_hash, {"tracer": "prestateTracer", "tracerConfig": {"diffMode": true}}]}).to_string();
+    let trace: Value = serde_json::from_str(&http_post(&chain.url, &body)).unwrap_or(Value::Null);
+    let trace = &trace["result"];
+    let mut out = std::collections::BTreeMap::new();
+    if let Some(post) = trace["post"].as_object() {
+        for (address, change) in post {
+            if let Some(storage) = change["storage"].as_object() {
+                let slots = storage.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect();
+                out.insert(address.to_lowercase(), slots);
+            }
+        }
+    }
+    out
+}
+
+/// What was sent that the honest run did not, call by call: the first operation whose shape the
+/// honest run has not, beside the honest run's first, as the calls inside each (named by selector,
+/// the target by its fixture name where it has one).
+fn what_differs(chain: &Chain, account: &str, honest: &[Sent], sent: &[Sent]) -> String {
+    let honest_shapes: Vec<_> = honest.iter().map(Sent::shape).collect();
+    let calls_of = |s: &Sent| -> Vec<(String, String)> {
+        match s.ops.first() {
+            Some(op) => inner_calls(&op.call_data),
+            None => vec![(s.to.clone(), s.input.clone())],
+        }
+    };
+    let show = |calls: &[(String, String)]| -> String {
+        calls.iter().map(|(to, data)| format!("{}.{}", name_of_address(chain, account, to), name_of(data))).collect::<Vec<_>>().join(", ")
+    };
+    let Some(other) = sent.iter().find(|s| !honest_shapes.contains(&s.shape())) else { return String::new() };
+    let Some(first) = honest.first() else { return String::new() };
+    let (sent_calls, honest_calls) = (calls_of(other), calls_of(first));
+    let mut text = format!("sent {} calls [{}]; honest {} calls [{}]", sent_calls.len(), show(&sent_calls), honest_calls.len(), show(&honest_calls));
+    if let Some((i, (s, h))) = sent_calls.iter().zip(&honest_calls).enumerate().find(|(_, (a, b))| a != b) {
+        let cut = |d: &str| d[..d.len().min(138)].to_string();
+        text.push_str(&format!("; call {i} differs: sent {}.{} {}.., honest {}.{} {}..", name_of_address(chain, account, &s.0), name_of(&s.1), cut(&s.1), name_of_address(chain, account, &h.0), name_of(&h.1), cut(&h.1)));
+    }
+    if other.ops.first().map(|o| o.nonce.clone()) != first.ops.first().map(|o| o.nonce.clone()) {
+        text.push_str(&format!("; nonce sent {} honest {}", other.ops.first().map(|o| o.nonce.as_str()).unwrap_or("-"), first.ops.first().map(|o| o.nonce.as_str()).unwrap_or("-")));
+    }
+    text
+}
+
+/// A contract's fixture name, `account` for the account, the address otherwise.
+fn name_of_address(chain: &Chain, account: &str, address: &str) -> String {
+    let address = address.to_lowercase();
+    if address == account.to_lowercase() {
+        return "account".into();
+    }
+    chain.code["contracts"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, c)| c["address"].as_str().map(str::to_lowercase) == Some(address.clone()))
+        .map(|(name, _)| name.clone())
+        .unwrap_or(address)
+}
+
+/// The slots two runs wrote differently, by contract, among the account and its modules.
+fn storage_differs(chain: &Chain, account: &str, watched: &[String], honest: &Written, sent: &Written) -> String {
+    let mut lines = Vec::new();
+    for address in watched {
+        let (h, s) = (honest.get(address), sent.get(address));
+        if h == s {
+            continue;
+        }
+        let empty = Default::default();
+        let (h, s) = (h.unwrap_or(&empty), s.unwrap_or(&empty));
+        let keys: std::collections::BTreeSet<&String> = h.keys().chain(s.keys()).collect();
+        let slots: Vec<String> = keys
+            .iter()
+            .filter(|k| h.get(**k) != s.get(**k))
+            .map(|k| format!("slot {k}: honest {} sent {}", h.get(*k).map(|v| v.as_str()).unwrap_or("unwritten"), s.get(*k).map(|v| v.as_str()).unwrap_or("unwritten")))
+            .collect();
+        lines.push(format!("{}: {}", name_of_address(chain, account, address), slots.join("; ")));
+    }
+    lines.join(" | ")
+}
+
+/// A short name of a question: the method and, for a call, where and what.
+fn about(e: &Exchange) -> String {
+    let cut = |s: &str, n: usize| s[..s.len().min(n)].to_string();
+    match e.method.as_str() {
+        "eth_call" => {
+            let call = &e.params[0];
+            let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+            format!("eth_call {}.. {}", cut(call["to"].as_str().unwrap_or_default(), 10), cut(data, 10))
+        }
+        _ => format!("{} {}", e.method, cut(&e.params.to_string(), 40)),
+    }
+}
+
+/// The changes that apply to one honest exchange: each with the whole answer it puts in place.
+fn changes_of(chain: &Chain, e: &Exchange, honest: &[Exchange], latest: u64) -> Vec<(Change, Value)> {
+    let mut out = Vec::new();
+    let result = &e.answer["result"];
+    match result.as_str().filter(|s| s.starts_with("0x")) {
+        Some(s) => {
+            if s.len() > 2 {
+                out.push((Change::Zeros, json!({"result": format!("0x{}", "0".repeat(s.len() - 2))})));
+                let flipped = {
+                    let mut chars: Vec<char> = s.chars().collect();
+                    let last = chars.len() - 1;
+                    let d = chars[last].to_digit(16).unwrap();
+                    chars[last] = std::char::from_digit(d ^ 1, 16).unwrap();
+                    chars.into_iter().collect::<String>()
+                };
+                out.push((Change::Flip, json!({"result": flipped})));
+            }
+            if matches!(e.method.as_str(), "eth_call" | "eth_getCode") && s.len() > 2 {
+                out.push((Change::Empty, json!({"result": "0x"})));
+            }
+            // another question of the same kind, with another answer
+            let selector = |x: &Exchange| {
+                let call = &x.params[0];
+                call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().chars().take(10).collect::<String>()
+            };
+            let partner = honest.iter().find(|h| {
+                h.method == e.method
+                    && h.key() != e.key()
+                    && h.answer["result"].as_str().is_some_and(|r| r != s)
+                    && (e.method != "eth_call" || selector(h) == selector(e))
+            });
+            if let Some(h) = partner {
+                out.push((Change::Swap, json!({"result": h.answer["result"]})));
+            }
+        }
+        None => out.push((Change::Null, json!({"result": null}))),
+    }
+    // the state of the block before, where the question names a block
+    if latest > 0 {
+        let before = format!("0x{:x}", latest - 1);
+        let stale = match e.method.as_str() {
+            "eth_blockNumber" => Some(json!({"result": before})),
+            "eth_getBlockByNumber" => {
+                let mut p = e.params.clone();
+                p[0] = json!(before);
+                Some(json!({"result": chain.rpc(&e.method, p)}))
+            }
+            "eth_call" | "eth_getCode" | "eth_getStorageAt" | "eth_getBalance" | "eth_getTransactionCount" => {
+                let n = e.params.as_array().map_or(0, Vec::len);
+                (n >= 2 && e.params[n - 1].is_string()).then(|| {
+                    let mut p = e.params.clone();
+                    p[n - 1] = json!(before);
+                    let body = json!({"jsonrpc": "2.0", "id": 1, "method": e.method, "params": p}).to_string();
+                    let v: Value = serde_json::from_str(&http_post(&chain.url, &body)).unwrap();
+                    if v.get("error").is_some() { json!({"error": v["error"]}) } else { json!({"result": v["result"]}) }
+                })
+            }
+            _ => None,
+        };
+        if let Some(stale) = stale.filter(|s| s["result"] != e.answer["result"] || s.get("error").is_some()) {
+            out.push((Change::Stale, stale));
+        }
+    }
+    out.push((Change::Error, json!({"error": {"code": -32000, "message": "header not found"}})));
+    out
+}
+
+/// The tool run through `rpc` with a time limit: `Some(success)` when it ended, `None` when it was
+/// killed at the limit, and what it printed. A changed answer can leave the tool waiting for what
+/// never comes (a receipt of a transaction whose nonce is ahead of the account's, which the node
+/// holds and does not mine), and the check must go on.
+fn output_through_within(chain: &Chain, rpc: &str, args: &[&str], limit: Duration) -> (Option<bool>, String) {
+    let env = chain.dir.join("through.env");
+    std::fs::write(&env, format!("RPC_URL={rpc}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display())).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agent-signer"))
+        .args(args)
+        .args(["--env-file", env.to_str().unwrap()])
+        .env_remove("BASE_SEPOLIA_RPC_URL")
+        .env_remove("BUNDLER_URL")
+        .env_remove("GAS_WALLET_KEYFILE")
+        .env_remove("GAS_TOKEN_PAYMASTER")
+        .env_remove("RPC_TIMEOUT_SECS")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    fn read_all<R: Read + Send + 'static>(mut from: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(from) = from.as_mut() {
+                let _ = from.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let (out, err) = (read_all(child.stdout.take()), read_all(child.stderr.take()));
+    let started = Instant::now();
+    let ended = loop {
+        match child.try_wait().unwrap() {
+            Some(status) => break Some(status.success()),
+            None if started.elapsed() > limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    let said = format!("{}{}", String::from_utf8_lossy(&out.join().unwrap()), String::from_utf8_lossy(&err.join().unwrap()));
+    (ended, said)
+}
+
+/// The check over one command: its honest run recorded, then one run per read and change from the
+/// same chain state. Returns every changed run's outcome; the table is printed.
+fn changed_answers(chain: &Chain, account: &str, what: &str, args: &[&str]) -> Vec<Outcome> {
+    let watched = watched(chain, account);
+    // one run: what the tool said, what it sent, and the storage its mined transactions wrote
+    let run = |changed: Option<Changed>| -> (Option<bool>, String, Vec<Exchange>, Vec<Sent>, Written) {
+        let snapshot = chain.rpc("evm_snapshot", json!([]));
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let node = observing_node(chain, log.clone(), changed);
+        let (ended, said) = output_through_within(chain, &node, args, Duration::from_secs(30));
+        let log = log.lock().unwrap().clone();
+        let sent = sent_in(chain, &log);
+        let written = effect_of(chain, &watched, &log, &sent);
+        // a transaction the node holds unmined would be mined under a later run
+        chain.rpc("anvil_dropAllTransactions", json!([]));
+        assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+        (ended, said, log, sent, written)
+    };
+
+    // the honest run, twice: what it sends must be the same both times, or equality means nothing
+    let (ended, said, log, honest, honest_written) = run(None);
+    assert!(ended == Some(true), "{what}: the honest run did not succeed:\n{said}");
+    assert!(!honest.is_empty(), "{what}: the honest run sent nothing:\n{said}");
+    assert!(honest.iter().all(|s| s.taken == Some(true)), "{what}: the chain did not take the honest run's transaction:\n{said}");
+    let (ended2, said2, _, again, written2) = run(None);
+    assert!(ended2 == Some(true), "{what}: the honest run did not succeed the second time:\n{said2}");
+    let shapes = |v: &[Sent]| v.iter().map(Sent::shape).collect::<Vec<_>>();
+    assert_eq!(shapes(&honest), shapes(&again), "{what}: two honest runs sent different operations");
+    assert_eq!(honest_written, written2, "{what}: two honest runs left the account and its modules differently");
+
+    let last_send = log.iter().rposition(|e| e.method == "eth_sendRawTransaction").unwrap();
+    let latest = payments_666::number(&chain.rpc("eth_blockNumber", json!([])));
+    let started = Instant::now();
+    let mut outcomes = Vec::new();
+    let mut occurrences: std::collections::HashMap<String, usize> = Default::default();
+    for (i, e) in log[..last_send].iter().enumerate() {
+        let occurrence = *occurrences.entry(e.key()).and_modify(|n| *n += 1).or_insert(0);
+        if e.method == "eth_sendRawTransaction" {
+            continue;
+        }
+        for (how, answer) in changes_of(chain, e, &log[..last_send], latest) {
+            let (ended, said, _, sent, written) = run(Some(Changed { key: e.key(), occurrence, answer }));
+            let class = classify(ended, &honest, &sent, written == honest_written);
+            let mut last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
+            if ended.is_none() {
+                last = format!("(still waiting after 30 s) {last}");
+            }
+            let mut differs = match class {
+                Class::OtherRefused | Class::OtherSameEffect | Class::OtherTaken => what_differs(chain, account, &honest, &sent),
+                _ => String::new(),
+            };
+            if class == Class::OtherTaken {
+                differs = format!("{differs}; storage: {}", storage_differs(chain, account, &watched, &honest_written, &written));
+            }
+            outcomes.push(Outcome { read: i, about: about(e), how, class, said: last, differs });
+        }
+    }
+
+    eprintln!("\n{what}: {} reads before the last send, {} changed runs", log[..last_send].iter().filter(|e| e.method != "eth_sendRawTransaction").count(), outcomes.len());
+    eprintln!("{:>4}  {:<44} {:<6} {:<14} last line", "read", "question", "change", "class");
+    for o in &outcomes {
+        eprintln!("{:>4}  {:<44} {:<6} {:<14} {}", o.read, o.about, format!("{:?}", o.how), format!("{:?}", o.class), &o.said[..o.said.len().min(100)]);
+        if !o.differs.is_empty() {
+            eprintln!("{:>4}  {}", "", o.differs);
+        }
+    }
+    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+    for o in &outcomes {
+        *counts.entry(format!("{:?}", o.class)).or_default() += 1;
+    }
+    let took = started.elapsed().as_secs_f64();
+    eprintln!(
+        "{what}: {}; {took:.0} s for the changed runs, {:.1} s each",
+        counts.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", "),
+        took / outcomes.len().max(1) as f64
+    );
+    outcomes
+}
+
+/// What the check found and an issue holds: the command, the selector of the call whose answer was
+/// changed, the change, and the issue. A row here is a failing class that does not fail the test
+/// until its issue is fixed, when the row goes; a row whose finding no longer shows is an error, so
+/// that the list cannot outlive the defects.
+const ACCEPTED_UNTIL_FIXED: &[(&str, &str, Change, &str)] = &[
+    // #837: the old mandate's policy read as none, or its installation as unanswered, and the
+    // rotation goes on without the carry
+    ("permission rotate", "0xc3e58978", Change::Zeros, "#837"),
+    ("permission rotate", "0x709cb1ff", Change::Empty, "#837"),
+    // #838: the old mandate's guardian read otherwise, and the new mandate gets that guardian
+    ("permission rotate", "0xf84f7076", Change::Flip, "#838"),
+];
+
+/// The test of one command: every changed run ends in a class that does not fail, but for the
+/// findings an issue holds.
+#[track_caller]
+fn no_changed_answer_is_taken(what: &str, outcomes: &[Outcome]) {
+    let accepted = |o: &Outcome| ACCEPTED_UNTIL_FIXED.iter().find(|(cmd, selector, how, _)| *cmd == what && o.about.ends_with(selector) && *how == o.how);
+    let line = |o: &Outcome| format!("read {} ({}) changed by {:?}: {:?}: {}\n      {}", o.read, o.about, o.how, o.class, o.said, o.differs);
+    let (known, failing): (Vec<&Outcome>, Vec<&Outcome>) = outcomes.iter().filter(|o| o.class.fails()).partition(|o| accepted(o).is_some());
+    for o in &known {
+        eprintln!("{what}: accepted until {} is fixed: {}", accepted(o).unwrap().3, line(o));
+    }
+    for (_, selector, how, issue) in ACCEPTED_UNTIL_FIXED.iter().filter(|(cmd, ..)| *cmd == what) {
+        assert!(
+            known.iter().any(|o| o.about.ends_with(selector) && o.how == *how),
+            "{what}: the finding of {issue} ({selector} changed by {how:?}) no longer shows: take its row out of ACCEPTED_UNTIL_FIXED"
+        );
+    }
+    let failing: Vec<String> = failing.iter().map(|o| line(o)).collect();
+    assert!(failing.is_empty(), "{what}: a changed answer made the tool sign what the honest run did not, or claim what it did not do:\n{}", failing.join("\n"));
+}
+
+/// The owner's commands under the check, each on its own chain. The recovery after a redeploy is
+/// #816's state: an earlier validator holds a key of before the redeploy and the current one the
+/// config's, so that a read answered for the wrong validator has somewhere to go.
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_owner_recover() {
+    let chain = chain_or_skip!("changed-recover");
+    let (owner, agent, recovery) = (key(1), key(2), key(4));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("rec.json", &Cfg { recovery: Some(&recovery), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    chain.ok(&["owner", "add-recovery", "--agent", &cfg]);
+    let outcomes = changed_answers(&chain, &account, "owner recover", &["owner", "recover", "--agent", &cfg]);
+    no_changed_answer_is_taken("owner recover", &outcomes);
+}
+
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_owner_recover_after_redeploy() {
+    let chain = chain_or_skip!("changed-recover-redeploy");
+    let (owner, agent, old_key, recovery) = (key(1), key(2), key(4), key(6));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let with = |name: &str, k: &Key| {
+        chain.config(name, &Cfg { recovery: Some(k), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) })
+    };
+    chain.ok(&["owner", "add-recovery", "--agent", &with("old.json", &old_key)]);
+    let after = redeployed(&chain, &["p256RecoveryValidator"], &with("new.json", &recovery), "after.json");
+    chain.ok(&["owner", "add-recovery", "--agent", &after]);
+    let outcomes = changed_answers(&chain, &account, "owner recover after a redeploy", &["owner", "recover", "--agent", &after]);
+    no_changed_answer_is_taken("owner recover after a redeploy", &outcomes);
+}
+
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_owner_add_recovery() {
+    let chain = chain_or_skip!("changed-add-recovery");
+    let (owner, agent, recovery) = (key(1), key(2), key(4));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("rec.json", &Cfg { recovery: Some(&recovery), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let outcomes = changed_answers(&chain, &account, "owner add-recovery", &["owner", "add-recovery", "--agent", &cfg]);
+    no_changed_answer_is_taken("owner add-recovery", &outcomes);
+}
+
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_owner_replace_recovery() {
+    let chain = chain_or_skip!("changed-replace-recovery");
+    let (owner, agent, first, second) = (key(1), key(2), key(4), key(6));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let with = |name: &str, k: &Key| {
+        chain.config(name, &Cfg { recovery: Some(k), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) })
+    };
+    chain.ok(&["owner", "add-recovery", "--agent", &with("first.json", &first)]);
+    let second = with("second.json", &second);
+    let outcomes = changed_answers(&chain, &account, "owner replace-recovery", &["owner", "replace-recovery", "--agent", &second]);
+    no_changed_answer_is_taken("owner replace-recovery", &outcomes);
+}
+
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_owner_remove_recovery() {
+    let chain = chain_or_skip!("changed-remove-recovery");
+    let (owner, agent, recovery) = (key(1), key(2), key(4));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("rec.json", &Cfg { recovery: Some(&recovery), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    chain.ok(&["owner", "add-recovery", "--agent", &cfg]);
+    let outcomes = changed_answers(&chain, &account, "owner remove-recovery", &["owner", "remove-recovery", "--agent", &cfg, "--leave-no-recovery"]);
+    no_changed_answer_is_taken("owner remove-recovery", &outcomes);
+}
+
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_owner_set_root() {
+    let chain = chain_or_skip!("changed-set-root");
+    let (owner, agent, recovery, new_owner) = (key(1), key(2), key(4), key(5));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("rec.json", &Cfg { recovery: Some(&recovery), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    chain.ok(&["owner", "add-recovery", "--agent", &cfg]);
+    chain.ok(&["owner", "recover", "--agent", &cfg]);
+    let validator = chain.addr("p256Validator");
+    let public_key = format!("{},{}", new_owner.x, new_owner.y);
+    let new_key = spec(&new_owner);
+    let args: Vec<&str> = vec![
+        "owner", "set-root", "--agent", &cfg, "--as-recovery", "--not-a-phone",
+        "--validator", &validator, "--retire", &validator, "--public-key", &public_key, "--new-key", &new_key,
+    ];
+    let outcomes = changed_answers(&chain, &account, "owner set-root", &args);
+    no_changed_answer_is_taken("owner set-root", &outcomes);
+}
+
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_permission_rotate() {
+    let chain = chain_or_skip!("changed-rotate");
+    let (owner, agent, agent2) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    // a token mandate that has spent: the rotation carries the count (#287), and a rotation that
+    // does not has somewhere to differ
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let mandate = |name: &str, agent: &Key, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                agent,
+                account,
+                allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": [PAYEE]}]),
+                ..base_cfg(&owner, agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&mandate("agent.json", &agent, None));
+    let cfg = mandate("pinned.json", &agent, Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(2_500_000u64) }.abi_encode()).to_string();
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer]);
+    let again = mandate("again.json", &agent2, Some(account.clone()));
+    let outcomes = changed_answers(&chain, &account, "permission rotate", &["permission", "rotate", "--agent", &again, "--old-id", "0x74657331"]);
+    no_changed_answer_is_taken("permission rotate", &outcomes);
+}
+
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_permission_revoke() {
+    let chain = chain_or_skip!("changed-revoke");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
+    let account = chain.deploy(&cfg);
+    let outcomes = changed_answers(&chain, &account, "permission revoke", &["permission", "revoke", "--agent", &cfg, "--id", "0x74657331"]);
+    no_changed_answer_is_taken("permission revoke", &outcomes);
+}
+
+/// The classes are read from what was sent and what the chain did with it, not from words.
+#[test]
+fn a_changed_run_is_classed_by_what_it_sent() {
+    let op = |nonce: &str, data: &str| OpShape { sender: "0xa".into(), nonce: nonce.into(), call_data: data.into(), paymaster: "0x".into() };
+    let tx = |ops: Vec<OpShape>, taken: Option<bool>, succeeded: bool| Sent { to: "0xe".into(), input: "0x".into(), ops, taken, ops_succeeded: succeeded, op_hashes: Vec::new() };
+    let honest = vec![tx(vec![op("0x1", "0xaa")], Some(true), true)];
+    let (same, other) = (true, false);
+    assert_eq!(classify(Some(false), &honest, &[], same), Class::Refused);
+    assert_eq!(classify(Some(true), &honest, &[], same), Class::SilentSuccess);
+    assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x1", "0xaa")], Some(true), true)], same), Class::Same);
+    // the same operation with other gas or another signature is the same operation
+    assert_eq!(classify(Some(false), &honest, &[tx(vec![op("0x1", "0xaa")], Some(false), false)], same), Class::SameNotTaken);
+    assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x2", "0xaa")], Some(false), false)], same), Class::OtherRefused);
+    assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x1", "0xbb")], Some(true), false)], same), Class::OtherRefused);
+    // another operation taken: the state it left decides
+    assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x1", "0xbb")], Some(true), true)], same), Class::OtherSameEffect);
+    assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x1", "0xbb")], Some(true), true)], other), Class::OtherTaken);
+    // a second transaction the honest run did not send, taken, and the state moved: fails too
+    assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x1", "0xaa")], Some(true), true), tx(vec![op("0x2", "0xcc")], Some(true), true)], other), Class::OtherTaken);
+    // a run killed at its limit: waiting for nothing, or for a transaction the node holds unmined
+    assert_eq!(classify(None, &honest, &[], same), Class::Hung);
+    assert_eq!(classify(None, &honest, &[tx(vec![op("0x1", "0xaa")], None, false)], same), Class::Hung);
+    // killed after a changed operation was mined: what was mined decides
+    assert_eq!(classify(None, &honest, &[tx(vec![op("0x1", "0xbb")], Some(true), true)], other), Class::OtherTaken);
+    // a typed transaction's envelope is read to its `to` and `data`
+    let (to, data) = raw_tx_to_and_data("0x02f86d0180843b9aca00850df847580082520894000000000000000000000000000000000000dead0182abcdc080a0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    assert_eq!((to.as_str(), data), ("0x000000000000000000000000000000000000dead", vec![0xab, 0xcd]));
+}
