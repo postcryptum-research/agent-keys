@@ -311,7 +311,7 @@ flowchart LR
 |---|---|---|---|
 | `AgentPolicy` | the policy Kernel knows: validation, the ERC-1271 answer, the ERC-20 and ERC-6909 rules, the native budget, periods, the per-operation sums, the leg a venue's decoder admits; the records of x402 and orders as events; a fallback whose table, in its code, sends each of its other functions to the part that holds it | by the account; anyone, for a view | a new policy at a new address, which every owner rotates to; the part kept small and stable for that reason |
 | `PolicyInstall` | the install of a mandate: its forms, the judges' pins, the allow-list and its kinds, the limits; naming a guardian and pausing a module | by `AgentPolicy`, by DELEGATECALL, in the owner's or the guardian's call | deployed on its own, before the policy, whose constructor holds it to the code hash the deployment pins: a new one means a new policy |
-| `PolicyViews` | the twenty-three views of a mandate: its limits and counters, allow-list, payee lists, venues, registrations, guardian and pauses, and what an ended installation spent | by `AgentPolicy`'s fallback, by DELEGATECALL, for anyone who asks the policy; never in validation | as `PolicyInstall` |
+| `PolicyViews` | the twenty-five views of a mandate: its limits and counters, allow-list, payee lists, venues, registrations, guardian and pauses, and what an ended installation spent, who its guardian was and what it had paused | by `AgentPolicy`'s fallback, by DELEGATECALL, for anyone who asks the policy; never in validation | as `PolicyInstall` |
 | `PolicyRecords` | the registration of an x402 authorization and of a venue's order or call, each judged like a transfer of its token and charged to its cap per operation, budget and total, its digest recorded for the ERC-1271 answer; the reclaim of an authorization that expired unused; a refund asked of a venue, measured and given back to the budget | by `AgentPolicy`, by DELEGATECALL: in validation, for a leg that calls `x402Authorize` or `orderRegister`; through the fallback, for `x402Reclaim` and `venueReclaim` | as `PolicyInstall` |
 | `PolicyStorage`, `PolicyRules`, `PolicyLedger` | one storage layout, the keys and rules the above apply, and the per-operation sums, notes and charges validation and the records share; libraries and an abstract contract, compiled into each | — | with them |
 | `IAgentPolicy` | the whole interface at the policy's address, its own functions and the parts' (interface) | by whoever binds to the policy: the tests, a successor's carry | with them |
@@ -323,7 +323,7 @@ change: the policy's own parts are fixed in its code, each held at its
 construction to the code hash the deployment pins, and every judge is
 pinned by the owner in the mandate, by address and code hash. The fallback's
 table is code too: two selectors to `PolicyInstall`, the two reclaims to
-`PolicyRecords`, the twenty-three views to `PolicyViews`, any other a revert,
+`PolicyRecords`, the twenty-five views to `PolicyViews`, any other a revert,
 and no entry point of validation or of install among them: `PolicyRecords`'
 two registrations run only from the policy's own validation. Validation
 never reaches the fallback, and of the parts it runs `PolicyRecords` alone,
@@ -452,8 +452,13 @@ read it (a shape judge's flag shares its pin's slot and costs nothing; a
 venue decoder's costs one slot on venue operations). There is no flag for
 everyone at once: validation may not read one, and so a module is stopped
 for each account that pinned it ([#251](https://github.com/postcryptum-research/agent-keys/issues/251),
-decision 2). A new installation of the id starts with no guardian and
-nothing paused. Two other levers stay: the owner rotates the module out of
+decision 2). A mandate that continues an installation, as a rotation's
+does, starts with that installation's guardian and with its pauses of the
+modules both pin, each with who set it: the install reads them from the
+policy's own record of the ended installation, or asks the instance that
+holds it, as it does for the counts (#846,
+[`CONTRACTS.md`](CONTRACTS.md)). Any other new installation starts with no
+guardian and nothing paused. Two other levers stay: the owner rotates the module out of
 the mandate, and the tools refuse a module that a deployments file marks
 as withdrawn: no mandate is installed with it and the CLI refuses the
 agent's use of it ([`DEPLOYMENTS.md`](DEPLOYMENTS.md#withdrawn-modules)). A
@@ -462,12 +467,14 @@ it, as before.
 
 The owner's side: `permission guardian` and `permission pause` in the CLI
 send both calls from the account, each tried from the account before the
-owner signs; `permission rotate` names the old permission's guardian for
-the new one in the same operation, and pauses there each module the old
-mandate had paused and the new one pins, as the owner's pause, so a
-rotation keeps both. Each is the owner's word (`--guardian`, `--paused`),
-carried where the node shows the same: a new installation starts with
-neither, and a node's answer alone would drop one or add one (#838).
+owner signs. `permission rotate` asks the owner's word on both
+(`--guardian`, `--paused`) and refuses where a node shows otherwise (#838).
+On a policy that carries them itself (#846) it sends nothing for them:
+the install has read the old installation's record, so a guardian or a
+pause a node hid goes on too, and a pause stays whose it was. From an
+instance that has no answer for them, and after `--no-carry`, it names the
+guardian for the new permission in the same operation and pauses there
+each module the owner named, as the owner's pause.
 `permission show` names the guardian and what is paused
 ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)). The owner's phone reads both calls
 on a policy its build knows to have them, and shows a guardian named or

@@ -355,7 +355,8 @@ protects against file deletion, but not against erasing the Mac or replacing the
     owner's choice. Where the old mandate's counts cannot be read the
     rotation is refused until the owner says so (#837), and what is kept
     of the old guardian and pauses is the owner's word too (`--guardian`,
-    `--paused`, #838).
+    `--paused`, #838). Where both policy instances hold the code for it,
+    the policy carries them itself, each pause as whose it was (#846).
   - A lost key does not need to be "revoked": it is dead. If the key is more likely
     "compromised than lost", rotate covers that too.
   - The owner must be available. The chain "agent key died → owner needed

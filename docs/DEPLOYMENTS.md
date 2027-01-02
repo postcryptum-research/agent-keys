@@ -189,6 +189,26 @@ the tree before the tag of `v0.1.0-pre.6`
 tree this record was written on: `contracts/src` and `foundry.toml` are as at
 that commit, so no contract's bytecode differs].
 
+**Since 2027-01-02 the source holds one thing these instances lack** [V
+`scripts/source-record.sh 3b9ce1a843149b4bc276110018a649c45d702728` on 2027-01-02, on the
+branch that added it: the bytecode of three contracts differs, `AgentPolicy`,
+`PolicyInstall` and `PolicyViews`; every other contract's is the same]. A
+mandate that continues an installation starts with that installation's
+guardian and with its pauses of the modules it keeps, each as whose pause
+it was, read by the policy from its own record
+([#846](https://github.com/postcryptum-research/agent-keys/issues/846),
+[`CONTRACTS.md`](CONTRACTS.md), "Carrying the counts over"). The five
+networks carry it with their next redeploy, which also makes the validator
+of vouchers again, since it names the policy. Until then, on every network,
+a mandate installed on these instances starts with no guardian and nothing
+paused, and `permission rotate` puts both into the rotation's own batch from
+`--guardian` and `--paused`, the owner's word held against what the node
+shows, a pause as the owner's
+([#838](https://github.com/postcryptum-research/agent-keys/issues/838)).
+The tool and the phone take an instance as one that carries them only when
+the build lists it (`BRAKE_POLICIES` in `mobile/owner-core/src/facts.rs`),
+and the list is empty until that redeploy's record.
+
 It is the divided policy (#251): a fixed policy whose install, and the
 functions `setGuardian` and `pause`, run in `PolicyInstall`, whose views run
 in `PolicyViews`, and whose registrations of x402 authorizations and of
