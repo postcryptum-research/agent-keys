@@ -619,7 +619,7 @@ name the seller and the owner's command that adds it (here for Base
 Sepolia's USDC and an illustrative seller):
 
 ```
-x402:           passed over option 0: the seller 0x000000000000000000000000000000000000b0B0 is not on the mandate's payee list for 0x036CbD53842c5426634e7929541eC2318f3dCF7e; the owner adds it with `agent-signer permission rotate --agent my-agent.json --old-id 0x78347031 --add-payee 0x036CbD53842c5426634e7929541eC2318f3dCF7e 0x000000000000000000000000000000000000b0B0`
+x402:           passed over option 0: the seller 0x000000000000000000000000000000000000b0B0 is not on the mandate's payee list for 0x036CbD53842c5426634e7929541eC2318f3dCF7e; the owner adds it with `agent-signer permission rotate --agent my-agent.json --old-id 0x78347031 --guardian <address or none> --paused <modules or none> --add-payee 0x036CbD53842c5426634e7929541eC2318f3dCF7e 0x000000000000000000000000000000000000b0B0`
 ```
 
 With no option left, the command and the tool refuse with the same words,
@@ -638,7 +638,7 @@ agent-signer x402 quote --agent my-agent.json <url> [--method <M>] [--data <json
 ```
 quote:          GET https://seller.example/report answered 402: 2 payment option(s)
 option 0:       payable: 10000 of 0x036CbD53842c5426634e7929541eC2318f3dCF7e to 0xDf52800CfeBc64951816F958c4E12fD68E4dCC22, to settle within 60 s
-option 1:       not payable: the seller 0x000000000000000000000000000000000000b0B0 is not on the mandate's payee list for 0x036CbD53842c5426634e7929541eC2318f3dCF7e; the owner adds it with `agent-signer permission rotate --agent my-agent.json --old-id 0x78347031 --add-payee 0x036CbD53842c5426634e7929541eC2318f3dCF7e 0x000000000000000000000000000000000000b0B0`
+option 1:       not payable: the seller 0x000000000000000000000000000000000000b0B0 is not on the mandate's payee list for 0x036CbD53842c5426634e7929541eC2318f3dCF7e; the owner adds it with `agent-signer permission rotate --agent my-agent.json --old-id 0x78347031 --guardian <address or none> --paused <modules or none> --add-payee 0x036CbD53842c5426634e7929541eC2318f3dCF7e 0x000000000000000000000000000000000000b0B0`
 quote:          `x402 fetch` would pay option 0, the cheapest this account can pay within the limits given
 quote:          nothing was registered, signed or paid. The budget is judged when a payment is registered: `permission spent` shows what is left
 ```
@@ -728,7 +728,9 @@ review --out <file> --close-payees` writes the config with the addresses
 the agent paid as the token's list (`"none"` where it paid nobody, its
 `x402` off), which `permission rotate --agent <file> --old-id <id>`
 installs in place; or `permission rotate --add-payee <token> <address>`
-closes it to that one address. `permission review --out` without
+closes it to that one address. Each command the line prints carries the
+two options every rotation is given, `--guardian` and `--paused`, for the
+owner to fill in. `permission review --out` without
 `--close-payees` refuses a config with an open list, since the proposal
 could not be rotated to. A token without a list and with nothing of the
 agent's naming a recipient reads `none` there `[V

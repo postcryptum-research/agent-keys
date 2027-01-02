@@ -1022,7 +1022,7 @@ fn agent_lifecycle() {
         "Give it \"payees\": [\"<address>\", …], the only addresses it may be transferred to".to_string(),
         "or \"payees\": \"none\", paid to nobody".to_string(),
         "`permission review --out <file> --close-payees` writes its config with the addresses the agent paid".to_string(),
-        format!("`permission rotate --old-id <id> --add-payee {} <address>`", counter.parse::<Address>().unwrap()),
+        format!("`permission rotate --old-id <id> --guardian <address or none> --paused <modules or none> --add-payee {} <address>`", counter.parse::<Address>().unwrap()),
     ];
     let silent = payees_as("silent.json", "0x73696c65", None);
     chain.ok(&["account", "status", "--agent", &silent]);
@@ -4668,7 +4668,9 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     assert!(said.contains(&format!("passed over option 2: {no_token_lc} is not a token this mandate pays x402 in")), "{paid}");
     assert!(said.contains(r#"passed over option 4: its amount ("0") is not a whole number above 0"#), "{paid}");
     // #514: the seller off the list is named, with the owner's command that adds it
-    let add_elsewhere = format!("agent-signer permission rotate --agent {cfg} --old-id 0x74657331 --add-payee {usdc} {ELSEWHERE}").to_lowercase();
+    // with the two options every rotation is given (#838), for the owner to fill in
+    let add_elsewhere =
+        format!("agent-signer permission rotate --agent {cfg} --old-id 0x74657331 --guardian <address or none> --paused <modules or none> --add-payee {usdc} {ELSEWHERE}").to_lowercase();
     let off_list = format!("the seller {elsewhere_lc} is not on the mandate's payee list for {usdc_lc}; the owner adds it with `{add_elsewhere}`");
     assert!(said.contains(&format!("passed over option 5: {off_list}")), "{paid}");
     assert!(!said.contains("passed over option 3") && !said.contains("passed over option 6"), "{paid}");
@@ -6875,7 +6877,7 @@ fn x402_quote_asks_a_price_and_pays_nothing_and_one_rotation_adds_several_seller
     let off_list = |config: &str, token: Address, to: &str| {
         format!(
             "the seller {to} is not on the mandate's payee list for {token}; the owner adds it with \
-             `agent-signer permission rotate --agent {config} --old-id 0x74657331 --add-payee {token} {to}`"
+             `agent-signer permission rotate --agent {config} --old-id 0x74657331 --guardian <address or none> --paused <modules or none> --add-payee {token} {to}`"
         )
     };
     const WOULD_PAY: &str = "quote:          `x402 fetch` would pay option ";
@@ -7468,6 +7470,9 @@ fn an_id_is_paid_to_a_list_or_to_nobody() {
     let shown = chain.ok(&["permission", "show", "--agent", &open, "--installed"]);
     let named = format!("  OPEN            payees of {pool} id 7: installed open, anyone the agent picks may receive it.");
     assert_eq!(shown.matches(&named).count(), 2, "from the chain and from the install:\n{shown}");
+    // the command it names is one the tool takes: a rotation is given the two options (#838)
+    let rotate = format!("rotate to it with `agent-signer permission rotate --agent {open} --old-id 0x69643032 --guardian <address or none> --paused <modules or none>`");
+    assert_eq!(shown.matches(&rotate).count(), 2, "{shown}");
     assert!(shown.contains(&format!("  ok payees          {pool} id 7 chain anyone / config anyone")), "{shown}");
 }
 
@@ -8322,6 +8327,9 @@ fn trading_orders_under_a_mandate() {
     let narrowed = chain.dir.join("trading-narrowed.json").to_string_lossy().into_owned();
     let said = chain.ok(&["permission", "review", "--agent", &cfg, "--out", &narrowed]);
     assert!(said.contains("kept:           every token: the agent registered orders"), "{said}");
+    // the command that applies the proposal is one the tool takes: a rotation is given the two options (#838)
+    let apply = format!("apply:          agent-signer permission rotate --agent {narrowed} --old-id ");
+    assert!(said.contains(&apply) && said.contains(" --guardian <address or none> --paused <modules or none> (in place: the permission keeps its id and what it spent)"), "{said}");
     let proposal: Value = serde_json::from_str(&std::fs::read_to_string(&narrowed).unwrap()).unwrap();
     assert_eq!(proposal["policy"]["tokens"].as_array().unwrap().len(), 1, "{proposal}");
     assert!(proposal["policy"]["tokens"][0]["token"].as_str().unwrap().eq_ignore_ascii_case(&usd));
@@ -15870,8 +15878,9 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
     let named = format!(
         "  OPEN            payees of {open_a}: installed open, anyone the agent picks may be paid. It keeps working, and no new mandate says so (#514). \
          To close it: `agent-signer permission review --agent {cfg} --out <file> --close-payees` writes the config with the addresses the agent \
-         paid as the list (\"none\" where it paid nobody), to rotate to with `agent-signer permission rotate --agent <file> --old-id 0x6f70656e`; \
-         or `agent-signer permission rotate --agent {cfg} --old-id 0x6f70656e --add-payee {open_a} <address>` closes it to that address"
+         paid as the list (\"none\" where it paid nobody), to rotate to with `agent-signer permission rotate --agent <file> --old-id 0x6f70656e \
+         --guardian <address or none> --paused <modules or none>`; or `agent-signer permission rotate --agent {cfg} --old-id 0x6f70656e \
+         --guardian <address or none> --paused <modules or none> --add-payee {open_a} <address>` closes it to that address"
     );
     assert_eq!(shown.matches(&named).count(), 2, "once from the chain, once from the install:\n{shown}");
     assert!(shown.contains(&format!("  ok payees          {open_a} chain anyone / config anyone")), "{shown}");

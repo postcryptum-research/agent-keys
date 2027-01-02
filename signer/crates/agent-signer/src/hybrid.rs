@@ -281,8 +281,9 @@ fn unseal(path: &std::path::Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
             WARNED.call_once(|| eprintln!(
                 "warning: {} is sealed to the enclave's P-256 key alone (a file made before 2026-12-12): on the day P-256 \
                  falls, a copy of it opens without the enclave. Replace the key: `key second` for a new one, then \
-                 `permission rotate --old-id <this permission's id>` with it in the config (experimental/hybrid/MIGRATION.md)",
-                path.display()
+                 `permission rotate --old-id <this permission's id> {}` with it in the config (experimental/hybrid/MIGRATION.md)",
+                path.display(),
+                crate::chain::ROTATE_BRAKES
             ));
         }
         hw_signer::secure_enclave::unseal(&file).with_context(|| format!("opening the sealed second key {}", path.display()))

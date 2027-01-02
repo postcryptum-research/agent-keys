@@ -837,8 +837,9 @@ impl Session {
         }
         writeln!(
             t,
-            "apply:          agent-signer permission rotate --agent {} --old-id {id} (in place: the permission keeps its id and what it spent)",
-            path.display()
+            "apply:          agent-signer permission rotate --agent {} --old-id {id} {} (in place: the permission keeps its id and what it spent)",
+            path.display(),
+            crate::chain::ROTATE_BRAKES
         )?;
         Ok(t)
     }

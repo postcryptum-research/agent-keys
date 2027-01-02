@@ -1721,7 +1721,8 @@ fn payee_forms(token: Address) -> String {
          or \"payees\": \"none\", paid to nobody: a venue may charge it, and the agent can neither transfer it nor pay x402 in \
          it. A mandate installed open stays so on chain until it is rotated: `permission review --out <file> \
          --close-payees` writes its config with the addresses the agent paid as the list, and `permission rotate --old-id <id> \
-         --add-payee {token} <address>` closes it to one"
+         {brakes} --add-payee {token} <address>` closes it to one",
+        brakes = crate::chain::ROTATE_BRAKES
     )
 }
 
