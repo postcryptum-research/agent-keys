@@ -27,6 +27,11 @@ every history of operations, reclaims and rotations, the model's histories
 replayed on the contract, what the proofs rest on and what they do not
 reach:
 [`docs/ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md).
+The product's protocols, the exchanges between the tool, a node, the chip,
+the phone, the account's modules, the venues and the record across
+deployments: the parties, what each can get wrong, what holds today and
+where, and where nothing does:
+[`docs/PROTOCOLS.md`](PROTOCOLS.md).
 The fuzzing of the contracts, the CLI and the phone's review, the lists of
 calls sent from an agent's seat through the whole stack, each rule broken
 once to see a test catch it, and the budget rules proved on the contract
