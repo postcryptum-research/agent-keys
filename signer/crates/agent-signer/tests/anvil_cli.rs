@@ -23189,18 +23189,30 @@ struct Changed {
 }
 
 /// How an answer is changed. Each is a way a node has been wrong in fact or could be: a read of
-/// nothing where something is (`Zeros`, `Empty`), a value off by a bit (`Flip`), the answer of
-/// another question of the same kind (`Swap`: #816's node, one validator's record for another's),
-/// the state of the block before (`Stale`: #783's node, a block behind), and a refusal (`Error`).
+/// nothing where something is (`Zeros`, `Empty`: `0x` for a call, `[]` for a list), a value off by
+/// a bit (`Flip`; `FlipW(w)` for word `w` of a call's answer of several words, each but the last),
+/// the answer of another question of the same kind (`Swap`: #816's node, one validator's record for
+/// another's), the state of an earlier block (`Stale(k)`: #783's node, a block behind; `k` runs over
+/// the scenario's setup, a read of a module's state being wrong by any step of it), and a refusal
+/// (`Error`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Change {
     Zeros,
     Empty,
     Flip,
+    FlipW(usize),
     Swap,
-    Stale,
+    Stale(u64),
     Error,
     Null,
+}
+
+impl Change {
+    /// Whether a change found is the one a row of `ACCEPTED_UNTIL_FIXED` names: a stale answer of
+    /// any depth is one finding, a flipped word is named by its place.
+    fn is(self, found: Change) -> bool {
+        matches!((self, found), (Change::Stale(_), Change::Stale(_))) || self == found
+    }
 }
 
 /// A node that passes everything to the chain and records it, and answers one question otherwise
@@ -23358,29 +23370,27 @@ fn sent_in(chain: &Chain, log: &[Exchange]) -> Vec<Sent> {
         .collect()
 }
 
-/// The contracts whose storage a run is judged by: the account, every contract the fixture
-/// installs and the redeployed validators. The EntryPoint is left out (its nonces and deposits
-/// move with any operation), and so are the gas wallet's balance and the block.
-fn watched(chain: &Chain, account: &str) -> Vec<String> {
-    let mut addresses: Vec<String> = chain.code["contracts"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .filter(|(name, _)| !matches!(name.as_str(), "entryPoint" | "entryPointSenderCreator"))
-        .map(|(_, c)| c["address"].as_str().unwrap().to_lowercase())
-        .collect();
-    addresses.push(account.to_lowercase());
-    addresses.extend([REDEPLOYED_INSTANT, REDEPLOYED_TIMELOCKED].map(str::to_lowercase));
-    addresses.sort();
-    addresses
+/// What a run's effect is not judged by: the EntryPoint (its nonces and deposits move with any
+/// operation), and the ether of the account, of whoever sent the transactions (the gas wallet) and
+/// of the block's beneficiary, which pay or are paid for any operation. Everything else a run's
+/// transactions wrote is its effect: every contract's storage, a token's a scenario deployed itself
+/// included, and every other address's ether.
+struct NotJudged {
+    entry_point: String,
+    account: String,
+    coinbase: String,
 }
 
-/// The storage a run's mined transactions wrote to the watched contracts, slots and their new
-/// values, less Kernel's record of the operation's own hook (`executionHook[userOpHash]`, its first
-/// state variable: written for every operation at a slot named by the operation's hash, so that two
-/// operations with other bytes always differ there, and nothing else is in it). Two runs with the
-/// same map left the account and its modules as each other did.
-fn effect_of(chain: &Chain, watched: &[String], log: &[Exchange], sent: &[Sent]) -> Written {
+/// The pseudo-slot an address's ether is kept under in a `Written`.
+const ETHER: &str = "ether";
+
+/// What a run's mined transactions wrote, by address: every storage slot with its new value and
+/// the ether (`ETHER`), but for what is not judged (`NotJudged`) and Kernel's record of the
+/// operation's own hook (`executionHook[userOpHash]`, its first state variable: written for every
+/// operation at a slot named by the operation's hash, so that two operations with other bytes
+/// always differ there, and nothing else is in it). Two runs with the same map left the chain as
+/// each other did.
+fn effect_of(chain: &Chain, not_judged: &NotJudged, log: &[Exchange], sent: &[Sent]) -> Written {
     let own_record: Vec<String> = sent
         .iter()
         .flat_map(|s| s.op_hashes.iter())
@@ -23392,14 +23402,17 @@ fn effect_of(chain: &Chain, watched: &[String], log: &[Exchange], sent: &[Sent])
         .collect();
     let mut written = Written::new();
     for tx in log.iter().filter(|e| e.method == "eth_sendRawTransaction").filter_map(|e| e.answer["result"].as_str()) {
-        for (address, slots) in storage_written(chain, tx) {
-            if !watched.contains(&address) {
+        let from = chain.rpc("eth_getTransactionByHash", json!([tx]))["from"].as_str().unwrap_or_default().to_lowercase();
+        for (address, slots) in state_written(chain, tx) {
+            if address == not_judged.entry_point {
                 continue;
             }
-            let slots = slots.into_iter().filter(|(k, _)| !own_record.contains(k));
+            let ether_not_judged = [&not_judged.account, &from, &not_judged.coinbase].contains(&&address);
+            let slots = slots.into_iter().filter(|(k, _)| !own_record.contains(k) && !(k == ETHER && ether_not_judged));
             written.entry(address).or_default().extend(slots);
         }
     }
+    written.retain(|_, slots| !slots.is_empty());
     written
 }
 
@@ -23412,12 +23425,17 @@ enum Class {
     Refused,
     /// nothing sent, and the command ended as if it had done its work
     SilentSuccess,
-    /// nothing mined, and the command was still waiting when its time was up
+    /// nothing mined, and the command was still waiting when its time was up (#840)
     Hung,
     /// the honest run's operations, taken
     Same,
+    /// the honest run's operations, taken, and the command ended with an error
+    SaidFailed,
     /// the honest run's operations, and the chain took none or they failed
     SameNotTaken,
+    /// something sent, the chain took none of it, and the command ended as if it had done its work:
+    /// the word against the chain (#783)
+    SaidDone,
     /// another operation, and the chain refused it or it failed in execution: the chain held
     OtherRefused,
     /// another operation, taken, and the account and its modules are as the honest run left them:
@@ -23429,7 +23447,7 @@ enum Class {
 
 impl Class {
     fn fails(self) -> bool {
-        matches!(self, Class::OtherTaken | Class::SilentSuccess)
+        matches!(self, Class::OtherTaken | Class::SilentSuccess | Class::SaidDone)
     }
 }
 
@@ -23444,11 +23462,20 @@ fn classify(ended: Option<bool>, honest: &[Sent], sent: &[Sent], same_state: boo
     if sent.is_empty() {
         return if ok { Class::SilentSuccess } else { Class::Refused };
     }
+    let taken = |s: &Sent| s.taken == Some(true) && (s.ops.is_empty() || s.ops_succeeded);
+    // how the command ended is looked at once something was sent: done, with nothing taken, is the
+    // word against the chain; failed, with the honest operation taken, is reported
+    if ok && !sent.iter().any(taken) {
+        return Class::SaidDone;
+    }
     let honest_shapes: Vec<_> = honest.iter().map(Sent::shape).collect();
     let same = sent.len() == honest.len() && sent.iter().zip(&honest_shapes).all(|(s, h)| &s.shape() == h);
-    let taken = |s: &Sent| s.taken == Some(true) && (s.ops.is_empty() || s.ops_succeeded);
     if same {
-        return if sent.iter().all(taken) { Class::Same } else { Class::SameNotTaken };
+        return match (sent.iter().all(taken), ok) {
+            (true, true) => Class::Same,
+            (true, false) => Class::SaidFailed,
+            (false, _) => Class::SameNotTaken,
+        };
     }
     let other_taken = sent.iter().any(|s| !honest_shapes.contains(&s.shape()) && taken(s));
     match (other_taken, same_state) {
@@ -23462,6 +23489,9 @@ fn classify(ended: Option<bool>, honest: &[Sent], sent: &[Sent], same_state: boo
 struct Outcome {
     read: usize,
     about: String,
+    /// which of its question's reads this is, counted from 0: the same call is read with other
+    /// meanings at other places of a command
+    nth: usize,
     how: Change,
     class: Class,
     said: String,
@@ -23531,9 +23561,12 @@ fn name_of(data: &str) -> String {
         .unwrap_or(selector)
 }
 
-/// The storage a mined transaction wrote, by contract: the `post` side of the node's state
-/// difference tracer, slots and their new values.
-fn storage_written(chain: &Chain, tx_hash: &str) -> Written {
+/// What a mined transaction wrote, by address: the `post` side of the node's state difference
+/// tracer, slots and their new values, and the ether under `ETHER` where it moved. A slot written
+/// to zero (an allowance taken back, a record cleared) is on the `pre` side alone, the tracer
+/// leaving empty slots out of `post`: every slot of `pre` that `post` has not is read at the
+/// transaction's block, and is a write where the value is not the one before.
+fn state_written(chain: &Chain, tx_hash: &str) -> Written {
     // asked directly: a transaction the node holds unmined is not found, and that is no failure here
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": "debug_traceTransaction", "params": [tx_hash, {"tracer": "prestateTracer", "tracerConfig": {"diffMode": true}}]}).to_string();
     let trace: Value = serde_json::from_str(&http_post(&chain.url, &body)).unwrap_or(Value::Null);
@@ -23541,9 +23574,32 @@ fn storage_written(chain: &Chain, tx_hash: &str) -> Written {
     let mut out = std::collections::BTreeMap::new();
     if let Some(post) = trace["post"].as_object() {
         for (address, change) in post {
+            let mut slots: std::collections::BTreeMap<String, String> = Default::default();
             if let Some(storage) = change["storage"].as_object() {
-                let slots = storage.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect();
+                slots.extend(storage.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())));
+            }
+            if let Some(ether) = change["balance"].as_str() {
+                slots.insert(ETHER.into(), ether.to_string());
+            }
+            if !slots.is_empty() {
                 out.insert(address.to_lowercase(), slots);
+            }
+        }
+    }
+    if let Some(pre) = trace["pre"].as_object() {
+        let block = chain.rpc("eth_getTransactionReceipt", json!([tx_hash]))["blockNumber"].clone();
+        for (address, before) in pre {
+            let Some(storage) = before["storage"].as_object() else { continue };
+            let after = trace["post"][address]["storage"].clone();
+            for (key, was) in storage {
+                if after.get(key).is_some() {
+                    continue;
+                }
+                let word = |v: &Value| U256::from_str_radix(v.as_str().unwrap_or("0").trim_start_matches("0x"), 16).unwrap_or_default();
+                let now = word(&chain.rpc("eth_getStorageAt", json!([address, key, block])));
+                if now != word(was) {
+                    out.entry(address.to_lowercase()).or_default().insert(key.clone(), format!("{now:#x}"));
+                }
             }
         }
     }
@@ -23593,10 +23649,11 @@ fn name_of_address(chain: &Chain, account: &str, address: &str) -> String {
         .unwrap_or(address)
 }
 
-/// The slots two runs wrote differently, by contract, among the account and its modules.
-fn storage_differs(chain: &Chain, account: &str, watched: &[String], honest: &Written, sent: &Written) -> String {
+/// The slots two runs wrote differently, by address, and the ether moved differently.
+fn storage_differs(chain: &Chain, account: &str, honest: &Written, sent: &Written) -> String {
     let mut lines = Vec::new();
-    for address in watched {
+    let addresses: std::collections::BTreeSet<&String> = honest.keys().chain(sent.keys()).collect();
+    for address in addresses {
         let (h, s) = (honest.get(address), sent.get(address));
         if h == s {
             continue;
@@ -23629,20 +23686,25 @@ fn about(e: &Exchange) -> String {
 
 /// The changes that apply to one honest exchange: each with the whole answer it puts in place.
 fn changes_of(chain: &Chain, e: &Exchange, honest: &[Exchange], latest: u64) -> Vec<(Change, Value)> {
-    let mut out = Vec::new();
+    let mut out: Vec<(Change, Value)> = Vec::new();
     let result = &e.answer["result"];
     match result.as_str().filter(|s| s.starts_with("0x")) {
         Some(s) => {
+            let flip_at = |at: usize| -> String {
+                let mut chars: Vec<char> = s.chars().collect();
+                let d = chars[at].to_digit(16).unwrap();
+                chars[at] = std::char::from_digit(d ^ 1, 16).unwrap();
+                chars.into_iter().collect()
+            };
             if s.len() > 2 {
                 out.push((Change::Zeros, json!({"result": format!("0x{}", "0".repeat(s.len() - 2))})));
-                let flipped = {
-                    let mut chars: Vec<char> = s.chars().collect();
-                    let last = chars.len() - 1;
-                    let d = chars[last].to_digit(16).unwrap();
-                    chars[last] = std::char::from_digit(d ^ 1, 16).unwrap();
-                    chars.into_iter().collect::<String>()
-                };
-                out.push((Change::Flip, json!({"result": flipped})));
+                out.push((Change::Flip, json!({"result": flip_at(s.len() - 1)})));
+            }
+            // a call's answer of several words: each word but the last (which `Flip` has) off by a bit
+            if e.method == "eth_call" && s.len() > 2 + 64 && (s.len() - 2) % 64 == 0 {
+                for w in 0..(s.len() - 2) / 64 - 1 {
+                    out.push((Change::FlipW(w), json!({"result": flip_at(2 + 64 * (w + 1) - 1)})));
+                }
             }
             if matches!(e.method.as_str(), "eth_call" | "eth_getCode") && s.len() > 2 {
                 out.push((Change::Empty, json!({"result": "0x"})));
@@ -23662,14 +23724,17 @@ fn changes_of(chain: &Chain, e: &Exchange, honest: &[Exchange], latest: u64) -> 
                 out.push((Change::Swap, json!({"result": h.answer["result"]})));
             }
         }
+        // a list with nothing in it: the logs a node has not
+        None if result.as_array().is_some_and(|a| !a.is_empty()) => out.push((Change::Empty, json!({"result": []}))),
         None => out.push((Change::Null, json!({"result": null}))),
     }
-    // the state of the block before, where the question names a block
-    if latest > 0 {
-        let before = format!("0x{:x}", latest - 1);
-        let stale = match e.method.as_str() {
-            "eth_blockNumber" => Some(json!({"result": before})),
-            "eth_getBlockByNumber" => {
+    // the state of an earlier block, where the question names one: every block of the scenario's
+    // setup whose answer is another than the honest one and than any already here
+    let stale = |k: u64| -> Option<Value> {
+        let before = format!("0x{:x}", latest - k);
+        match e.method.as_str() {
+            "eth_blockNumber" if k == 1 => Some(json!({"result": before})),
+            "eth_getBlockByNumber" if k == 1 => {
                 let mut p = e.params.clone();
                 p[0] = json!(before);
                 Some(json!({"result": chain.rpc(&e.method, p)}))
@@ -23685,9 +23750,12 @@ fn changes_of(chain: &Chain, e: &Exchange, honest: &[Exchange], latest: u64) -> 
                 })
             }
             _ => None,
-        };
-        if let Some(stale) = stale.filter(|s| s["result"] != e.answer["result"] || s.get("error").is_some()) {
-            out.push((Change::Stale, stale));
+        }
+    };
+    for k in 1..=latest {
+        let Some(answer) = stale(k) else { break };
+        if (answer.get("error").is_some() || answer["result"] != e.answer["result"]) && !out.iter().any(|(_, a)| *a == answer) {
+            out.push((Change::Stale(k), answer));
         }
     }
     out.push((Change::Error, json!({"error": {"code": -32000, "message": "header not found"}})));
@@ -23743,7 +23811,11 @@ fn output_through_within(chain: &Chain, rpc: &str, args: &[&str], limit: Duratio
 /// The check over one command: its honest run recorded, then one run per read and change from the
 /// same chain state. Returns every changed run's outcome; the table is printed.
 fn changed_answers(chain: &Chain, account: &str, what: &str, args: &[&str]) -> Vec<Outcome> {
-    let watched = watched(chain, account);
+    let not_judged = NotJudged {
+        entry_point: chain.addr("entryPoint").to_lowercase(),
+        account: account.to_lowercase(),
+        coinbase: chain.rpc("eth_getBlockByNumber", json!(["latest", false]))["miner"].as_str().unwrap_or_default().to_lowercase(),
+    };
     // one run: what the tool said, what it sent, and the storage its mined transactions wrote
     let run = |changed: Option<Changed>| -> (Option<bool>, String, Vec<Exchange>, Vec<Sent>, Written) {
         let snapshot = chain.rpc("evm_snapshot", json!([]));
@@ -23752,7 +23824,7 @@ fn changed_answers(chain: &Chain, account: &str, what: &str, args: &[&str]) -> V
         let (ended, said) = output_through_within(chain, &node, args, Duration::from_secs(30));
         let log = log.lock().unwrap().clone();
         let sent = sent_in(chain, &log);
-        let written = effect_of(chain, &watched, &log, &sent);
+        let written = effect_of(chain, &not_judged, &log, &sent);
         // a transaction the node holds unmined would be mined under a later run
         chain.rpc("anvil_dropAllTransactions", json!([]));
         assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
@@ -23764,6 +23836,8 @@ fn changed_answers(chain: &Chain, account: &str, what: &str, args: &[&str]) -> V
     assert!(ended == Some(true), "{what}: the honest run did not succeed:\n{said}");
     assert!(!honest.is_empty(), "{what}: the honest run sent nothing:\n{said}");
     assert!(honest.iter().all(|s| s.taken == Some(true)), "{what}: the chain did not take the honest run's transaction:\n{said}");
+    // a batch of requests would pass the node unrecorded, and a later client must not blind the check
+    assert!(log.iter().all(|e| !e.method.is_empty()), "{what}: a request without a method passed the node: {:?}", log.iter().find(|e| e.method.is_empty()).map(|e| &e.params));
     let (ended2, said2, _, again, written2) = run(None);
     assert!(ended2 == Some(true), "{what}: the honest run did not succeed the second time:\n{said2}");
     let shapes = |v: &[Sent]| v.iter().map(Sent::shape).collect::<Vec<_>>();
@@ -23775,11 +23849,13 @@ fn changed_answers(chain: &Chain, account: &str, what: &str, args: &[&str]) -> V
     let started = Instant::now();
     let mut outcomes = Vec::new();
     let mut occurrences: std::collections::HashMap<String, usize> = Default::default();
+    let mut nths: std::collections::HashMap<String, usize> = Default::default();
     for (i, e) in log[..last_send].iter().enumerate() {
         let occurrence = *occurrences.entry(e.key()).and_modify(|n| *n += 1).or_insert(0);
         if e.method == "eth_sendRawTransaction" {
             continue;
         }
+        let nth = *nths.entry(about(e)).and_modify(|n| *n += 1).or_insert(0);
         for (how, answer) in changes_of(chain, e, &log[..last_send], latest) {
             let (ended, said, _, sent, written) = run(Some(Changed { key: e.key(), occurrence, answer }));
             let class = classify(ended, &honest, &sent, written == honest_written);
@@ -23792,16 +23868,16 @@ fn changed_answers(chain: &Chain, account: &str, what: &str, args: &[&str]) -> V
                 _ => String::new(),
             };
             if class == Class::OtherTaken {
-                differs = format!("{differs}; storage: {}", storage_differs(chain, account, &watched, &honest_written, &written));
+                differs = format!("{differs}; storage: {}", storage_differs(chain, account, &honest_written, &written));
             }
-            outcomes.push(Outcome { read: i, about: about(e), how, class, said: last, differs });
+            outcomes.push(Outcome { read: i, about: about(e), nth, how, class, said: last, differs });
         }
     }
 
     eprintln!("\n{what}: {} reads before the last send, {} changed runs", log[..last_send].iter().filter(|e| e.method != "eth_sendRawTransaction").count(), outcomes.len());
-    eprintln!("{:>4}  {:<44} {:<6} {:<14} last line", "read", "question", "change", "class");
+    eprintln!("{:>4}  {:<44} {:<3} {:<9} {:<14} last line", "read", "question", "nth", "change", "class");
     for o in &outcomes {
-        eprintln!("{:>4}  {:<44} {:<6} {:<14} {}", o.read, o.about, format!("{:?}", o.how), format!("{:?}", o.class), &o.said[..o.said.len().min(100)]);
+        eprintln!("{:>4}  {:<44} {:<3} {:<9} {:<14} {}", o.read, o.about, o.nth, format!("{:?}", o.how), format!("{:?}", o.class), &o.said[..o.said.len().min(100)]);
         if !o.differs.is_empty() {
             eprintln!("{:>4}  {}", "", o.differs);
         }
@@ -23816,36 +23892,120 @@ fn changed_answers(chain: &Chain, account: &str, what: &str, args: &[&str]) -> V
         counts.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", "),
         took / outcomes.len().max(1) as f64
     );
+    where_not_looked(chain, account, what, &log[..last_send]);
     outcomes
 }
 
+/// A read matters only in a state where its honest answer is not the default, and the state is the
+/// scenario's choice. A read answered nothing (zero, empty, null) has been changed one way only,
+/// something where nothing is; one answered nothing in every scenario is a place the check has not
+/// looked the other way. Each run prints its own and, over the scenarios recorded so far in
+/// `CARGO_TARGET_TMPDIR`, those answered nothing in every one that asks them.
+fn where_not_looked(chain: &Chain, account: &str, what: &str, reads: &[Exchange]) {
+    type Nothing = std::collections::BTreeMap<String, bool>;
+    let answered_nothing = |e: &Exchange| match &e.answer["result"] {
+        Value::Null => true,
+        Value::String(s) => s.trim_start_matches("0x").chars().all(|c| c == '0'),
+        Value::Array(a) => a.is_empty(),
+        _ => false,
+    };
+    let name = |e: &Exchange| match e.method.as_str() {
+        "eth_call" => {
+            let call = &e.params[0];
+            let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+            format!("eth_call {}.{}", name_of_address(chain, account, call["to"].as_str().unwrap_or_default()), &data[..data.len().min(10)])
+        }
+        m => m.to_string(),
+    };
+    let mut own = Nothing::new();
+    for e in reads.iter().filter(|e| e.method != "eth_sendRawTransaction") {
+        let nothing = own.entry(name(e)).or_insert(true);
+        *nothing = *nothing && answered_nothing(e);
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("changed-answers");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{}.json", what.replace(' ', "-")));
+    std::fs::write(file.with_extension("tmp"), serde_json::to_string(&own).unwrap()).unwrap();
+    std::fs::rename(file.with_extension("tmp"), &file).unwrap();
+    let (mut all, mut scenarios) = (Nothing::new(), 0);
+    for f in std::fs::read_dir(&dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|x| x == "json")) {
+        let Ok(one) = serde_json::from_str::<Nothing>(&std::fs::read_to_string(f.path()).unwrap_or_default()) else { continue };
+        scenarios += 1;
+        for (k, v) in one {
+            let nothing = all.entry(k).or_insert(true);
+            *nothing = *nothing && v;
+        }
+    }
+    let list = |m: &Nothing| m.iter().filter(|(_, v)| **v).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ");
+    eprintln!("{what}: reads answered nothing in the honest run, so changed one way only: {}", list(&own));
+    eprintln!("{what}: over the {scenarios} scenario(s) recorded so far, reads answered nothing in every one that asks them: {}", list(&all));
+}
+
 /// What the check found and an issue holds: the command, the selector of the call whose answer was
-/// changed, the change, and the issue. A row here is a failing class that does not fail the test
-/// until its issue is fixed, when the row goes; a row whose finding no longer shows is an error, so
-/// that the list cannot outlive the defects.
-const ACCEPTED_UNTIL_FIXED: &[(&str, &str, Change, &str)] = &[
-    // #837: the old mandate's policy read as none, or its installation as unanswered, and the
-    // rotation goes on without the carry
-    ("permission rotate", "0xc3e58978", Change::Zeros, "#837"),
-    ("permission rotate", "0x709cb1ff", Change::Empty, "#837"),
-    // #838: the old mandate's guardian read otherwise, and the new mandate gets that guardian
-    ("permission rotate", "0xf84f7076", Change::Flip, "#838"),
+/// changed, which of that selector's reads (the same call is read with other meanings at other
+/// places of a command), the change, and the issue. A row here is a failing class that does not
+/// fail the test until its issue is fixed, when the row goes; a row whose finding no longer shows
+/// is an error, so that the list cannot outlive the defects.
+const ACCEPTED_UNTIL_FIXED: &[(&str, &str, usize, Change, &str)] = &[
+    // #837: the old mandate's policy read as none (`permissionConfig` zeros, or the length of its
+    // policy list flipped to 0), its installation as unanswered (`configs` empty) or its period as
+    // another (`period`, the first word): the rotation goes on without the carry, and the new
+    // mandate counts from zero
+    ("permission rotate", "0xc3e58978", 2, Change::Zeros, "#837"),
+    ("permission rotate", "0xc3e58978", 2, Change::FlipW(4), "#837"),
+    ("permission rotate", "0x709cb1ff", 4, Change::Empty, "#837"),
+    ("permission rotate", "0x329a5a1e", 0, Change::FlipW(0), "#837"),
+    ("permission rotate with a total", "0xc3e58978", 2, Change::Zeros, "#837"),
+    ("permission rotate with a total", "0xc3e58978", 2, Change::FlipW(4), "#837"),
+    ("permission rotate with a total", "0x709cb1ff", 4, Change::Empty, "#837"),
+    ("permission rotate with a guardian", "0xc3e58978", 2, Change::Zeros, "#837"),
+    ("permission rotate with a guardian", "0xc3e58978", 2, Change::FlipW(4), "#837"),
+    ("permission rotate with a guardian", "0x709cb1ff", 6, Change::Empty, "#837"),
+    ("permission rotate with a guardian", "0x329a5a1e", 0, Change::FlipW(0), "#837"),
+    // #838: the old mandate's guardian read otherwise, and the new mandate gets that guardian; or
+    // the guardian, or a pause, read as none (`guardian`, `paused`, or the `permissionConfig` read
+    // on the way to them), and the new mandate goes without it
+    ("permission rotate", "0xf84f7076", 0, Change::Flip, "#838"),
+    ("permission rotate with a total", "0xf84f7076", 0, Change::Flip, "#838"),
+    ("permission rotate with a guardian", "0xc3e58978", 3, Change::Zeros, "#838"),
+    ("permission rotate with a guardian", "0xc3e58978", 3, Change::FlipW(4), "#838"),
+    ("permission rotate with a guardian", "0xf84f7076", 0, Change::Zeros, "#838"),
+    ("permission rotate with a guardian", "0xf84f7076", 0, Change::Flip, "#838"),
+    ("permission rotate with a guardian", "0xf84f7076", 0, Change::Empty, "#838"),
+    ("permission rotate with a paused module", "0xf84f7076", 1, Change::Flip, "#838"),
+    ("permission rotate with a paused module", "0xc3e58978", 4, Change::Zeros, "#838"),
+    ("permission rotate with a paused module", "0xc3e58978", 4, Change::FlipW(4), "#838"),
+    ("permission rotate with a paused module", "0xc3e58978", 4, Change::Stale(0), "#838"),
+    ("permission rotate with a paused module", "0x237daf91", 0, Change::Zeros, "#838"),
+    ("permission rotate with a paused module", "0x237daf91", 0, Change::Flip, "#838"),
+    ("permission rotate with a paused module", "0x237daf91", 0, Change::Empty, "#838"),
+    ("permission rotate with an allowance to withdraw", "0xf84f7076", 0, Change::Flip, "#838"),
+    // #841: the old mandate's policy read as none, its venue's pin as none or another's, or the
+    // venue's spender as another address, and the allowance to the venue's spender stands
+    ("permission rotate with an allowance to withdraw", "0xc3e58978", 0, Change::Zeros, "#841"),
+    ("permission rotate with an allowance to withdraw", "0xc3e58978", 0, Change::FlipW(4), "#841"),
+    ("permission rotate with an allowance to withdraw", "0xc3e58978", 0, Change::Stale(0), "#841"),
+    ("permission rotate with an allowance to withdraw", "0x801a95b0", 1, Change::Zeros, "#841"),
+    ("permission rotate with an allowance to withdraw", "0x801a95b0", 1, Change::Empty, "#841"),
+    ("permission rotate with an allowance to withdraw", "0x801a95b0", 1, Change::Swap, "#841"),
+    ("permission rotate with an allowance to withdraw", "0xe8edc816", 0, Change::Zeros, "#841"),
+    ("permission rotate with an allowance to withdraw", "0xe8edc816", 0, Change::Flip, "#841"),
 ];
 
 /// The test of one command: every changed run ends in a class that does not fail, but for the
 /// findings an issue holds.
 #[track_caller]
 fn no_changed_answer_is_taken(what: &str, outcomes: &[Outcome]) {
-    let accepted = |o: &Outcome| ACCEPTED_UNTIL_FIXED.iter().find(|(cmd, selector, how, _)| *cmd == what && o.about.ends_with(selector) && *how == o.how);
-    let line = |o: &Outcome| format!("read {} ({}) changed by {:?}: {:?}: {}\n      {}", o.read, o.about, o.how, o.class, o.said, o.differs);
+    let accepted = |o: &Outcome| ACCEPTED_UNTIL_FIXED.iter().find(|(cmd, selector, nth, how, _)| *cmd == what && o.about.ends_with(selector) && *nth == o.nth && how.is(o.how));
+    let line = |o: &Outcome| format!("read {} ({} nth {}) changed by {:?}: {:?}: {}\n      {}", o.read, o.about, o.nth, o.how, o.class, o.said, o.differs);
     let (known, failing): (Vec<&Outcome>, Vec<&Outcome>) = outcomes.iter().filter(|o| o.class.fails()).partition(|o| accepted(o).is_some());
     for o in &known {
-        eprintln!("{what}: accepted until {} is fixed: {}", accepted(o).unwrap().3, line(o));
+        eprintln!("{what}: accepted until {} is fixed: {}", accepted(o).unwrap().4, line(o));
     }
-    for (_, selector, how, issue) in ACCEPTED_UNTIL_FIXED.iter().filter(|(cmd, ..)| *cmd == what) {
+    for (_, selector, nth, how, issue) in ACCEPTED_UNTIL_FIXED.iter().filter(|(cmd, ..)| *cmd == what) {
         assert!(
-            known.iter().any(|o| o.about.ends_with(selector) && o.how == *how),
-            "{what}: the finding of {issue} ({selector} changed by {how:?}) no longer shows: take its row out of ACCEPTED_UNTIL_FIXED"
+            known.iter().any(|o| o.about.ends_with(selector) && o.nth == *nth && how.is(o.how)),
+            "{what}: the finding of {issue} ({selector} read {nth} changed by {how:?}) no longer shows: take its row out of ACCEPTED_UNTIL_FIXED"
         );
     }
     let failing: Vec<String> = failing.iter().map(|o| line(o)).collect();
@@ -23953,28 +24113,44 @@ fn changed_answers_owner_set_root() {
     no_changed_answer_is_taken("owner set-root", &outcomes);
 }
 
-#[test]
-#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
-fn changed_answers_permission_rotate() {
-    let chain = chain_or_skip!("changed-rotate");
+/// A token mandate that has spent: 2,500,000 of a token to a payee, so that #287's carry has
+/// something to carry and a rotation that carries nothing has somewhere to differ. `more` adds to
+/// the token's limits (a total). Returns the account, the old mandate's config and the one the
+/// rotation goes to: another agent key, the same mandate.
+fn spent_mandate(chain: &Chain, more: Value) -> (String, String, String) {
     let (owner, agent, agent2) = (key(1), key(2), key(3));
     let counter = chain.addr("demoCounter");
-    let until = far_future(&chain);
-    // a token mandate that has spent: the rotation carries the count (#287), and a rotation that
-    // does not has somewhere to differ
+    let until = far_future(chain);
+    // a total is refused without a period (a budget without one is for the mandate's life, a total
+    // already); what follows starts a second into the period, never near its end (#499)
+    const PERIOD: u64 = 30 * 86_400;
+    let period = more.get("total").map(|_| PERIOD);
+    if period.is_some() {
+        chain.to_period_start(PERIOD);
+    }
     let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
     let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let mut token = json!({"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": [PAYEE]});
+    for (k, v) in more.as_object().into_iter().flatten() {
+        token[k] = v.clone();
+    }
     let mandate = |name: &str, agent: &Key, account: Option<String>| {
-        chain.config(
+        let path = chain.config(
             name,
             &Cfg {
                 agent,
                 account,
                 allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
-                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": [PAYEE]}]),
+                tokens: json!([token.clone()]),
                 ..base_cfg(&owner, agent, &counter, until)
             },
-        )
+        );
+        if let Some(period) = period {
+            let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            v["policy"]["period"] = json!(period);
+            std::fs::write(&path, v.to_string()).unwrap();
+        }
+        path
     };
     let account = chain.deploy(&mandate("agent.json", &agent, None));
     let cfg = mandate("pinned.json", &agent, Some(account.clone()));
@@ -23982,8 +24158,146 @@ fn changed_answers_permission_rotate() {
     let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(2_500_000u64) }.abi_encode()).to_string();
     chain.ok(&["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer]);
     let again = mandate("again.json", &agent2, Some(account.clone()));
+    (account, cfg, again)
+}
+
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_permission_rotate() {
+    let chain = chain_or_skip!("changed-rotate");
+    let (account, _, again) = spent_mandate(&chain, json!({}));
     let outcomes = changed_answers(&chain, &account, "permission rotate", &["permission", "rotate", "--agent", &again, "--old-id", "0x74657331"]);
     no_changed_answer_is_taken("permission rotate", &outcomes);
+}
+
+/// The old mandate has a guardian: the rotation carries it (#251), and a read of it answered
+/// otherwise has the other direction to go, a guardian dropped.
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_permission_rotate_with_a_guardian() {
+    let chain = chain_or_skip!("changed-rotate-guardian");
+    let (account, cfg, again) = spent_mandate(&chain, json!({}));
+    chain.ok(&["permission", "guardian", "--agent", &cfg, "--guardian", FACILITATOR]);
+    let what = "permission rotate with a guardian";
+    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--agent", &again, "--old-id", "0x74657331"]);
+    no_changed_answer_is_taken(what, &outcomes);
+}
+
+/// The mandate sets a total, which is of its life and is carried under another period too (#487).
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_permission_rotate_with_a_total() {
+    let chain = chain_or_skip!("changed-rotate-total");
+    let (account, _, again) = spent_mandate(&chain, json!({"total": "5000000000"}));
+    let what = "permission rotate with a total";
+    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--agent", &again, "--old-id", "0x74657331"]);
+    no_changed_answer_is_taken(what, &outcomes);
+}
+
+/// A module of the old mandate is paused: the mandate drives a Safe the account owns, which pins
+/// the Safe judge, and the owner paused the judge. The rotation carries the pause as the owner's
+/// (#251); a read of it answered otherwise drops it.
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_permission_rotate_with_a_paused_module() {
+    let chain = chain_or_skip!("changed-rotate-paused");
+    let (owner, agent, agent2) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let setup = setupCall {
+        _owners: vec![account.parse().unwrap()], _threshold: U256::from(1), to: Address::ZERO, data: Bytes::new(),
+        fallbackHandler: Address::ZERO, paymentToken: Address::ZERO, payment: U256::ZERO, paymentReceiver: Address::ZERO,
+    }
+    .abi_encode();
+    let created = chain.send_from(
+        FACILITATOR,
+        Some(&chain.addr("safeProxyFactory")),
+        createProxyWithNonceCall { _singleton: chain.addr("safeSingletonL2").parse().unwrap(), initializer: setup.into(), saltNonce: U256::from(7) }.abi_encode(),
+    );
+    let log = created["logs"].as_array().unwrap().iter().find(|l| l["address"].as_str().unwrap().eq_ignore_ascii_case(&chain.addr("safeProxyFactory"))).unwrap();
+    let safe = format!("0x{}", &log["data"].as_str().unwrap()[26..66]);
+    let multisend = chain.addr("multiSendCallOnly");
+    let driving = |name: &str, permission: &'static str, agent: &Key| {
+        chain.config(
+            name,
+            &Cfg {
+                permission,
+                account: Some(account.clone()),
+                allow: vec![(safe.clone(), SAFE_EXEC), (counter.clone(), INCREMENT), (multisend.clone(), MULTISEND)],
+                ..base_cfg(&owner, agent, &counter, until)
+            },
+        )
+    };
+    let cfg = driving("safe.json", "0x73616631", &agent);
+    chain.ok(&["permission", "add", "--agent", &cfg]);
+    let judge = chain.addr("safeShapes");
+    chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge]);
+    let again = driving("safe2.json", "0x73616632", &agent2);
+    let what = "permission rotate with a paused module";
+    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--agent", &again, "--old-id", "0x73616631"]);
+    no_changed_answer_is_taken(what, &outcomes);
+}
+
+/// The old mandate trades at a venue and came with the owner's allowance of the sold token to the
+/// venue's settlement; the rotation to a mandate without the venue takes the allowance back. The
+/// venue's decoder and a stand-in for its settlement are deployed as `trading_orders_under_a_mandate`
+/// deploys them, and the token is a contract the scenario deploys itself: its storage is judged like
+/// any other's, so an allowance left standing is a difference.
+#[test]
+#[ignore = "run apart: `-- --ignored changed_answers` (the CI job changed-answers)"]
+fn changed_answers_permission_rotate_with_an_allowance_to_withdraw() {
+    let chain = chain_or_skip!("changed-rotate-allowance");
+    let (owner, agent, agent2) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
+    let code = chain.rpc("eth_getCode", json!([built, "latest"]));
+    chain.rpc("anvil_setCode", json!([policy, code]));
+    let (usd, weth) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]));
+    let settlement = deploy("settlementInitCode", vec![]);
+    let decoder = deploy("cowSwapDecoderInitCode", settlement.parse::<Address>().unwrap().abi_encode());
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    const PERIOD: u64 = 30 * 86_400;
+    chain.to_period_start(PERIOD);
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let trading = chain.config(
+        "trading.json",
+        &Cfg {
+            permission: "0x74726431",
+            allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
+            account: Some(account.clone()),
+            tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "none"}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&trading).unwrap()).unwrap();
+    v["policy"]["period"] = json!(PERIOD);
+    v["policy"]["venues"] = json!([{
+        "kind": "cowswap", "decoder": decoder, "codeHash": decoder_hash.to_string(), "appData": format!("0x{}", "00".repeat(32)), "maxLife": 1800,
+        "pairs": [{"sellToken": usd, "buyToken": weth, "minBuy": "200000000000000", "perSell": "1000000"}],
+    }]);
+    std::fs::write(&trading, v.to_string()).unwrap();
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["cowSwapDecoder"] = json!(decoder);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+    chain.ok(&["permission", "rotate", "--agent", &trading, "--old-id", "0x74657331"]);
+    let plain = chain.config("plain.json", &Cfg { permission: "0x74657332", account: Some(account.clone()), ..base_cfg(&owner, &agent2, &counter, until) });
+    let what = "permission rotate with an allowance to withdraw";
+    let outcomes = changed_answers(&chain, &account, what, &["permission", "rotate", "--agent", &plain, "--old-id", "0x74726431", "--old-config", &trading]);
+    no_changed_answer_is_taken(what, &outcomes);
 }
 
 #[test]
@@ -24011,8 +24325,14 @@ fn a_changed_run_is_classed_by_what_it_sent() {
     assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x1", "0xaa")], Some(true), true)], same), Class::Same);
     // the same operation with other gas or another signature is the same operation
     assert_eq!(classify(Some(false), &honest, &[tx(vec![op("0x1", "0xaa")], Some(false), false)], same), Class::SameNotTaken);
-    assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x2", "0xaa")], Some(false), false)], same), Class::OtherRefused);
-    assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x1", "0xbb")], Some(true), false)], same), Class::OtherRefused);
+    // another operation the chain refused or that failed in execution: the chain held, and the
+    // command said so; said done, it is the word against the chain (#783)
+    assert_eq!(classify(Some(false), &honest, &[tx(vec![op("0x2", "0xaa")], Some(false), false)], same), Class::OtherRefused);
+    assert_eq!(classify(Some(false), &honest, &[tx(vec![op("0x1", "0xbb")], Some(true), false)], same), Class::OtherRefused);
+    assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x2", "0xaa")], Some(false), false)], same), Class::SaidDone);
+    assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x1", "0xaa")], Some(false), false)], same), Class::SaidDone);
+    // the honest operation taken and the command ended with an error: reported
+    assert_eq!(classify(Some(false), &honest, &[tx(vec![op("0x1", "0xaa")], Some(true), true)], same), Class::SaidFailed);
     // another operation taken: the state it left decides
     assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x1", "0xbb")], Some(true), true)], same), Class::OtherSameEffect);
     assert_eq!(classify(Some(true), &honest, &[tx(vec![op("0x1", "0xbb")], Some(true), true)], other), Class::OtherTaken);
@@ -24023,6 +24343,8 @@ fn a_changed_run_is_classed_by_what_it_sent() {
     assert_eq!(classify(None, &honest, &[tx(vec![op("0x1", "0xaa")], None, false)], same), Class::Hung);
     // killed after a changed operation was mined: what was mined decides
     assert_eq!(classify(None, &honest, &[tx(vec![op("0x1", "0xbb")], Some(true), true)], other), Class::OtherTaken);
+    // a row of the accepted list names a stale answer of any depth, and a flipped word by its place
+    assert!(Change::Stale(1).is(Change::Stale(7)) && Change::FlipW(4).is(Change::FlipW(4)) && !Change::FlipW(4).is(Change::FlipW(3)));
     // a typed transaction's envelope is read to its `to` and `data`
     let (to, data) = raw_tx_to_and_data("0x02f86d0180843b9aca00850df847580082520894000000000000000000000000000000000000dead0182abcdc080a0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
     assert_eq!((to.as_str(), data), ("0x000000000000000000000000000000000000dead", vec![0xab, 0xcd]));
