@@ -71,8 +71,9 @@ struct AgentArgs {
     /// Agent account config (keys, mandate, deployments).
     #[arg(long)]
     agent: PathBuf,
-    /// Optional .env with BASE_SEPOLIA_RPC_URL, GAS_WALLET_KEYFILE, BUNDLER_URL, GAS_TOKEN_PAYMASTER and
-    /// RPC_TIMEOUT_SECS (the most one RPC or bundler request may take; 120 by default).
+    /// Optional .env with BASE_SEPOLIA_RPC_URL, GAS_WALLET_KEYFILE, BUNDLER_URL, GAS_TOKEN_PAYMASTER,
+    /// RPC_TIMEOUT_SECS (the most one RPC or bundler request may take; 120 by default) and
+    /// TX_WAIT_SECS (the most a transaction sent from the gas wallet is waited for; 300 by default).
     #[arg(long)]
     env_file: Option<PathBuf>,
     /// Deliver operations through this ERC-4337 bundler RPC instead of our
