@@ -465,7 +465,10 @@ send both calls from the account, each tried from the account before the
 owner signs; `permission rotate` names the old permission's guardian for
 the new one in the same operation, and pauses there each module the old
 mandate had paused and the new one pins, as the owner's pause, so a
-rotation keeps both; `permission show` names the guardian and what is paused
+rotation keeps both. Each is the owner's word (`--guardian`, `--paused`),
+carried where the node shows the same: a new installation starts with
+neither, and a node's answer alone would drop one or add one (#838).
+`permission show` names the guardian and what is paused
 ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)). The owner's phone reads both calls
 on a policy its build knows to have them, and shows a guardian named or
 removed, a pause lifted, and a pause for another account's mandate as rows

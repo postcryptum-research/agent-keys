@@ -1150,9 +1150,9 @@ enum PermissionCmd {
     /// Name the guardian of a permission's mandate, or remove it with
     /// `--guardian none` (root operation signed by the owner key). The
     /// guardian may pause a shape judge or a venue of that mandate and lift
-    /// the pause; it cannot widen the mandate (#251). `permission rotate`
-    /// carries it over to the new permission; `permission add` starts with
-    /// none.
+    /// the pause; it cannot widen the mandate (#251). `permission rotate
+    /// --guardian <address>` carries it over to the new permission (#838);
+    /// `permission add` starts with none.
     Guardian {
         #[command(flatten)]
         agent: AgentArgs,
@@ -1189,8 +1189,9 @@ enum PermissionCmd {
     },
     /// Replace permission `old_id` with the one the config describes — new
     /// agent key and/or mandate — in one root operation. Pin `account` in
-    /// the config first. A guardian of the old permission is named for the
-    /// new one in the same operation (#251).
+    /// the config first. The old permission's guardian and its pauses go on
+    /// with the new one in the same operation (#251), as `--guardian` and
+    /// `--paused` name them: both are asked for at every rotation (#838).
     Rotate {
         #[command(flatten)]
         agent: AgentArgs,
@@ -1205,12 +1206,29 @@ enum PermissionCmd {
         #[arg(long)]
         old_config: Option<PathBuf>,
         /// Start the new permission's budgets and totals from zero. By
-        /// default it starts from what the old one spent, where both
-        /// policies take that (#287): a rotation does not refill a budget
-        /// within its period. Under another period only the totals are
-        /// carried (#487).
+        /// default it starts from what the old one spent (#287): a rotation
+        /// does not refill a budget within its period, and one whose old
+        /// permission cannot be read for what it spent is refused, since
+        /// this is the only word for a start from zero (#837). It is the
+        /// way off a policy from before #287. Under another period only the
+        /// totals are carried (#487).
         #[arg(long)]
         no_carry: bool,
+        /// The old permission's guardian, kept for the new one: its address,
+        /// or `none` to rotate without one. The owner's word, not the
+        /// node's (#838): the rotation is refused where the node shows
+        /// another guardian than the address given, and without this option
+        /// it is refused with what the node shows.
+        #[arg(long, value_name = "ADDRESS|none")]
+        guardian: Option<String>,
+        /// The modules of the new mandate (its shape judge, its venues'
+        /// decoders) whose pause under the old permission is kept: their
+        /// addresses separated by commas, or `none`. The node must show
+        /// exactly those paused, else the rotation is refused with both: a
+        /// rotation neither drops a pause nor adds one (#838). To rotate
+        /// without a pause, lift it first (`permission pause --lift`).
+        #[arg(long, value_name = "MODULE[,MODULE]|none")]
+        paused: Option<String>,
         /// Add one payee to a token's payee list (#514): the config with the
         /// token's list and this address is rotated to, and written over the
         /// config once the rotation is included (not with `--dry-run`). The
@@ -2912,8 +2930,9 @@ async fn run() -> Result<()> {
                 let done = if lift { "pause lifted" } else { "paused" };
                 println!("{module} in {perm}: {done}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, add_payee, add_payees, from_block, leave_unread_allowances, sponsored, dry_run } => {
+            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, guardian, paused, add_payee, add_payees, from_block, leave_unread_allowances, sponsored, dry_run } => {
                 let unread = chain::Unread { from_block, leave: leave_unread_allowances };
+                let brakes = chain::Brakes::parse(guardian.as_deref(), paused.as_deref())?;
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
                 // `--add-payee` and `--add-payees`: the widened config is what is rotated to, and written once that is on chain
                 let mut adding = add_payee
@@ -2952,10 +2971,10 @@ async fn run() -> Result<()> {
                 }
                 if dry_run {
                     println!("account:  {}", s.account);
-                    println!("callData: {}", s.rotate_calldata(parse_permission_id(&old_id)?, old.as_ref(), !no_carry, unread).await?);
+                    println!("callData: {}", s.rotate_calldata(parse_permission_id(&old_id)?, old.as_ref(), !no_carry, &brakes, unread).await?);
                     return Ok(());
                 }
-                let inc = s.rotate_permission(parse_permission_id(&old_id)?, old.as_ref(), !no_carry, sponsored, unread).await?;
+                let inc = s.rotate_permission(parse_permission_id(&old_id)?, old.as_ref(), !no_carry, &brakes, sponsored, unread).await?;
                 println!(
                     "rotated {old_id} -> {}: tx {} (block {}, {} gas)",
                     s.cfg.permission_id, inc.tx, inc.block, inc.gas_used

@@ -119,7 +119,8 @@ exits with 2 once either is 80% used, so that a scheduler can tell you.
   the owner removes that key and withdraws at the exchange.
 - **To raise or renew it,** the owner installs a new mandate in its place with
   `permission rotate`. What was spent is carried over unless the owner says
-  otherwise ([a total](AGENT_CONFIG.md#a-total-over-the-mandates-life)).
+  otherwise (`--no-carry`), and a rotation that cannot read it is refused
+  ([a total](AGENT_CONFIG.md#a-total-over-the-mandates-life)).
 
 ## What was run
 
