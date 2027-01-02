@@ -243,6 +243,24 @@ jobs:
         working-directory: .
         run: scripts/phone-reach.sh --self-test
 
+  # The changed-answer check (docs/FUZZING.md, "The tool against its node"):
+  # each owner command run once per read of its node with that one answer
+  # changed, and what it signed compared with the honest run's. Slow, so on
+  # its own beside the suite's two runs above, and without the ERC-7562
+  # tracer: its operations are the ones those runs already trace.
+  changed-answers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/foundry
+      - name: every owner command, one read changed at a time
+        working-directory: signer
+        run: |
+          cargo test --locked -p agent-signer --features insecure-software-keys --test anvil_cli \
+            -- --ignored --test-threads 4 changed_answers
+
   # A short run of every Rust fuzz target from its seeds (docs/FUZZING.md):
   # enough to see that the targets build and that no seed or near neighbour
   # breaks a rule. The long runs are made by hand.

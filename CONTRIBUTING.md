@@ -30,6 +30,10 @@ cd ../../scripts/erc7562 && npm install && npm run check
 - `forge test` rewrites `contracts/benchmarks/gas.json`. Restore it unless the change is about gas.
 - Each `anvil_cli` test starts a local chain. If several fail with "anvil did not start", run them with
   `-- --test-threads 2`.
+- The changed-answer check (`changed_answers_*` in `anvil_cli`, [`docs/FUZZING.md`](docs/FUZZING.md#the-tool-against-its-node-the-changed-answer-check-834))
+  runs a command once per read of its node with that one answer changed. It is slow and runs apart:
+  `cargo test -p agent-signer --features insecure-software-keys --test anvil_cli -- --ignored changed_answers`;
+  in CI the job `changed-answers`.
 - Tests on real hardware are `--features <backend> -- --ignored` and need the device: see the platform's page
   in [`docs/`](docs/) (`WINDOWS.md`, `SECURE_ENCLAVE.md`, `TROPIC01.md`, `YUBIKEY.md`).
 
