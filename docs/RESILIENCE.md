@@ -352,7 +352,10 @@ protects against file deletion, but not against erasing the Mac or replacing the
 - **Nuances:**
   - `permission rotate` carries the spent amounts over within the period
     (#287); with `--no-carry` the new mandate starts from zero — the
-    owner's choice.
+    owner's choice. Where the old mandate's counts cannot be read the
+    rotation is refused until the owner says so (#837), and what is kept
+    of the old guardian and pauses is the owner's word too (`--guardian`,
+    `--paused`, #838).
   - A lost key does not need to be "revoked": it is dead. If the key is more likely
     "compromised than lost", rotate covers that too.
   - The owner must be available. The chain "agent key died → owner needed

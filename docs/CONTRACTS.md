@@ -556,9 +556,13 @@ canonical encodings only [V source].
     ended installation. Both revert `NotEnded` otherwise. Instances
     deployed before 2026-12-03 have neither view, so a carry is from the
     instance of that day on ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
-  - `permission rotate` writes the form by default where both policies
-    answer, with the old permission's epoch now in force (it ends in the
-    same batch); `--no-carry` starts from zero. The phone's review shows
+  - `permission rotate` writes the form by default, with the old
+    permission's epoch now in force (it ends in the same batch). The
+    policy cannot know that a plain install should have named a
+    predecessor, so the tool does not choose the plain form on a node's
+    answer: where the old installation is not shown, or a policy does not
+    answer for an ended one, the rotation is refused, and `--no-carry`,
+    the owner's word, is the one way to a start from zero (#837). The phone's review shows
     the predecessor ([`AGENT_CONFIG.md`](AGENT_CONFIG.md),
     [`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)).
   - A carried window that starts at or after the mandate's own last second

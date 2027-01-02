@@ -2033,7 +2033,37 @@ installed mandate has, what allowance is left, what the decoder says of the conf
 revokes with a config that names neither the venue's terms nor its token, and gives
 the decoder terms it no longer takes: they stop what installs them, and the mandate
 is still read and removed. `jobs_paid_through_an_escrow_under_a_mandate` holds the
-last for another decoder. What is taken out of a printed text as a key is held by a
+last for another decoder.
+
+An answer that is wrong is another matter than one that fails, and a rotation
+decided three things by single answers (#837, #838, #841): whether the new
+mandate counts on from the old one, whether the old guardian and pauses go with
+it, and which allowances are taken back. `node_changing` gives the `k`-th read of
+one view another answer and every other read the chain's, and the tests walk `k`
+until the command no longer makes such a read. Each run must end in one of two
+ways, refused with nothing sent or with what the honest run leaves:
+`one_wrong_answer_about_the_old_mandate_changes_no_rotation` for the policy named,
+the installation, the two answers for an ended one, the period and the guardian,
+`safe_guarded` for a guardian and a pause that the node hides, and
+`trading_orders_under_a_mandate` for the policy named, the venue's pin and the
+decoder's spender, with `a_paymasters_allowance_comes_and_goes_with_its_mandate`
+for a node that says no allowance is left.
+
+| Rule broken | Caught by |
+|---|---|
+| an installation that is not shown starts the new mandate from zero | `one_wrong_answer_about_the_old_mandate_changes_no_rotation` |
+| a policy that does not answer for an ended installation, the old one's or the new one's, starts it from zero | the same |
+| the period the node names chooses whether the predecessor is named | the same |
+| without the owner's two words, the guardian and the pauses the node shows are carried | the same |
+| a module that is none of the new mandate's is taken as a pause | the same |
+| the guardian the owner names is carried whatever the node shows | `safe_guarded` |
+| the pauses the owner names are carried whatever the node shows | `safe_guarded` |
+| a permission said to be installed with no policy leaves nothing to take back | `trading_orders_under_a_mandate` |
+| a venue with no pin, by the node's answer, is passed over though a config names it | the same |
+| the decoder's spender is not held against the policy's record | the same |
+| a venue's allowance is set to zero only where the node shows one | the same |
+| a config's own venues are not counted at the revocation of its permission | the same |
+| a billing paymaster's allowance is set to zero only where the node shows one | `a_paymasters_allowance_comes_and_goes_with_its_mandate` | What is taken out of a printed text as a key is held by a
 unit test beside `redact` in `chain.rs`: a URL with a line break or a space around it,
 one the HTTP client writes anew, an empty one, and a test network's id, which is no
 key.

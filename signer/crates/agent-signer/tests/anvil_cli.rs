@@ -863,7 +863,7 @@ fn a_revoked_permission_is_added_again_not_rotated() {
     let cfg = chain.config("agent.json", &base);
     // before the account exists the rotation never reaches the chain's read: an unpinned config
     // and a pinned address with nothing there are each refused in a sentence
-    let why = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     assert!(why.contains("pin the deployed account in the config"), "{why}");
     let nowhere = chain.config(
         "nowhere.json",
@@ -872,18 +872,18 @@ fn a_revoked_permission_is_added_again_not_rotated() {
             tokens: Value::Null, ..base
         },
     );
-    let why = chain.fails(&["permission", "rotate", "--agent", &nowhere, "--old-id", "0x74657331"]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &nowhere, "--old-id", "0x74657331"]);
     assert!(why.contains("but nothing is deployed there"), "{why}");
     let account = chain.deploy(&cfg);
     chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x74657331"]);
     chain.fails(&["demo", "--agent", &cfg]);
 
     let again = chain.config("again.json", &Cfg { agent: &agent2, account: Some(account.clone()), ..base });
-    let why = chain.fails(&["permission", "rotate", "--agent", &again, "--old-id", "0x74657331"]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &again, "--old-id", "0x74657331"]);
     assert!(why.contains("permission 0x74657331 is not installed on this account"), "{why}");
     assert!(why.contains("`permission add`") && !why.contains("userOpHash"), "said before anything is signed: {why}");
     // an id never added is refused the same way
-    let why = chain.fails(&["permission", "rotate", "--agent", &again, "--old-id", "0x6e657665"]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &again, "--old-id", "0x6e657665"]);
     assert!(why.contains("permission 0x6e657665 is not installed on this account"), "{why}");
 
     chain.ok(&["permission", "add", "--agent", &again]);
@@ -1034,7 +1034,7 @@ fn agent_lifecycle() {
     assert!(refused.contains("says \"payees\": \"anyone\", under which the agent picks who is paid, and no new mandate says so"), "{refused}");
     assert!(forms.iter().all(|f| refused.contains(f.as_str())), "{refused}");
     // nor a rotation to it
-    let refused = chain.fails(&["permission", "rotate", "--agent", &open, "--old-id", "0x6c697374", "--dry-run"]);
+    let refused = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &open, "--old-id", "0x6c697374", "--dry-run"]);
     assert!(refused.contains("says \"payees\": \"anyone\""), "{refused}");
     // "none" beside a transfer of the token, which would name the recipient: refused
     let refused = chain.fails(&["permission", "add", "--agent", &payees_as("none.json", "0x6e6f6e65", Some(json!("none")))]);
@@ -1093,7 +1093,7 @@ fn agent_lifecycle() {
         "rotated.json",
         &Cfg { agent: &agent2, permission: "0x74657332", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
     );
-    chain.ok(&["permission", "rotate", "--agent", &rotated, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &rotated, "--old-id", "0x74657331"]);
     chain.fails(&["demo", "--agent", &pinned]);
     let before = chain.counter();
     chain.ok(&["demo", "--agent", &rotated]);
@@ -1105,7 +1105,7 @@ fn agent_lifecycle() {
         "in-place.json",
         &Cfg { agent: &agent3, permission: "0x74657332", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
     );
-    let replaced = chain.ok(&["permission", "rotate", "--agent", &in_place, "--old-id", "0x74657332"]);
+    let replaced = chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &in_place, "--old-id", "0x74657332"]);
     assert!(replaced.contains("carried over from 0x74657332"), "{replaced}");
     chain.fails(&["demo", "--agent", &rotated]);
     let before = chain.counter();
@@ -3172,7 +3172,7 @@ fn a_rotation_is_compared_with_the_mandate_it_replaces() {
     let rotate = |url: Option<&str>, cfg: &str, old: &str, more: &[&str]| {
         let _ = std::fs::remove_file(&qr_file);
         let sim = phone_simulator_keeping(qr_file.clone(), key(7), "sign", Duration::ZERO, store.clone());
-        let args = [&["permission", "rotate", "--agent", cfg, "--old-id", old], &session[..], more].concat();
+        let args = [&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", cfg, "--old-id", old], &session[..], more].concat();
         let out = match url {
             Some(url) => chain.output_through(url, &args),
             None => chain.cli(&args),
@@ -3847,7 +3847,7 @@ fn phone_owner_real_device() {
     eprintln!(
         "\nNow a rotation of that permission onto itself: scan the QR below. \"Against the mandate it replaces\" says that\nnothing loosens, compared with what this phone signed before, and Sign does not ask a second time.\n"
     );
-    let status = run(&["permission", "rotate", "--agent", &cfg2, "--old-id", "0x74657332"]);
+    let status = run(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg2, "--old-id", "0x74657332"]);
     assert!(status.success(), "the phone-signed rotation failed");
 
     // 4. on request: the phone hands root on, here back to the software key
@@ -4796,14 +4796,14 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     assert!(spent(1_900_000) && balance(ELSEWHERE).is_zero(), "nothing registered, nothing paid");
     // the owner's step: `--dry-run` prints the batch and leaves the config as it was
     let before = std::fs::read_to_string(&cfg).unwrap();
-    let add: [&str; 9] = ["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331", "--add-payee", &usdc, ELSEWHERE];
+    let add: [&str; 13] = ["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331", "--add-payee", &usdc, ELSEWHERE];
     let dry = chain.ok(&[&add[..], &["--dry-run"][..]].concat());
     assert!(dry.contains("callData: 0x"), "{dry}");
     assert_eq!(std::fs::read_to_string(&cfg).unwrap(), before, "a dry run writes nothing");
     // refused: a token the mandate does not limit, an address listed already
-    let why = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331", "--add-payee", NO_TOKEN, ELSEWHERE]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331", "--add-payee", NO_TOKEN, ELSEWHERE]);
     assert!(why.to_lowercase().contains(&format!("the mandate does not limit {no_token_lc}")), "{why}");
-    let why = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331", "--add-payee", &usdc, PAYEE]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331", "--add-payee", &usdc, PAYEE]);
     assert!(why.contains("is on the payee list of") && why.contains("already; nothing to rotate"), "{why}");
     // the rotation: the list widened by the one address, written to the config, the counts carried
     let rotated = chain.ok(&add);
@@ -6107,6 +6107,18 @@ fn x402_an_odd_answer_charges_nothing_and_a_failed_payment_keeps_what_was_known(
     }
     assert!(heard.lock().unwrap().is_empty() && spent(0));
 
+    // ---- #836: on an unencrypted connection to another machine nothing says the price came from the
+    // seller. Such a URL is refused before anything is sent (the name is of no machine), and a redirect
+    // that leads to one is not followed. On this machine http stays: every seller above is reached so
+    let leads = http_stub(|_| Some("HTTP/1.1 307 Temporary Redirect\r\nLocation: http://seller.example/paid\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()));
+    for asked in ["fetch", "quote"] {
+        let said = chain.fails(&["x402", asked, "--agent", &cfg, "http://seller.example/paid"]);
+        assert!(said.contains("the URL is not https") && said.contains("nothing was fetched"), "{said}");
+        let said = chain.fails(&["x402", asked, "--agent", &cfg, &leads]);
+        assert!(said.contains("a redirect led to http://seller.example/paid, which is not https") && said.contains("It was not followed"), "{said}");
+    }
+    assert!(spent(0));
+
     // ---- a POST that a 301, 302 or 303 would turn into a GET is not sent on: the price would be the GET's.
     // A 307 keeps the request, and a GET goes on as before. A fragment is no redirect
     let moves = |code: u16, to: &str| {
@@ -6397,7 +6409,7 @@ fn a_config_that_can_no_longer_be_installed_finds_the_account_it_made() {
     v["account"] = json!(account);
     let pinned = chain.dir.join("pinned.json");
     std::fs::write(&pinned, v.to_string()).unwrap();
-    let (ok, said) = through(&["permission", "rotate", "--agent", pinned.to_str().unwrap(), "--old-id", "0x74657331"]);
+    let (ok, said) = through(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", pinned.to_str().unwrap(), "--old-id", "0x74657331"]);
     assert!(!ok && said.contains("does not answer `total`"), "{said}");
     let (ok, said) = through(&["permission", "revoke", "--agent", &cfg, "--id", "0x74657331"]);
     assert!(ok, "{said}");
@@ -7074,7 +7086,7 @@ fn x402_quote_asks_a_price_and_pays_nothing_and_one_rotation_adds_several_seller
         std::fs::write(&path, text).unwrap();
         path.to_str().unwrap().to_string()
     };
-    let rotate: [&str; 6] = ["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"];
+    let rotate: [&str; 10] = ["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"];
     let entry = |token: &str, payee: &str| json!({"token": token, "payee": payee});
     let faults: [(&str, &str, String); 5] = [
         (NO_TOKEN, THIRD, format!("the mandate does not limit {NO_TOKEN}")),
@@ -7354,7 +7366,7 @@ fn a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents() {
     assert!(shown.contains(&format!("     payees          {kept_a}: none, paid to nobody")), "{shown}");
     assert!(!shown.contains("OPEN"), "{shown}");
     // the owner cannot widen it by a payee
-    let refused = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x6e6f6e65", "--add-payee", &kept, PAYEE]);
+    let refused = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x6e6f6e65", "--add-payee", &kept, PAYEE]);
     assert!(refused.contains("is paid to nobody (\"payees\": \"none\"); a payee there needs a transfer of the token or x402"), "{refused}");
 
     // the agent: a transfer of it, and an x402 registration in it, refused by the policy
@@ -7531,7 +7543,7 @@ fn a_review_closes_an_ids_open_payee_list() {
     assert_eq!(targets, vec![pool], "the transfer the agent made, and nothing unused");
 
     // the proposal is one the rotation takes: before #605 it was refused, the id still open
-    chain.ok(&["permission", "rotate", "--agent", &out, "--old-id", "0x72696431"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &out, "--old-id", "0x72696431"]);
     let shown = chain.ok(&["permission", "show", "--agent", &out, "--installed", "--check"]);
     assert!(!shown.contains("OPEN") && shown.contains(&format!("  ok payee           {pool} id 7 -> {payee}")), "{shown}");
     assert!(transfer(&out, PAYEE, "7").status.success(), "the agent still pays who it paid");
@@ -7547,7 +7559,7 @@ fn a_review_closes_an_ids_open_payee_list() {
     let narrowed: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
     let ids = narrowed["policy"]["tokenIds"].as_array().unwrap();
     assert!(ids[0]["payees"].is_array() && ids[1].get("payees").is_none(), "{ids:?}");
-    let why = chain.fails(&["permission", "rotate", "--agent", &out, "--old-id", "0x72696432"]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &out, "--old-id", "0x72696432"]);
     assert!(why.contains(&format!("tokenIds: {pool} id 8 does not say who it may be paid to")), "{why}");
 }
 
@@ -8266,7 +8278,7 @@ fn trading_orders_under_a_mandate() {
     assert!(early.contains("the owner gives the allowance with the mandate"), "{early}");
 
     // the owner's one operation: the old permission out, the trading one in, the allowance given
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     assert!(allowance() >= U256::from(300_000_000u64), "{}", allowance());
     let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
     assert!(shown.contains("ok period") && shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
@@ -8353,14 +8365,14 @@ fn trading_orders_under_a_mandate() {
     v["policy"]["period"] = json!(0);
     let no_period = chain.dir.join("no-period.json");
     std::fs::write(&no_period, v.to_string()).unwrap();
-    let why = chain.fails(&["permission", "rotate", "--agent", &no_period.display().to_string(), "--old-id", "0x74726431"]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &no_period.display().to_string(), "--old-id", "0x74726431"]);
     assert!(why.contains("no budget period"), "{why}");
     // a period of one second: the policy would install it and never validate under it, so what
     // installs it is refused before anything is built
     v["policy"]["period"] = json!(1);
     let one_second = chain.dir.join("one-second.json");
     std::fs::write(&one_second, v.to_string()).unwrap();
-    let why = chain.fails(&["permission", "rotate", "--agent", &one_second.display().to_string(), "--old-id", "0x74726431"]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &one_second.display().to_string(), "--old-id", "0x74726431"]);
     assert!(why.contains("is 1 second") && why.contains("at least 2 seconds"), "{why}");
 
     // a new period, a new budget; but the venue's allowance is one budget and no more,
@@ -8398,7 +8410,7 @@ fn trading_orders_under_a_mandate() {
         &Cfg { permission: "0x706c6e31", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
     );
     // A rotation with such a config is refused until the old config is given; nothing is sent.
-    let out = chain.cli(&["permission", "rotate", "--agent", &plain, "--old-id", "0x74726431"]);
+    let out = chain.cli(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &plain, "--old-id", "0x74726431"]);
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(!out.status.success() && err.contains("--old-config"), "{err}");
     assert_eq!(allowance(), U256::from(100_000_000u64));
@@ -8416,12 +8428,17 @@ fn trading_orders_under_a_mandate() {
     let word = |a: &str| hex::encode(a.parse::<Address>().unwrap().into_word());
     let pinned = format!("{}{}{:0<64}{}", selector("venue(address,bytes32,address)"), word(&account), "74726431", word(&decoder));
     let left = format!("{}{}", selector("allowance(address,address)"), word(&account));
-    for asked in [pinned, left] {
-        let out = chain.output_through(&busy(asked.clone()), &["permission", "revoke", "--agent", &plain, "--id", "0x74726431"]);
-        let err = String::from_utf8_lossy(&out.stderr).to_string();
-        assert!(!out.status.success() && err.contains("over the limit of requests"), "{asked}: {err}");
-        assert_eq!(allowance(), U256::from(100_000_000u64));
-    }
+    let out = chain.output_through(&busy(pinned), &["permission", "revoke", "--agent", &plain, "--id", "0x74726431"]);
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success() && err.contains("over the limit of requests"), "{err}");
+    assert_eq!(allowance(), U256::from(100_000_000u64));
+    // How much is left to the spender is no longer asked of a venue that takes an allowance: it is
+    // set to zero unread, since a "none" from the node would leave it standing (#841). So the node
+    // that cannot answer that question holds nothing up
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let out = chain.output_through(&busy(left), &["permission", "revoke", "--agent", &plain, "--id", "0x74726431"]);
+    assert!(out.status.success() && allowance().is_zero(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
     // A revocation is not held up by a config without the terms: it is the owner's move when the
     // agent's machine is lost. The installed mandate names every token it limits, so the
     // allowance is taken back with a config that names neither the venue nor the token.
@@ -8430,7 +8447,7 @@ fn trading_orders_under_a_mandate() {
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(out.status.success(), "{err}");
     let (said, spender) = (err.to_lowercase(), settlement.to_lowercase());
-    assert!(said.contains(&format!("checked for an allowance to its spender {spender}: {}. every token", usd.to_lowercase())), "{err}");
+    assert!(said.contains(&format!("the allowance to its spender {spender} is set to zero for: {}. every token", usd.to_lowercase())), "{err}");
     assert!(!err.contains("left standing") && allowance().is_zero(), "{err}");
     chain.fails(&["demo", "--agent", &cfg]);
     assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
@@ -8442,7 +8459,7 @@ fn trading_orders_under_a_mandate() {
         let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
         (request["method"] == "eth_call" && data.starts_with(&refuses)).then(|| json!({"error": {"code": 3, "message": "execution reverted", "data": "0x"}}))
     });
-    let out = chain.output_through(&changed, &["permission", "rotate", "--agent", &cfg, "--old-id", "0x74726431"]);
+    let out = chain.output_through(&changed, &["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74726431"]);
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(!out.status.success() && err.contains("Error: the venue decoder") && err.contains("refuses this config's terms for it (`checkConfig`)"), "{err}");
     assert_eq!(allowance(), U256::from(100_000_000u64));
@@ -8475,8 +8492,53 @@ fn trading_orders_under_a_mandate() {
     chain.fails(&["demo", "--agent", &cfg]);
     assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
     assert_eq!(allowance(), U256::from(100_000_000u64));
+    // No allowance is left standing on one answer of the node (#841; the check of #834). Each read
+    // of the old mandate's policy, of the venue's pin and of the decoder's spender is answered
+    // otherwise in turn: the removal is then refused with nothing sent, or takes the allowance back
+    let away = ["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &plain, "--old-id", "0x74726431", "--old-config", &cfg];
+    let words = |n: usize| json!({ "result": format!("0x{}", "00".repeat(32 * n)) });
+    let changed = [
+        ("permissionConfig(bytes4)", words(5), "names no policy for it"),
+        ("venue(address,bytes32,address)", words(2), "set to zero all the same"),
+        ("spender()", json!({ "result": format!("0x{}", word(PAYEE)) }), "does not hold that address among this account's venue places"),
+    ];
+    for (view, answer, rule) in changed {
+        let (mut k, mut shown) = (0, false);
+        loop {
+            let snapshot = chain.rpc("evm_snapshot", json!([]));
+            let (node, seen) = node_changing(&chain, view, k, answer.clone());
+            let out = chain.output_through(&node, &away);
+            let said = String::from_utf8_lossy(&out.stderr).to_string();
+            let reached = seen.load(Ordering::SeqCst) > k;
+            if reached && out.status.success() {
+                assert!(allowance().is_zero(), "{view}, read {k}: rotated, and the allowance is taken back: {said}");
+            } else if reached {
+                assert_eq!(allowance(), U256::from(100_000_000u64), "{view}, read {k}: refused, and nothing was sent: {said}");
+            }
+            shown |= reached && said.contains(rule);
+            assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+            if !reached {
+                break;
+            }
+            k += 1;
+        }
+        assert!(k > 0 && shown, "{view}: the rotation reads it, and says {rule:?} where it is answered otherwise ({k} reads)");
+    }
+    // A revocation through a node that names no policy for the installed permission: refused,
+    // and on the owner's word it goes on with the venue its own config names
+    let revoke = ["permission", "revoke", "--agent", &cfg, "--id", "0x74726431"];
+    let (node, _) = node_changing(&chain, "permissionConfig(bytes4)", 0, words(5));
+    let out = chain.output_through(&node, &revoke);
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success() && said.contains("names no policy for it") && said.contains("--leave-unread-allowances"), "{said}");
+    assert_eq!(allowance(), U256::from(100_000_000u64));
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let (node, _) = node_changing(&chain, "permissionConfig(bytes4)", 0, words(5));
+    let out = chain.output_through(&node, &[&revoke[..], &["--leave-unread-allowances"]].concat());
+    assert!(out.status.success() && allowance().is_zero(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
     // with it, the rotation to a mandate without trading takes the allowance back
-    chain.ok(&["permission", "rotate", "--agent", &plain, "--old-id", "0x74726431", "--old-config", &cfg]);
+    chain.ok(&away);
     assert!(allowance().is_zero());
     chain.fails(&["demo", "--agent", &cfg]);
     let before = chain.counter();
@@ -8647,7 +8709,7 @@ fn one_inch_orders_under_a_mandate() {
     assert!(early.contains("the owner gives the allowance with the mandate"), "{early}");
 
     // the owner's one operation: the old permission out, the trading one in, the router's allowance given
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     assert_eq!(allowance(), U256::from(300_000_000u64));
     let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
     assert!(shown.contains("ok period") && shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
@@ -8848,7 +8910,7 @@ fn a_seaport_mandate_is_made_shown_and_revoked() {
     assert!(allowance().is_zero());
 
     // the owner's one operation: the old permission out, the mandate of bids in, the conduit's allowance given
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     assert_eq!(allowance(), U256::from(300_000_000u64), "the conduit, not Seaport, takes the tokens");
     let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
     assert!(shown.contains("ok period") && shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
@@ -8988,7 +9050,7 @@ fn an_agent_signs_with_two_keys_under_the_hybrid_signer() {
     // the owner's one operation: the P-256 permission out, the pair in. The module installs
     // the pair only with the second key's signature of its own install digest, so this also
     // holds the digest the CLI builds to the module's
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
     assert!(shown.contains("  ok agent key") && shown.contains("  ok second key") && !shown.contains("DIFF"), "{shown}");
 
@@ -9021,7 +9083,7 @@ fn an_agent_signs_with_two_keys_under_the_hybrid_signer() {
     // the agent's second key replaced alone, after an incident or on a schedule: the owner
     // rotates the permission onto itself with the new key. The id, the mandate and what it has
     // spent go on; the old second key signs nothing any more
-    let replaced = chain.ok(&["permission", "rotate", "--agent", &other, "--old-id", "0x68796231"]);
+    let replaced = chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &other, "--old-id", "0x68796231"]);
     assert!(replaced.contains("carried over from 0x68796231"), "{replaced}");
     let shown = chain.ok(&["permission", "show", "--agent", &other]);
     assert!(shown.contains("  ok second key") && !shown.contains("DIFF"), "{shown}");
@@ -9100,7 +9162,7 @@ fn an_order_under_a_pair_is_settled_on_both_signatures() {
     chain.send_from(FACILITATOR, Some(&weth), mintCall { to: settlement.parse().unwrap(), amount: U256::from(10u64).pow(U256::from(18)) }.abi_encode());
 
     // the owner installs the trading mandate on the agent's pair
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     let sell = |cfg: &str, least: &str| -> std::process::Output {
         chain.cli(&["order", "sell", "--agent", cfg, "--sell", &usd, "--buy", &weth, "--sell-amount", "150000000", "--buy-amount", least])
     };
@@ -9186,7 +9248,7 @@ fn an_x402_payment_under_a_pair_settles_on_both_signatures() {
     let payee_balance =
         || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
     // the owner installs the x402 mandate on the agent's pair
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
 
     let settle = Arc::new(AtomicBool::new(true));
     let url = x402_server(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 60);
@@ -9461,7 +9523,7 @@ fn the_owner_moves_the_account_to_pairs() {
 
     // 2. the agent's permission moves, by an operation the owner's pair signs; its validation
     // is given the gas for the second check (300,000 and the hash-based scheme's 500,000)
-    let out = chain.cli(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    let out = chain.cli(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success(), "{said}");
     assert!(said.contains("gas limits:     verification 800000"), "{said}");
@@ -10641,10 +10703,10 @@ fn the_recovery_pair_takes_the_account_back() {
     data.extend(selector);
     assert_eq!(chain.call(&account, data)[31], 1, "and may change the root");
     // the lost owner's config moves nothing: its P-256 key is not the pair's any more
-    let why = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     assert!(why.contains("is not the one the account's hybrid root holds"), "{why}");
     // the new device's pair does: the agent moves to its pair, and acts
-    chain.ok(&["permission", "rotate", "--agent", &fresh, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &fresh, "--old-id", "0x74657331"]);
     let before = chain.counter();
     chain.ok(&["demo", "--agent", &fresh]);
     assert_eq!(chain.counter(), before + U256::from(1));
@@ -10719,7 +10781,7 @@ fn the_owners_ml_dsa_key_in_the_enclave_moves_the_account() {
     chain.ok(&["owner", "hybrid", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap());
     // the agent's permission moves by an operation whose ML-DSA-65 signature the enclave made
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     let before = chain.counter();
     chain.ok(&["demo", "--agent", &cfg]);
     assert_eq!(chain.counter(), before + U256::from(1));
@@ -10816,7 +10878,7 @@ fn the_agents_ml_dsa_key_in_the_enclave_signs_its_operations() {
 
     // the owner moves the agent to its pair; the module installs it only with the enclave's
     // signature of its install digest
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     let before = chain.counter();
     chain.ok(&["demo", "--agent", &cfg]);
     assert_eq!(chain.counter(), before + U256::from(1));
@@ -10890,7 +10952,7 @@ fn a_sealed_second_key_signs_an_agents_operations() {
     std::fs::write(&path, v.to_string()).unwrap();
 
     // the owner installs the pair; the chain holds the hash of the key the file opens to
-    chain.ok(&["permission", "rotate", "--agent", &path, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &path, "--old-id", "0x74657331"]);
     let shown = chain.ok(&["permission", "show", "--agent", &path]);
     assert!(shown.contains("  ok second key") && !shown.contains("DIFF"), "{shown}");
     let hash = alloy::primitives::keccak256(hex::decode(public.trim_start_matches("0x")).unwrap());
@@ -10951,7 +11013,7 @@ fn a_batch_gives_an_allowance_for_one_operation() {
             ..base_cfg(&owner, &agent, &counter, until)
         },
     );
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     chain.send_from(FACILITATOR, Some(&token), mintCall { to: acct, amount: U256::from(1_000u64) }.abi_encode());
     let balance = |who: Address| U256::from_be_slice(&chain.call(&token, balanceOfCall { account: who }.abi_encode()));
     let allowance = || {
@@ -11121,7 +11183,7 @@ fn swaps_under_a_mandate() {
     assert!(early.contains("the owner gives the allowance with the mandate"), "{early}");
 
     // the owner's one operation: the old permission out, the trading one in, the router's allowance given
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     assert_eq!(allowance(), U256::from(300_000_000u64));
     let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
     assert!(shown.contains("ok period") && shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
@@ -11316,7 +11378,7 @@ fn calls_with_rules_under_a_mandate() {
     assert!(early.contains("the owner gives the allowance with the mandate"), "{early}");
 
     // the owner's one operation: the old permission out, this one in, the pool's allowance given
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     assert_eq!(allowance(), U256::from(300_000_000u64));
     let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
     assert!(shown.contains("ok period") && shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
@@ -11470,7 +11532,7 @@ fn calls_with_rules_under_a_mandate() {
         })
     };
     // a rotation is refused and the allowance stands: the tokens sold there are in the old config
-    let why = chain.fails(&["permission", "rotate", "--agent", &bare("next.json", "0x72756c67"), "--old-id", "0x72756c66"]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &bare("next.json", "0x72756c67"), "--old-id", "0x72756c66"]);
     assert!(why.to_lowercase().contains(&format!("the venue of decoder {}", decoder.to_lowercase())) && why.contains("--old-config"), "{why}");
     assert!(!allowance().is_zero());
     // where the node does not serve that transaction, the removal is refused for the venues too;
@@ -11589,7 +11651,7 @@ fn a_call_with_rules_brings_the_allowance_of_a_token_it_does_not_charge() {
     let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
 
     // the owner's one operation: this mandate in. No word of the rules is charged, so the pool gets no allowance
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     assert!(allowance().is_zero());
 
     // the call alone: the pool cannot pull the token, the operation is not sent
@@ -12890,7 +12952,7 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
     v["policy"]["paymasters"] = json!([{"paymaster": pm.to_string(), "token": pm.to_string(), "price": "1000000000"}, {"paymaster": sponsor}]);
     std::fs::write(&cfg, v.to_string()).unwrap();
     let perm = base_cfg(&owner, &agent, &counter, until).permission;
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", perm]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", perm]);
     // with the mandate goes the paymaster's allowance, one budget of what it bills (#561), over the owner's own of before
     assert_eq!(read(allowanceCall { owner: account, spender: pm }.abi_encode(), &pm.to_string()), U256::from(50_000_000u64));
     let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
@@ -12977,7 +13039,7 @@ fn a_paymasters_allowance_comes_and_goes_with_its_mandate() {
     };
     let bills = json!({"paymaster": biller.to_string(), "token": usd, "price": "1000000000"});
     let rotate = |cfg: &str| {
-        let out = chain.cli(&["permission", "rotate", "--agent", cfg, "--old-id", first().permission]);
+        let out = chain.cli(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", cfg, "--old-id", first().permission]);
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success(), "{said}");
         said
@@ -13035,7 +13097,7 @@ fn a_paymasters_allowance_comes_and_goes_with_its_mandate() {
     let standing = installation();
     assert!(!standing.0.is_zero(), "installed");
     let revoke = ["permission", "revoke", "--id", first().permission, "--agent", &bare];
-    let rotate_away = ["permission", "rotate", "--agent", &bare, "--old-id", first().permission];
+    let rotate_away = ["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &bare, "--old-id", first().permission];
 
     // AK8-07: the mandate's paymasters are in the transaction that installed it and nowhere else on chain.
     // Where the node does not serve that transaction, the config at hand names none, and a removal that
@@ -13058,6 +13120,18 @@ fn a_paymasters_allowance_comes_and_goes_with_its_mandate() {
     assert_eq!(chain.ok(&[&revoke[..], &["--leave-unread-allowances", "--dry-run"]].concat()), whole);
     let zeroed = hex::encode(approveCall { spender: biller, amount: U256::ZERO }.abi_encode());
     assert!(whole.contains(&zeroed), "{whole}");
+    // nor does one answer of the node leave it standing (#841): a paymaster that bills a token came
+    // with an allowance of it, which is set to zero without asking whether it is there. A node
+    // that answers "none" to every such question gets the same batch
+    let none_left = node_with(&chain, |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+        (request["method"] == "eth_call" && data.starts_with("0xdd62ed3e")).then(|| json!({"result": format!("0x{}", "00".repeat(32))}))
+    });
+    for removal in [&revoke[..], &rotate_away[..]] {
+        let (ok, said) = through(&none_left, &[removal, &["--dry-run"]].concat());
+        assert!(ok && said.contains(&zeroed), "{said}");
+    }
 
     // a node that serves no earlier state: the install's block is not found from it, the removal is
     // refused the same way, and `--from-block` finds the install in the policy's logs
@@ -13546,7 +13620,52 @@ fn safe_guarded() {
             ..base_cfg(&owner, &agent, &counter, until)
         },
     );
-    let said = chain.ok(&["permission", "rotate", "--agent", &rotated, "--old-id", "0x73616631"]);
+    // What is carried is the owner's word, held against what the node shows (#838). Without it,
+    // refused with what the node shows; with another guardian, or another list of pauses, refused
+    // with both
+    let rotate = ["permission", "rotate", "--agent", &rotated, "--old-id", "0x73616631"];
+    let with = |guardian: &'static str, paused: &str| [&rotate[..], &["--guardian", guardian, "--paused", paused]].concat().iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    fn refs(args: &[String]) -> Vec<&str> {
+        args.iter().map(String::as_str).collect()
+    }
+    let why = chain.fails(&rotate).to_lowercase();
+    assert!(why.contains(&format!("this node says of 0x73616631: guardian {}, paused {}", FACILITATOR.to_lowercase(), judge.to_lowercase())), "{why}");
+    let why = chain.fails(&refs(&with(PAYEE, &judge)));
+    assert!(why.contains(&format!("--guardian {PAYEE}, and this node says the guardian of 0x73616631 is {FACILITATOR}")), "{why}");
+    let why = chain.fails(&refs(&with(FACILITATOR, "none"))).to_lowercase();
+    assert!(why.contains(&format!("--paused none, and this node says that 0x73616631 has paused: {}", judge.to_lowercase())) && why.contains("lift it first"), "{why}");
+    // The other direction, a guardian or a pause that the node does not show: the owner named
+    // them, the node answers none, and the rotation is refused. Before, it went on without them
+    // (each read of the view in turn: one that is not of the old mandate leaves the honest rotation)
+    let unseen = |view: &str, rule: String| {
+        let (mut k, mut refused) = (0, false);
+        loop {
+            let snapshot = chain.rpc("evm_snapshot", json!([]));
+            let (node, seen) = node_changing(&chain, view, k, json!({ "result": format!("0x{}", "00".repeat(32)) }));
+            let out = chain.output_through(&node, &refs(&with(FACILITATOR, &judge)));
+            let reached = seen.load(Ordering::SeqCst) > k;
+            if reached && out.status.success() {
+                let kept = chain.ok(&["permission", "show", "--agent", &rotated]);
+                assert!(kept.contains(&format!("guardian        {FACILITATOR}")) && kept.contains("PAUSE module"), "{view}, read {k}: {kept}");
+            }
+            refused |= reached && !out.status.success() && String::from_utf8_lossy(&out.stderr).to_lowercase().contains(&rule);
+            assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+            if !reached {
+                break;
+            }
+            k += 1;
+        }
+        assert!(refused, "{view}: answered none for the old mandate, the rotation is refused with {rule:?} ({k} reads)");
+    };
+    unseen("guardian(address,bytes32)", format!("--guardian {}, and this node says the guardian of 0x73616631 is none", FACILITATOR.to_lowercase()));
+    unseen("paused(address,bytes32,address)", format!("--paused {}, and this node says that 0x73616631 has paused: none", judge.to_lowercase()));
+    // `--guardian none` rotates without one, and says which one is left behind; nothing is sent here
+    let dry = chain.ok(&[&refs(&with("none", &judge))[..], &["--dry-run"]].concat());
+    assert!(dry.contains(&format!("guardian:       {FACILITATOR} of 0x73616631 is not carried over (--guardian none)")), "{dry}");
+    let set_guardian = hex::encode(&alloy::primitives::keccak256("setGuardian(bytes32,address)")[..4]);
+    assert!(!dry.contains(&set_guardian), "{dry}");
+    assert!(chain.ok(&[&refs(&with(FACILITATOR, &judge))[..], &["--dry-run"]].concat()).contains(&set_guardian));
+    let said = chain.ok(&refs(&with(FACILITATOR, &judge)));
     assert!(said.contains(&format!("guardian:       {FACILITATOR}, carried over")), "{said}");
     assert!(said.to_lowercase().contains(&format!("paused:         {}, carried over", judge.to_lowercase())), "{said}");
     let shown = chain.ok(&["permission", "show", "--agent", &rotated]);
@@ -13859,31 +13978,167 @@ fn a_rotation_carries_the_spent_amounts() {
     assert!(before.0 > 0 && before.1 == 2_500_000, "{before:?}");
 
     let new = mandate("new.json", "0x6e657731", Some(account.to_string()));
-    let said = chain.ok(&["permission", "rotate", "--agent", &new, "--old-id", "0x6f6c6431"]);
+    let said = chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &new, "--old-id", "0x6f6c6431"]);
     assert!(said.contains(&format!("spent amounts:  carried over from 0x6f6c6431 (its installation 0 on {policy}) to 0x6e657731")), "{said}");
     assert_eq!(spent([0x6e, 0x65, 0x77, 0x31]), before, "the new permission starts from the old one's counts");
     // the remainder of the token's budget only: 997.5 tokens of 1,000, so a transfer of 100 still runs
     chain.ok(&["op", "send", "--agent", &new, "--target", &usdc, "--data", &transfer]);
 
     let fresh = mandate("fresh.json", "0x66726531", Some(account.to_string()));
-    let said = chain.ok(&["permission", "rotate", "--agent", &fresh, "--old-id", "0x6e657731", "--no-carry"]);
+    let said = chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &fresh, "--old-id", "0x6e657731", "--no-carry"]);
     assert!(said.contains("spent amounts:  0x66726531 starts from zero: --no-carry"), "{said}");
     assert_eq!(spent([0x66, 0x72, 0x65, 0x31]), (0, 0), "--no-carry: from zero");
 
-    // another budget period and no total: the policy would carry nothing, so the plain form goes, and one
-    // line says why (with a total, `a_total_is_carried_across_a_change_of_period`)
+    // another budget period and no total: the install names the predecessor all the same (#837), the
+    // policy carries nothing by its own record of the two periods, and one line says why (with a
+    // total, `a_total_is_carried_across_a_change_of_period`)
     let daily = mandate("daily.json", "0x64617931", Some(account.to_string()));
     let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&daily).unwrap()).unwrap();
     v["policy"]["period"] = json!(86400);
     std::fs::write(&daily, v.to_string()).unwrap();
     chain.ok(&["op", "send", "--agent", &fresh, "--target", &usdc, "--data", &transfer]);
-    let said = chain.ok(&["permission", "rotate", "--agent", &daily, "--old-id", "0x66726531"]);
+    let said = chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &daily, "--old-id", "0x66726531"]);
     assert!(
-        said.contains("spent amounts:  0x64617931 starts from zero: the budgets renew otherwise than before (0 s, now 86400 s)"),
+        said.contains("spent amounts:  0x64617931 starts each budget per period from zero: the budgets renew otherwise than before (0 s, now 86400 s)")
+            && said.contains("The install names 0x66726531"),
         "{said}"
     );
     assert!(!said.contains("carried over"), "{said}");
     assert_eq!(spent([0x64, 0x61, 0x79, 0x31]), (0, 0), "another period: from zero");
+}
+
+/// #837 and #838, by the check that changes one answer of the node (#834). A rotation asks the
+/// node about the mandate it replaces: its policy, its installation, whether each policy answers
+/// for an ended one, its period, its guardian. Here each read of each of those views is answered
+/// otherwise in turn, every other read as the chain answers, and the rotation then is either
+/// refused with nothing sent, or leaves what the honest one leaves: the new mandate counts from
+/// what the old one spent, and has the guardian the owner named, which is none.
+#[test]
+fn one_wrong_answer_about_the_old_mandate_changes_no_rotation() {
+    use carry_287::*;
+    let chain = chain_or_skip!("rotate-one-wrong");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let mandate = |name: &str, permission: &'static str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission,
+                account,
+                allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": [PAYEE]}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account: Address = chain.deploy(&mandate("old.json", "0x6f6c6431", None)).parse().unwrap();
+    let old = mandate("old-pinned.json", "0x6f6c6431", Some(account.to_string()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account, amount: U256::from(10_000_000u64) }.abi_encode());
+    let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(2_500_000u64) }.abi_encode()).to_string();
+    chain.ok(&["op", "send", "--agent", &old, "--target", &usdc, "--data", &transfer]);
+    let policy = chain.addr("agentPolicy");
+    let (old_id, new_id) = (B256::right_padding_from(b"old1"), B256::right_padding_from(b"new1"));
+    let spent = |id: B256| {
+        let native = configsCall::abi_decode_returns(&chain.call(&policy, configsCall { account, id }.abi_encode())).unwrap().spent;
+        let token = tokenLimitCall::abi_decode_returns(&chain.call(&policy, tokenLimitCall { account, id, token: usdc.parse().unwrap() }.abi_encode()))
+            .unwrap()
+            .spent;
+        (native, token)
+    };
+    let installed = |id: B256| !configsCall::abi_decode_returns(&chain.call(&policy, configsCall { account, id }.abi_encode())).unwrap().validUntil.is_zero();
+    let guardian = |id: B256| {
+        let mut data = alloy::primitives::keccak256("guardian(address,bytes32)")[..4].to_vec();
+        data.extend((account, id).abi_encode());
+        Address::from_word(B256::from_slice(&chain.call(&policy, data)))
+    };
+    let before = spent(old_id);
+    assert!(before.0 > 0 && before.1 == 2_500_000, "{before:?}");
+    let new = mandate("new.json", "0x6e657731", Some(account.to_string()));
+    let rotate = ["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &new, "--old-id", "0x6f6c6431"];
+    let through = |node: &str, args: &[&str]| {
+        let out = chain.output_through(node, args);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+
+    let words = |n: usize| json!({ "result": format!("0x{}", "00".repeat(32 * n)) });
+    let stranger = "0x0000000000000000000000000000000000000001";
+    // the view, the answer given in place of the chain's, and what is said once where the rule holds
+    let changed = [
+        // no policy, of a permission that is installed
+        ("permissionConfig(bytes4)", words(5), "names no policy for it"),
+        // no installation to continue
+        ("configs(address,bytes32)", json!({ "result": "0x" }), "does not answer `configs`"),
+        // an answer where an installation in force has the policy say it has not ended
+        ("spentBefore(address,bytes32,uint32)", words(5), "answers for no ended installation"),
+        // another period than the chain holds: the line is the node's, the carry the chain's
+        ("period(address,bytes32)", json!({ "result": format!("0x{:064x}{:064x}", 1, 0) }), "starts each budget per period from zero"),
+        // a guardian where there is none
+        ("guardian(address,bytes32)", json!({ "result": format!("0x{:064x}", 1) }), "is not carried over (--guardian none)"),
+    ];
+    // the read of each view at which its rule showed
+    let mut shown_at = std::collections::HashMap::new();
+    for (view, answer, rule) in changed {
+        let (mut k, mut shown) = (0, false);
+        loop {
+            let snapshot = chain.rpc("evm_snapshot", json!([]));
+            let block = chain.rpc("eth_blockNumber", json!([]));
+            let (node, seen) = node_changing(&chain, view, k, answer.clone());
+            let (ok, said) = through(&node, &rotate);
+            let reached = seen.load(Ordering::SeqCst) > k;
+            if reached && ok {
+                assert_eq!(spent(new_id), before, "{view}, read {k}: the new mandate counts from what the old one spent: {said}");
+                assert_eq!(guardian(new_id), Address::ZERO, "{view}, read {k}: and has no guardian: {said}");
+            } else if reached {
+                assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "{view}, read {k}: refused, and nothing was sent: {said}");
+                assert!(installed(old_id) && !installed(new_id), "{view}, read {k}: {said}");
+            }
+            if reached && said.contains(rule) {
+                shown = true;
+                shown_at.entry(view).or_insert(k);
+            }
+            assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+            if !reached {
+                break;
+            }
+            k += 1;
+        }
+        assert!(k > 0 && shown, "{view}: the rotation reads it, and says {rule:?} where it is answered otherwise ({k} reads)");
+    }
+
+    // the way on where the predecessor cannot be read is the owner's word, and it alone
+    let unread = shown_at["configs(address,bytes32)"];
+    let (node, _) = node_changing(&chain, "configs(address,bytes32)", unread, json!({ "result": "0x" }));
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    let (ok, said) = through(&node, &rotate);
+    assert!(!ok && said.contains("`--no-carry` is that word") && !said.contains("starts from zero:"), "{said}");
+    let (node, _) = node_changing(&chain, "configs(address,bytes32)", unread, json!({ "result": "0x" }));
+    let (ok, said) = through(&node, &[&rotate[..], &["--no-carry"]].concat());
+    assert!(ok && said.contains("spent amounts:  0x6e657731 starts from zero: --no-carry"), "{said}");
+    assert_eq!(spent(new_id), (0, 0));
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+
+    // The guardian and the pauses are the owner's word (#838). Without both options a rotation is
+    // refused, with what the node shows; and an address the node names is carried only where the
+    // owner named the same one
+    let bare = ["permission", "rotate", "--agent", &new, "--old-id", "0x6f6c6431"];
+    let why = chain.fails(&bare);
+    assert!(why.contains("`--guardian <address>` or `--guardian none`") && why.contains("`--paused <module>[,<module>]` or `--paused none`"), "{why}");
+    assert!(why.contains("This node says of 0x6f6c6431: guardian none, paused none"), "{why}");
+    let why = chain.fails(&[&bare[..], &["--guardian", "none"]].concat());
+    assert!(why.contains("`--paused none`"), "one word of the two is not both: {why}");
+    let (node, _) = node_changing(&chain, "guardian(address,bytes32)", 0, json!({ "result": format!("0x{:064x}", 1) }));
+    let (ok, said) = through(&node, &bare);
+    assert!(!ok && said.contains(&format!("This node says of 0x6f6c6431: guardian {stranger}, paused none")), "{said}");
+    let why = chain.fails(&[&bare[..], &["--guardian", FACILITATOR, "--paused", "none"]].concat());
+    assert!(why.contains(&format!("--guardian {FACILITATOR}, and this node says the guardian of 0x6f6c6431 is none")), "{why}");
+    let why = chain.fails(&[&bare[..], &["--guardian", "none", "--paused", &counter]].concat());
+    assert!(why.to_lowercase().contains(&format!("--paused {}: it is no module of the new mandate", counter.to_lowercase())), "{why}");
+    let why = chain.fails(&[&bare[..], &["--guardian", "nobody", "--paused", "none"]].concat());
+    assert!(why.contains("--guardian: an address or `none`"), "{why}");
+    assert!(installed(old_id) && !installed(new_id));
 }
 
 /// A node in front of `chain_url` that fails every request whose body
@@ -13934,7 +14189,7 @@ fn a_failure_to_ask_the_predecessor_stops_the_rotation() {
     };
     let block = || chain.rpc("eth_blockNumber", json!([]));
     let before = block();
-    let (ok, said) = run(&["permission", "rotate", "--agent", &new, "--old-id", "0x6f6c6431"]);
+    let (ok, said) = run(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &new, "--old-id", "0x6f6c6431"]);
     assert!(!ok, "{said}");
     assert!(!said.contains("starts from zero") && !said.contains("predates"), "{said}");
     assert_eq!(block(), before, "nothing was sent");
@@ -13944,7 +14199,7 @@ fn a_failure_to_ask_the_predecessor_stops_the_rotation() {
     };
     assert!(installed([0x6f, 0x6c, 0x64, 0x31]).validUntil > alloy::primitives::aliases::U48::ZERO, "the old permission stays");
     // the owner who goes on regardless: nothing is asked, and the count starts from zero
-    let (ok, said) = run(&["permission", "rotate", "--agent", &new, "--old-id", "0x6f6c6431", "--no-carry"]);
+    let (ok, said) = run(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &new, "--old-id", "0x6f6c6431", "--no-carry"]);
     assert!(ok, "{said}");
     assert!(said.contains("spent amounts:  0x6e657731 starts from zero: --no-carry"), "{said}");
     assert_eq!(installed([0x6e, 0x65, 0x77, 0x31]).spent, 0);
@@ -14070,7 +14325,7 @@ fn a_withdrawn_module_is_not_used_and_takes_no_new_mandate() {
 
     // the remedy: the owner's rotation to the current instance, and the agent works under it
     let moved = released("moved.json", "0x6d6f7631", &after_release);
-    let rotated = chain.ok(&["permission", "rotate", "--agent", &moved, "--old-id", "0x74657331"]);
+    let rotated = chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &moved, "--old-id", "0x74657331"]);
     assert!(!rotated.contains("WITHDRAWN"), "{rotated}");
     let said = chain.ok(&["demo", "--agent", &moved]);
     assert!(!said.contains("WITHDRAWN"), "{said}");
@@ -14081,7 +14336,7 @@ fn a_withdrawn_module_is_not_used_and_takes_no_new_mandate() {
     let marked = released("marked.json", "0x6e657731", &|d| d["withdrawn"] = json!({ policy.clone(): WHY }));
     let refused = chain.fails(&["permission", "add", "--agent", &marked, "--dry-run"]);
     assert!(refused.contains(&notice), "{refused}");
-    let refused = chain.fails(&["permission", "rotate", "--agent", &marked, "--old-id", "0x6d6f7631", "--dry-run"]);
+    let refused = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &marked, "--old-id", "0x6d6f7631", "--dry-run"]);
     assert!(refused.contains(&notice), "{refused}");
     // while what installs nothing still runs, with the notice
     assert!(chain.ok(&["account", "status", "--agent", &marked]).contains(&notice));
@@ -15083,7 +15338,7 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     let pathed = mcp.fails("account_status", json!({"agent": "/etc/passwd"}));
     assert!(pathed.contains("`account_status` takes no argument `agent`") && pathed.contains("no tool takes a path"), "{pathed}");
     let filed = mcp.fails("pay_x402", json!({"url": "file:///etc/passwd", "max_amount": "1"}));
-    assert!(filed.contains("must be an http or https URL; nothing was fetched"), "{filed}");
+    assert!(filed.contains("must be an https URL; nothing was fetched"), "{filed}");
     assert_eq!((chain.counter(), mcp.signed()), before, "nothing was signed");
 
     // ---- x402: paid within the limits, and the result says what the server sent
@@ -15234,9 +15489,14 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     // and a global address is let through: an allowlist that refused everything would pass the rows
     // above. Port 9 (discard) serves nothing, so the fetch ends in a connection error or the timeout,
     // with or without a network, and only the refusal is asserted absent
-    for to in ["http://1.1.1.1:9/", "http://[2606:4700:4700::1111]:9/"] {
+    for to in ["https://1.1.1.1:9/", "https://[2606:4700:4700::1111]:9/"] {
         let text = strict.fails("pay_x402", json!({"url": to, "max_amount": "1"}));
         assert!(!text.starts_with("refused: ") && !text.contains("not a public address"), "{to}: {text}");
+    }
+    // #836: the same addresses over http pass the reach and are refused for the connection, unfetched
+    for to in ["http://1.1.1.1:9/", "http://[2606:4700:4700::1111]:9/"] {
+        let text = strict.fails("pay_x402", json!({"url": to, "max_amount": "1"}));
+        assert!(text.contains("the URL is not https") && text.contains("nothing was fetched"), "{to}: {text}");
     }
     assert_eq!(strict.signed(), 0);
     // #391: a proxy named in the environment is not used: the fetch goes to the address the check
@@ -15249,10 +15509,18 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
         counted.fetch_add(1, Ordering::SeqCst);
         Some("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string())
     });
-    let named = [("HTTP_PROXY", proxy.as_str()), ("http_proxy", proxy.as_str()), ("ALL_PROXY", proxy.as_str()), ("NO_PROXY", "127.0.0.1,localhost"), ("no_proxy", "127.0.0.1,localhost")];
+    let named = [
+        ("HTTP_PROXY", proxy.as_str()),
+        ("http_proxy", proxy.as_str()),
+        ("HTTPS_PROXY", proxy.as_str()),
+        ("https_proxy", proxy.as_str()),
+        ("ALL_PROXY", proxy.as_str()),
+        ("NO_PROXY", "127.0.0.1,localhost"),
+        ("no_proxy", "127.0.0.1,localhost"),
+    ];
     let mut proxied = Mcp::start_with(&chain, kept_cfg.to_str().unwrap(), None, &["--fetch-timeout", "3"], &named);
     proxied.init();
-    let (text, _) = proxied.call("pay_x402", json!({"url": "http://1.1.1.1:9/", "max_amount": "1"}));
+    let (text, _) = proxied.call("pay_x402", json!({"url": "https://1.1.1.1:9/", "max_amount": "1"}));
     assert_eq!(reached.load(Ordering::SeqCst), 0, "the fetch went through the proxy: {text}");
     assert!(!text.starts_with("refused: "), "{text}");
     assert_eq!(proxied.signed(), 0);
@@ -15590,7 +15858,7 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
     assert_eq!(narrowed["policy"]["budget"], v["policy"]["budget"], "budgets as they were");
 
     // installed in place by the CLI, which takes the closed config (#514): the same id, what was spent carried over
-    chain.ok(&["permission", "rotate", "--agent", &out, "--old-id", "0x6f70656e"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &out, "--old-id", "0x6f70656e"]);
     let shown = chain.ok(&["permission", "show", "--agent", &out, "--installed", "--check"]);
     assert!(!shown.contains("OPEN") && shown.contains(&format!("  ok payees          {lent_a} chain none / config none")), "{shown}");
     assert!(pay(&out, &usdc, PAYEE, 100_000).status.success(), "the agent still pays who it paid");
@@ -15804,7 +16072,7 @@ fn an_operation_the_native_budget_does_not_cover_is_refused_with_its_figures() {
     v["policy"]["total"] = json!(BUDGET.to_string());
     std::fs::write(&pinned, v.to_string()).unwrap();
     chain.to_period_start(PERIOD);
-    chain.ok(&["permission", "rotate", "--agent", &pinned, "--old-id", "0x74657331", "--no-carry"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &pinned, "--old-id", "0x74657331", "--no-carry"]);
     // a node that names a price of its own. No operation is sent at such a price here: anvil's own
     // price follows what its last transactions paid
     let naming = |gwei: u128| {
@@ -15854,7 +16122,7 @@ fn an_operation_the_native_budget_does_not_cover_is_refused_with_its_figures() {
         }
         v["policy"]["budget"] = json!(wei.to_string());
         std::fs::write(&pinned, v.to_string()).unwrap();
-        chain.ok(&["permission", "rotate", "--agent", &pinned, "--old-id", "0x74657331", "--no-carry"]);
+        chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &pinned, "--old-id", "0x74657331", "--no-carry"]);
     };
     let strict = || fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::FeeFloor);
     let bundled = |bundler: &str| {
@@ -15971,9 +16239,9 @@ fn a_total_bounds_a_mandate_over_its_periods() {
          0x74657331 kept no such total, so what the agent spent under it is not counted",
         usdc.to_lowercase()
     );
-    let dry = chain.ok(&["permission", "rotate", "--agent", &new, "--old-id", "0x74657331", "--dry-run"]).to_lowercase();
+    let dry = chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &new, "--old-id", "0x74657331", "--dry-run"]).to_lowercase();
     assert!(dry.contains(&from_zero) && dry.contains("calldata: 0x"), "{dry}");
-    let said = chain.ok(&["permission", "rotate", "--agent", &new, "--old-id", "0x74657331"]).to_lowercase();
+    let said = chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &new, "--old-id", "0x74657331"]).to_lowercase();
     assert!(said.contains(&from_zero), "{said}");
     assert!(said.contains("spent amounts:  carried over from 0x74657331"), "{said}");
     let shown = chain.ok(&["permission", "show", "--agent", &new, "--installed", "--check"]).to_lowercase();
@@ -16058,7 +16326,7 @@ fn a_total_bounds_a_mandate_over_its_periods() {
     assert_eq!(narrowed["policy"]["tokenIds"][0]["total"], json!("20"));
 
     // installed in place: the token's count is carried, and it reaches the total
-    let said = chain.ok(&["permission", "rotate", "--agent", &out, "--old-id", "0x746f7431"]).to_lowercase();
+    let said = chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &out, "--old-id", "0x746f7431"]).to_lowercase();
     for line in [
         format!(
             "totals:         the total of the token {} of 0x746f7431 carries 2500000 from 0x746f7431, which reaches its 2500000: \
@@ -16196,7 +16464,7 @@ fn a_total_is_carried_across_a_change_of_period() {
         format!("totals:         the native total of 0x64617931 carries {native_charged} of its {NATIVE_TOTAL} from 0x686f7531"),
         format!("totals:         the total of the token {token} of 0x64617931 carries 400000 of its 2500000 from 0x686f7531"),
     ];
-    let dry = chain.ok(&["permission", "rotate", "--agent", &daily, "--old-id", "0x686f7531", "--dry-run"]);
+    let dry = chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &daily, "--old-id", "0x686f7531", "--dry-run"]);
     for line in &lines {
         assert!(dry.contains(line.as_str()), "{line}:\n{dry}");
     }
@@ -16237,7 +16505,7 @@ fn a_total_is_carried_across_a_change_of_period() {
         assert_eq!(installed(b"day1"), alloy::primitives::aliases::U48::ZERO, "{what}: the daily one is not installed");
     }
 
-    let said = chain.ok(&["permission", "rotate", "--agent", &daily, "--old-id", "0x686f7531"]);
+    let said = chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &daily, "--old-id", "0x686f7531"]);
     for line in &lines {
         assert!(said.contains(line.as_str()), "{line}:\n{said}");
     }
@@ -16620,6 +16888,25 @@ fn node_with(chain: &Chain, other: impl Fn(&Value) -> Option<Value> + Send + 'st
     })
 }
 
+/// A node that answers one read of one view otherwise than the chain, and every other request as
+/// the chain does (#834): the `k`-th `eth_call` (counted from 0) whose data begins with the
+/// selector of `view` gets `answer`. With it, how many such calls the node has seen, which says
+/// whether a command made a `k`-th one at all.
+fn node_changing(chain: &Chain, view: &str, k: usize, answer: Value) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    let selector = hex::encode(&alloy::primitives::keccak256(view)[..4]);
+    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = seen.clone();
+    let node = node_with(chain, move |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_lowercase();
+        if request["method"] != "eth_call" || !data.starts_with(&selector) {
+            return None;
+        }
+        (count.fetch_add(1, Ordering::SeqCst) == k).then(|| answer.clone())
+    });
+    (node, seen)
+}
+
 /// A node that stands a block behind for a while after an operation is in a block, as another
 /// machine behind one address does (#783). From the first receipt it gives after a transaction
 /// was sent through it, the first request of each kind (each function asked) is answered as of the
@@ -16799,8 +17086,8 @@ fn a_rotation_writes_the_config_over_no_edit_and_in_one_piece() {
     );
     let file = Path::new(&cfg);
     std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o640)).unwrap();
-    let rotate = |with: &str, payee: &'static str| -> [String; 9] {
-        ["permission", "rotate", "--agent", with, "--old-id", "0x74657331", "--add-payee", &usdc, payee].map(str::to_string)
+    let rotate = |with: &str, payee: &'static str| -> [String; 13] {
+        ["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", with, "--old-id", "0x74657331", "--add-payee", &usdc, payee].map(str::to_string)
     };
     let through = |node: &str, args: &[String]| {
         let out = chain.output_through(node, &args.iter().map(String::as_str).collect::<Vec<_>>());
@@ -16886,7 +17173,7 @@ fn a_carried_count_is_shown_in_the_window_it_is_of() {
     };
     // the rotation's output and its transaction
     let rotate = |new: &str, old: &str, more: &[&str]| {
-        let said = chain.ok(&[&["permission", "rotate", "--agent", new, "--old-id", old], more].concat());
+        let said = chain.ok(&[&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", new, "--old-id", old], more].concat());
         let tx = said.lines().find(|l| l.starts_with("rotated ")).and_then(|l| l.split("tx ").nth(1)).and_then(|l| l.split(' ').next());
         (said.clone(), tx.unwrap_or_else(|| panic!("no transaction in: {said}")).to_string())
     };
@@ -17355,7 +17642,7 @@ fn gateway_transfers_under_a_mandate() {
     chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(100_000_000u64) }.abi_encode());
 
     // the owner's one operation: the old permission out, this one in, the wallet's allowance given
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     assert_eq!(allowance(), U256::from(10_000_000u64), "one budget, to the wallet");
     let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
     assert!(shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
@@ -17554,10 +17841,10 @@ fn gateway_transfers_under_a_mandate() {
         v["permissionId"] = json!("0x67777032");
         v["policy"].as_object_mut().unwrap().remove("venues");
     });
-    let why = chain.fails(&["permission", "rotate", "--agent", &plain, "--old-id", "0x67777031"]);
+    let why = chain.fails(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &plain, "--old-id", "0x67777031"]);
     assert!(why.contains("--old-config"), "{why}");
     assert!(!allowance().is_zero());
-    chain.ok(&["permission", "rotate", "--agent", &plain, "--old-id", "0x67777031", "--old-config", &cfg]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &plain, "--old-id", "0x67777031", "--old-config", &cfg]);
     assert!(allowance().is_zero(), "{}", allowance());
     // installed again, the allowance with it; revoked with a config that names the token and
     // no venue, and no old config: the venue is found through the deployments file, the
@@ -17742,13 +18029,13 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
         ("no-register.json", &without(ORDER_REGISTER), "under this mandate the agent could pay nothing there"),
     ] {
         let path = mandate(name, change);
-        for args in [&["permission", "add", "--agent", &path][..], &["permission", "rotate", "--agent", &path, "--old-id", "0x74657331"]] {
+        for args in [&["permission", "add", "--agent", &path][..], &["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &path, "--old-id", "0x74657331"]] {
             let why = chain.fails(args);
             assert!(why.contains(said), "{name}: {why}");
         }
     }
     // the owner's one operation leaves the escrow no allowance: no job is paid from one
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
     // the venue's terms edited and the mandate rotated in place, then rotated to one without the
     // venue: no earlier config is asked for, since these terms came with no allowance. Which venue it
     // is, the new config says or the deployments file, either alone. An allowance the owner gave the
@@ -17763,15 +18050,15 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     let mut unlisted: Value = serde_json::from_str(&listed).unwrap();
     unlisted.as_object_mut().unwrap().remove("jobEscrowDecoder").unwrap();
     std::fs::write(&file, unlisted.to_string()).unwrap();
-    chain.ok(&["permission", "rotate", "--agent", &shorter, "--old-id", "0x6a6f6273"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &shorter, "--old-id", "0x6a6f6273"]);
     assert!(allowance().is_zero());
     std::fs::write(&file, listed).unwrap();
     let no_venue = mandate("no-venue.json", &|v| {
         v["policy"].as_object_mut().unwrap().remove("venues");
         v["policy"]["allow"] = json!([{"target": counter, "selector": INCREMENT}]);
     });
-    chain.ok(&["permission", "rotate", "--agent", &no_venue, "--old-id", "0x6a6f6273"]);
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x6a6f6273"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &no_venue, "--old-id", "0x6a6f6273"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x6a6f6273"]);
     assert!(allowance().is_zero());
     let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
     assert!(shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
@@ -18623,6 +18910,8 @@ fn requests_paid_through_a_payment_channel() {
     let set = |change: &dyn Fn(&mut ChannelTerms)| w.set(change);
     let paid = |config: &str, more: &[&str], says: &[&str]| w.paid(config, more, says);
     let refused_pay = |config: &str, more: &[&str], why: &str| w.refused_pay(config, more, why);
+    // #836: over http to another machine nothing says the terms came from the seller; refused unsent
+    refused(&cfg, &["channel", "pay", "http://seller.example/paid"], "the URL is not https");
     // what the seller brings to the escrow, and whether it passes
     let claim = |p: &ChannelPayment, total: u128| -> bool {
         let row = VoucherClaim { voucher: Voucher { channel: p.config.clone(), maxClaimableAmount: p.ceiling }, signature: p.signature.clone(), totalClaimed: total };
@@ -19681,7 +19970,7 @@ fn install_starter(chain: &Chain, cfg: &str, beside: bool) {
     let said = if beside {
         chain.ok(&["permission", "add", "--agent", cfg])
     } else {
-        chain.ok(&["permission", "rotate", "--agent", cfg, "--old-id", "0x74657331"])
+        chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", cfg, "--old-id", "0x74657331"])
     };
     assert!(said.contains("gas ceiling:") && said.contains("proposed: ten times the chain's fee estimate"), "{said}");
     let shown = chain.ok(&["permission", "show", "--agent", cfg, "--check"]);
@@ -20297,7 +20586,7 @@ fn a_starter_config_with_a_placeholder_left_is_refused_and_nothing_is_sent() {
         for args in [
             &["permission", "show", "--agent", &cfg][..],
             &["permission", "add", "--agent", &cfg],
-            &["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"],
+            &["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"],
             &["permission", "spent", "--agent", &cfg],
             &["account", "init-data", "--agent", &cfg],
             &["op", "send", "--agent", &cfg, "--target", PAYEE, "--wei", "1"],
@@ -20651,7 +20940,7 @@ fn a_cow_venues_document_reaches_the_owner_and_the_printed_order() {
     let rotate = |cfg: &str, old: &str| -> (String, String, Vec<u8>) {
         let _ = std::fs::remove_file(&qr_file);
         let sim = phone_simulator_keeping(qr_file.clone(), key(1), "sign", Duration::ZERO, store.clone());
-        let said = chain.ok(&[&["permission", "rotate", "--agent", cfg, "--old-id", old], &session[..]].concat());
+        let said = chain.ok(&[&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", cfg, "--old-id", old], &session[..]].concat());
         assert!(sim.join().unwrap(), "{said}");
         let kept = store.lock().unwrap();
         (said, kept.shown.clone(), kept.request.clone())
@@ -20784,7 +21073,7 @@ fn a_cow_venues_document_reaches_the_owner_and_the_printed_order() {
     let _ = std::fs::remove_file(&qr_file);
     let brief = ["--listen", "127.0.0.1:0", "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "5"];
     // the venue's terms change with the `appData`, so the rotation is told the config the mandate was installed from
-    let refused = chain.fails(&[&["permission", "rotate", "--agent", &too_long, "--old-id", PERMISSION, "--old-config", &hash_alone], &brief[..]].concat());
+    let refused = chain.fails(&[&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &too_long, "--old-id", PERMISSION, "--old-config", &hash_alone], &brief[..]].concat());
     assert!(refused.contains("the request to the phone is") && refused.contains("the owner app reads at most 65536"), "{refused}");
     assert!(refused.contains(&format!("which are {} bytes of this config", long.len())), "{refused}");
     assert!(!refused.contains("what the phone will show") && !qr_file.exists(), "no review and no QR code for a request the phone would not read: {refused}");
@@ -20802,7 +21091,7 @@ fn a_cow_venues_document_reaches_the_owner_and_the_printed_order() {
         let _ = std::fs::remove_file(&qr_file);
         for command in [
             vec!["permission", "show", "--agent", &other],
-            vec!["permission", "rotate", "--agent", &other, "--old-id", PERMISSION, "--listen", "127.0.0.1:0", "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "5"],
+            vec!["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &other, "--old-id", PERMISSION, "--listen", "127.0.0.1:0", "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "5"],
             vec!["order", "sell", "--agent", &other, "--sell", &usd, "--buy", &weth, "--sell-amount", "1000000", "--buy-amount", "200000000000000"],
         ] {
             let why = chain.fails(&command);
@@ -21012,7 +21301,7 @@ fn a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one() {
             tokens: json!([{"token": counter, "maxPerOp": "3", "budget": "4", "payees": "none"}]),
         },
     );
-    chain.ok(&["permission", "rotate", "--agent", &more, "--old-id", "0x6c697374"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &more, "--old-id", "0x6c697374"]);
     let (code, text, err) = read("0x6c697374", &[]);
     assert_eq!(code, Some(0), "{text}{err}");
     let said = text.to_lowercase();
@@ -21659,7 +21948,7 @@ fn a_trading_mandate_is_read_with_its_venue_named_and_its_terms_said_to_be_off_c
     v["policy"]["period"] = json!(PERIOD);
     v["policy"]["venues"] = venues.clone();
     std::fs::write(&cfg, v.to_string()).unwrap();
-    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "rotate", "--guardian", "none", "--paused", "none", "--agent", &cfg, "--old-id", "0x74657331"]);
 
     let (code, text, err) = permission_read(&chain, &chain.url, &account, "0x74726431", &[]);
     assert_eq!(code, Some(2), "{text}{err}");

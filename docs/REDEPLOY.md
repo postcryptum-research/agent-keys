@@ -320,7 +320,8 @@ rule 5).
   The deployments file has to keep the earlier validator under its versioned
   name (`p256RecoveryValidatorV<n>`, `timelockedP256RecoveryValidatorV<n>`):
   one that the file does not name is not looked at.
-- **Each permission**: `permission rotate --agent <config> --old-id <its id>`
+- **Each permission**: `permission rotate --agent <config> --old-id <its id>
+  --guardian <address or none> --paused <modules or none>`
   moves it onto the new `P256Signer` and `AgentPolicy`, with the config's
   allow-list already on the new instances; `--old-config` when the config no
   longer holds the venue terms the permission was installed with.

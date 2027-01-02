@@ -227,8 +227,9 @@ $B paymaster stake --agent $A --env-file $E --wei 100000000000000000   # if a bu
 
 $B key create --handle 0x81010012 --pcrs 0,2,4,7       # a key sealed to the boot state
 # in agent.json: pin "account", point "agent" at {"tpm": {"handle": "0x81010012", "pcrs": [0,2,4,7]}},
-# give the new permission a fresh id — then, signed by the owner key:
-$B permission rotate --agent $A --env-file $E --old-id 0x61676e74 --sponsored
+# give the new permission a fresh id — then, signed by the owner key (the two options say what
+# is kept of the old permission's guardian and pauses: none here, since none was set):
+$B permission rotate --agent $A --env-file $E --old-id 0x61676e74 --guardian none --paused none --sponsored
 $B permission revoke --agent $A --env-file $E --id 0x61676e32          # when the agent is retired
 # a schedule: one config per time window (own permissionId, policy.validAfter … validUntil,
 # budget, allow-list), each installed alongside the others:

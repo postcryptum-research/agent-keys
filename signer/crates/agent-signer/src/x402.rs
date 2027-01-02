@@ -108,6 +108,9 @@ impl Request {
         if reqwest::Url::parse(url).is_ok_and(|u| !u.username().is_empty() || u.password().is_some()) {
             bail!("the URL carries a user or a password, which the paid request would not: name it without them; nothing was fetched");
         }
+        if reqwest::Url::parse(url).is_ok_and(|u| !payable(&u)) {
+            bail!("the URL is not https: {NOT_PAYABLE}. Name it with https (http is taken on this machine alone); nothing was fetched");
+        }
         if let Some(body) = &body {
             serde_json::from_str::<Value>(body).context("the body is sent as application/json and must be JSON; nothing was fetched")?;
         }
@@ -120,6 +123,11 @@ impl Request {
     pub fn client(&self, timeout: std::time::Duration) -> Result<reqwest::Client> {
         let get = self.method == reqwest::Method::GET;
         let follow = reqwest::redirect::Policy::custom(move |to| match to.status().as_u16() {
+            // #836: the price is not asked where the redirect leaves https for another machine
+            _ if !payable(to.url()) => {
+                let led = format!("a redirect led to {}, which is not https: {NOT_PAYABLE}. It was not followed; nothing was paid", to.url());
+                to.error(led)
+            }
             301..=303 if !get => to.stop(),
             _ => reqwest::redirect::Policy::default().redirect(to),
         });
@@ -141,6 +149,17 @@ impl Request {
         }
     }
 }
+
+/// Whether a URL may be asked its price and paid (#836): `https`, or `http`
+/// on this machine, as a local seller and the local tests are reached. The
+/// rule of the order book's address (`order::register_app_data`).
+fn payable(url: &reqwest::Url) -> bool {
+    url.scheme() == "https" || (url.scheme() == "http" && crate::chain::on_this_machine(url).is_some())
+}
+
+/// Why: what an unencrypted connection to another machine leaves open.
+const NOT_PAYABLE: &str = "on an unencrypted connection to another machine nothing says that the price came from the seller, \
+                           and the payment and the answer travel in the clear";
 
 /// Whether `answered` is another URL than `asked`, a fragment aside.
 fn redirected(asked: &str, answered: &str) -> bool {

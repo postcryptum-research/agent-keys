@@ -224,6 +224,44 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   nobody sent, where a node holds it until the wallet's next transaction lets it
   through; and a command no longer queues behind an unmined transaction of its wallet:
   it waits for it, and past the limit it is refused before it signs.
+- `agent-signer`: a URL over `http` to another machine is not paid (#836, Low, from
+  reading the x402 client against a published formal analysis of agent payment
+  protocols). `x402 fetch`, `x402 quote`, `channel pay` and the MCP tool `pay_x402` took
+  such a URL as they took an `https` one, and followed a redirect from `https` to it. On
+  that connection nothing says that the `402` came from the seller: a party on the path
+  could name its own payee where the mandate pays anyone, or raise the price to the
+  mandate's cap, and read the paid request and its answer. The URL is refused before
+  anything is sent and such a redirect is not followed; `http` stays for an address of
+  this machine, as a local seller is reached.
+- `agent-signer permission rotate`: whether the new mandate counts on from the old one
+  is no longer a node's answer (#837, Low, from the check that changes one answer of the
+  node at a time, #834). Where the old permission's policy or its installation read as
+  absent, or a policy as one that answers for no ended installation, the rotation went
+  out in the plain form and the new mandate started from zero: the whole budget again
+  within its period, and a total over the mandate's life from its start. The policy
+  cannot hold that, since only an install that names the old installation makes it
+  carry. Such a rotation is refused with nothing sent, and `--no-carry` is the one way
+  to a start from zero, off a policy from before #287 too. Under another budget period
+  the install names the old installation all the same, and the policy carries what its
+  own record of the two periods allows.
+- `agent-signer permission rotate`: the guardian and the pauses of the new mandate are
+  the owner's word (#838, Low, from the same check). The rotation set for the new
+  mandate whatever guardian the node named for the old one, an address nobody chose
+  where the node answered wrongly, and dropped a guardian or a pause the node did not
+  show. It takes `--guardian <address>|none` and `--paused <module>[,<module>]|none`, is
+  refused without both with what the node shows, and carries a guardian or a pause only
+  where the owner's word and the node's agree; where they differ it is refused with
+  both. A rotation scripted before this needs the two options added.
+- `agent-signer permission rotate`, `permission revoke`: no allowance is left standing
+  on one answer of the node (#841, Low, from the same check). A node that named no
+  policy for the installed permission, no pin for a venue, or another spender than the
+  venue's had the removal go without the `approve` that takes the allowance back, and it
+  outlived the mandate. A permission the node calls installed with no policy is refused
+  (`--leave-unread-allowances` goes on with the configs at hand); a venue a config at
+  hand names for the mandate has its allowances set to zero whatever its pin reads; the
+  decoder's spender is held against the address the policy recorded at the install; and
+  an allowance that came with the mandate, a venue's or a billing paymaster's, is set to
+  zero without asking the node whether it is there.
 - `P256RecoveryValidator`: until it is the account's root it accepts one call, the
   takeover to itself, byte for byte: `changeRootValidator(this validator, address(1),
   "", "")`, the form the CLI sends (#816, High, the contract's part). Kernel asks a
