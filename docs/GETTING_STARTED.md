@@ -76,7 +76,16 @@ agent's gas in a token through another party's paymaster, add
 `GAS_TOKEN_PAYMASTER` ([`FAQ.md`](FAQ.md)). `RPC_TIMEOUT_SECS` (120 by
 default) is the most one request to the RPC or the bundler may take: an
 endpoint that stops answering ends the command with an error instead of
-hanging it.
+hanging it. `TX_WAIT_SECS` (300 by default) is the most a command waits for
+a transaction it sent from the gas wallet to be in a block. A node that
+takes a transaction and does not mine it answers every request, so no
+request's limit ends that wait; past this one the command ends with the
+transaction's hash, the wallet and the nonce it carries, and says how to
+read whether it landed and how to end it. A command that sends from a gas
+wallet first asks the node for the wallet's count twice, in blocks and with
+what the node holds unmined, and sends only where the two agree: while an
+earlier transaction of that wallet is unmined it waits, and past the same
+limit it is refused before anything is signed.
 
 The account itself is described by its config, and
 `signer/agent.quickstart.base-sepolia.json` is one to start from: two TPM

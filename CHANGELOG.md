@@ -213,6 +213,17 @@ Of an automated review of everything since `v0.1.0-pre.5`:
   a current one: the key, its delay, and "STARTED" with the time from which the account
   can be taken over. For such a start `health` and `owner status` name the command
   that ends it, `owner remove-recovery --earlier <address>`.
+- `agent-signer`: a command that sends its operation itself waited without end for a
+  transaction the node took and did not mine, and what it had signed stayed in the
+  node's pool after the command was stopped (#840, Low, from a check that changes one
+  answer of the node at a time, #834). The wait ends after `TX_WAIT_SECS` (300 by
+  default) with the transaction's hash, the gas wallet and the nonce it carries. Before
+  anything is signed, and again at the send, the gas wallet's count is asked of the node
+  twice, in blocks and with what the node holds unmined, and a transaction is sent only
+  where the two agree. One wrong count no longer puts a transaction behind a nonce
+  nobody sent, where a node holds it until the wallet's next transaction lets it
+  through; and a command no longer queues behind an unmined transaction of its wallet:
+  it waits for it, and past the limit it is refused before it signs.
 - `P256RecoveryValidator`: until it is the account's root it accepts one call, the
   takeover to itself, byte for byte: `changeRootValidator(this validator, address(1),
   "", "")`, the form the CLI sends (#816, High, the contract's part). Kernel asks a
