@@ -687,8 +687,9 @@ enum JobCmd {
         /// one of the mandate's evaluators, and not the provider.
         #[arg(long)]
         evaluator: Address,
-        /// Seconds until the job ends, more than 300 and within the venue's
-        /// `maxLife`. What is in escrow then can be taken back.
+        /// Seconds until the job ends, 360 or more and within the venue's
+        /// `maxLife`: the escrow wants more than 300 left in the block the
+        /// operation lands in. What is in escrow then can be taken back.
         #[arg(long)]
         valid_for: u32,
         /// What is to be done. It is stored at the escrow, for anyone to read.
